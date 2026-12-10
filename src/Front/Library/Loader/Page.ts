@@ -246,21 +246,24 @@ export default class Page {
     }
 
     /**
-     * Load Script
-     * 
-     * Load Js scripts of the page
-     * 
-     * @param options:LoaderPageOptions Options with all page details
-     * @returns {Promise<LoaderPageOptions>}
+     * Load Page Cache Manager
+     *
+     * @param options Page navigation options
+     * @returns The same navigation options
      */
-    public static loadPageCacheManager = async(options:LoaderPageOptions):Promise<LoaderPageOptions> =>  {
+    public static loadPageCacheManager = async (options:LoaderPageOptions):Promise<LoaderPageOptions> => {
 
-        // Set cache
-        this.cache = new PageCacheManager();
-        
+        // Prepare result
+        const result = options;
 
-        // Return options
-        return options;
+        // Initialize the shared cache on first navigation
+        if(!this.cache)
+
+            // Reuse this manager for subsequent navigations
+            this.cache = new PageCacheManager();
+
+        // Return result
+        return result;
 
     }
 
@@ -272,98 +275,114 @@ export default class Page {
      * @param options:LoaderPageOptions Options with all page details
      * @return Promise<LoaderPageOptions>
      */
-    public static loadScript = async(options:LoaderPageOptions):Promise<LoaderPageOptions> =>  {
+    public static loadScript = async (options:LoaderPageOptions):Promise<LoaderPageOptions> => {
+
+        // Prepare result
+        let result = options;
 
         // Check status
-        if(options.status?.scriptRegistered === false && options.name){
+        if(result.status?.scriptRegistered === false && result.name){
 
             // Get hash
-            let hash:string|null = window.Crazyobject.hash.get();
-    
+            const hash = window.Crazyobject.hash.get();
+
             // Set url
-            let url:string = `/dist/page/app/${options.name}.${hash}.js`;
+            const url = `/dist/page/app/${result.name}.${hash}.js`;
 
-            // Try to get cached version
-            let scriptContent = await this.cache.fetch(url);
+            // Track whether the cached script loaded successfully
+            let loaded = false;
 
-            // If we have cached script
-            if(scriptContent){
+            // Track the temporary script URL for cleanup
+            let blobUrl:string|undefined;
 
-                // Evaluate script manually (acts like LoaderScript.load)
-                try{
+            // Try loading the script through the cache manager
+            try{
 
-                    // Create blob
-                    const blob = new Blob([scriptContent], { type: 'text/javascript' });
+                // Read the requested script
+                const content = await this.cache.fetch(url);
 
-                    // Create blob URL
-                    const blobUrl = URL.createObjectURL(blob);
+                // Execute an available script
+                if(content){
 
-                    // Inject script tag
-                    await LoaderScript.load(blobUrl, options.name, true);
+                    // Create the temporary script URL
+                    blobUrl = URL.createObjectURL(new Blob([content], {type: "text/javascript"}));
 
-                    // Revoke URL
+                    // Load the cached script
+                    await LoaderScript.load(blobUrl, result.name, true);
+
+                    // Record the successful load
+                    loaded = true;
+
+                }
+
+            }catch(error){
+
+                // Check whether a failed blob script was inserted
+                if(blobUrl){
+
+                    // Find the element that would prevent a direct retry
+                    const element = window.document.getElementById(`script-${result.name}`);
+
+                    // Remove only this failed blob script
+                    if(element?.getAttribute("src") === blobUrl)
+
+                        // Allow the direct loader to insert its script
+                        element.remove();
+
+                }
+
+                // Report the failure before the direct script load
+                console.warn("Could not load the cached page script", error);
+
+            }finally{
+
+                // Release the temporary URL on success or failure
+                if(blobUrl)
+
+                    // Revoke the object URL
                     URL.revokeObjectURL(blobUrl);
 
-                }catch(e){
-
-                    console.warn("⚠️ Failed to execute cached script:", e);
-
-                }
-
-            }else{
-
-                // Fallback to standard LoaderScript (fetch + auto-cache)
-                let script = await LoaderScript.load(url, options.name, true);
-
-                // If loaded, cache it manually
-                if(script){
-
-                    // Get
-                    const res = await fetch(url);
-
-                    // Get code 
-                    const code = await res.text();
-
-                    // Set
-                    await this.cache.set(options.name, hash || "", code);
-                    
-                }
-
             }
+
+            // Fall back when there is no usable cached script
+            if(!loaded)
+
+                // Load the original URL directly
+                await LoaderScript.load(url, result.name, true);
 
             // Get registered
-            let registered = window.Crazyobject.registerPage.getRegistered(options.name ? options.name : "");
-    
+            const registered = window.Crazyobject.registerPage.getRegistered(result.name);
+
             // Check html
             if(registered !== null && "classReference" in registered && "html" in registered?.classReference && registered?.classReference.html){
-    
+
                 // Set html in options
-                options.content = registered?.classReference.html;
-    
+                result.content = registered?.classReference.html;
+
             }
-    
-            // Check html
+
+            // Check the registered stylesheet
             if(registered !== null && "classReference" in registered && "css" in registered?.classReference && registered?.classReference.css && "default" in registered?.classReference.css && typeof registered?.classReference.css.default === "string"){
-    
-                // Set html in options
-                options.style = registered?.classReference.css.default
+
+                // Set the page style
+                result.style = registered?.classReference.css.default
                     .toString()
                     .replace(/\r?\n|\r/g, "")               // Remove end of line
                     .replace(/\/\*[\s\S]*?\*\//g, "")       // Remove /* Comment */
                 ;
-    
+
             }
-    
+
             // Set script loaded
-            options.scriptLoaded = registered?.classReference;
-    
+            result.scriptLoaded = registered?.classReference;
+
             // Set options
-            options = this.setStatus(options, "scriptRegistered", true);
+            result = this.setStatus(result, "scriptRegistered", true);
 
         }
 
         // Return options
-        return options;
+        return result;
 
     }
 

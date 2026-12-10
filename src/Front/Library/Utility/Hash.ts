@@ -61,29 +61,29 @@ export default class Hash {
     /**
      * Get
      * 
-     * Get hash
-     * 
-     * @returns ?string
+     * Read the known hash, optionally refreshing it in watch mode.
+     *
+     * @param refresh Request the latest watch hash
+     * @returns Current build hash
      */
-    public get = ():string|null => {
-    
-        // Declare result
-        let result:null|string;
+    public get = (refresh:boolean = true):string|null => {
 
-        // Check if watch mode
-        if(this.isWatch())
+        // Prepare result
+        let result:string|null;
 
-            // Set from meta tag
+        // Check whether a watch refresh was requested
+        if(refresh && this.isWatch())
+
+            // Start the existing background hash request
             this.setFromRequest();
 
-        // Set result
+        // Read the latest known value
         result = this._hash;
 
         // Return result
         return result;
-        
-    }
 
+    }
 
     /**
      * Set
@@ -100,11 +100,20 @@ export default class Hash {
         // Check hash
         if(hash){
 
+            // Detect a build change before updating the hash
+            const changed = this._hash !== hash;
+
             // Push old value to history if needed
             this._setIntoHistory();
 
             // Set new hash
             this._hash = hash;
+
+            // Notify browser listeners once per change
+            if(changed && typeof window !== "undefined")
+
+                // Announce the new build after it is available to readers
+                window.dispatchEvent(new window.CustomEvent("crazyHashChange", {detail: hash}));
 
             // Set result
             result = true;
