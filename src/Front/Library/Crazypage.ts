@@ -269,7 +269,7 @@ export default abstract class Crazypage {
                 document.body.appendChild(scriptEle);
 
             // Error
-            } catch (error) {
+            }catch(error){
 
                 // Reject
                 reject(error);
@@ -415,7 +415,7 @@ export default abstract class Crazypage {
      * Redirect to another page
      * @param path:string Name of the page to redirect to
      * @param reloadPage:boolean Force a real reload of the page
-     * @return result
+     * @returns {boolean} result
      */
     public redirectTo = (path:string = "", reloadPage:boolean = false):boolean => {
         
@@ -458,7 +458,7 @@ export default abstract class Crazypage {
      * @param name:string Name of the page -> script with ask to server the path
      * @param options:RedirectByNameOptions Option for define arguments / mimetype...
      * @param reloadPage:boolean Force a real reload of the page
-     * @return
+     * @returns {void}
      */
     public redirectByName = (name:string, options:RedirectByNameOptions, reloadPage:boolean = false):void => {
 
@@ -539,7 +539,7 @@ export default abstract class Crazypage {
      * Load current page state
      * 
      * @param forceRefresh:boolean
-     * @return Promise(Object|Array<any>)
+     * @returns {Promise(Object|Array<any>)}
      */
     public getPageState = async (forceRefresh:boolean = false):Promise<Object|Array<any>> => {
 
@@ -632,7 +632,9 @@ export default abstract class Crazypage {
      * 
      * @deprecated
      * 
-     * @return Promise
+     * @param name
+     * @param async
+     * @returns {Promise<any>}
      */
     public static loadAction = (name:string, async:boolean = true):Promise<any> => {
 
@@ -667,7 +669,7 @@ export default abstract class Crazypage {
      * 
      * @param url:string
      * @param updateState:boolean
-     * @return Promise(Object|Array<any>)
+     * @returns {Promise(Object|Array<any>)}
      */
     public static loadPageState = async (url:string = "", updateState:boolean = true):Promise<PageState> => { 
 

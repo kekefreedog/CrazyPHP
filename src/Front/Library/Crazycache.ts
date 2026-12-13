@@ -11,7 +11,7 @@
 /**
  * Dependances
  */
-import * as localforage from "localforage";
+import localforage from "localforage";
 
 /**
  * Cache
@@ -29,7 +29,7 @@ export default class Crazycache {
      */
 
     /** Cache Storage instance */
-    private instance?:LocalForage;
+    private instance:LocalForage;
 
     /** @param nameReserved  Reserved name of item */
     public nameReserved:Array<string> = [
@@ -38,34 +38,33 @@ export default class Crazycache {
 
     /**
      * Constructor
+     * 
+     * @param name Database suffix after the crazy- prefix
+     * @param options Storage driver, object store and timestamp preferences
      */
-    public constructor(name:string = "crazy-cache", options:{driver?:"localStorage"} = {}){
+    public constructor(name:string = "crazy-cache", options:CacheOptions = {}){
 
-        /* Check name */
+        // Check the cache name
         if(!name)
 
-            /* New error */
+            // Reject an empty database name
             throw new Error("Cache name can't be empty !");
 
-        /* Create instance */
+        // Open the selected object store
         this.instance = localforage.createInstance({
-            name: "crazy-"+name,
+            name: "crazy-" + name,
+            ...(options.storeName ? {storeName: options.storeName} : {}),
             ...(options.driver === "localStorage" ? {driver: localforage.LOCALSTORAGE} : {})
         });
 
-        /* Get ready moment of localforage */
-        this.instance.ready().then(() => {
+        // Maintain legacy timestamps for caches that use them
+        if(options.timestamps !== false){
 
-            /* Set default properties */
-            this.setDefaultProperties();
+            // Initialize metadata after the store opens
+            this.instance.ready().then(() => this.setDefaultProperties()).catch(error => console.warn(error));
 
-        }).catch(function (e) {
+        }
 
-            /* Warning */
-            console.warn(e);
-
-        });
-            
     }
 
     /** Public Methods
@@ -78,42 +77,73 @@ export default class Crazycache {
      * Get item in current cache instance
      * 
      * @param key:string
-     * @return any
+     * @returns {Promise<T|null>}
      */
-    public get = async (key:string):Promise<any> => {
+    public get = async <T = any>(key:string):Promise<T|null> => {
 
-        // Get value
-        return this.instance?.getItem(key);
-        
+        // Read the stored value
+        const result = await this.instance.getItem<T>(key);
+
+        // Return result
+        return result;
+
     }
 
     /**
-     * Get All
-     * 
-     * Get All items of cache instance
+     * Set Item
+     *
+     * @param key Storage key
+     * @param value Value to persist
+     * @param callback Optional legacy argument
+     * @returns {Promise<T>}
      */
-    /* public getAll = async ():Promise<any> => {
+    public set = async <T = any>(key:string, value:T, callback?:CallableFunction):Promise<T> => {
 
-        
+        // Persist the supplied value
+        const result = await this.instance.setItem(key, value);
 
-    } */
+        // Return result
+        return result;
+
+    }
 
     /**
-     * Set
-     * 
-     * Set item in current cache instance
-     * 
-     * @param key:string
-     * @param value:any
-     * @param callback?:CallableFunction
-     * @return void
+     * Remove Item
+     *
+     * @param key Storage key
+     * @returns {Promise<void>}
      */
-    public set = async (key:string, value:any, callback?:CallableFunction):Promise<any> => {
+    public remove = async (key:string):Promise<void> => {
 
-        // Set value
-        return this.instance?.setItem(key, value);
+        // Remove the matching entry
+        await this.instance.removeItem(key);
 
-    }    
+    }
+
+    /**
+     * Clear Store
+     *
+     * @returns {Promise<void>}
+     */
+    public clear = async ():Promise<void> => {
+
+        // Clear this instance's object store
+        await this.instance.clear();
+
+    }
+
+    /**
+     * Visit Stored Items
+     *
+     * @param visit Inspect each value and its key
+     * @returns {Promise<void>}
+     */
+    public iterate = async <T>(visit:(value:T, key:string) => void):Promise<void> => {
+
+        // Visit the records in this object store
+        await this.instance.iterate<T, void>(visit);
+
+    }
 
     /** Private methods
      ******************************************************
@@ -124,7 +154,7 @@ export default class Crazycache {
      * 
      * Set Default Propoerties in LocalForage
      * 
-     * @return void
+     * @returns {void}
      */
     private setDefaultProperties = ():void => {
 
@@ -156,5 +186,19 @@ export default class Crazycache {
                 });
 
     }
+
+}
+
+/** Storage options for an independently named cache. */
+interface CacheOptions {
+
+    /** Override the default driver selection. */
+    driver?:"localStorage";
+
+    /** Select a named object store in the cache database. */
+    storeName?:string;
+
+    /** Maintain the cache creation, update and load dates by default. */
+    timestamps?:boolean;
 
 }

@@ -163,7 +163,7 @@ export default class Crazystate {
             const currentValue = await store?.getItem(key);
     
             // If currentValue is not present, set the new value
-            if (!currentValue) 
+            if(!currentValue) 
 
                 // Return set value
                 return await store?.setItem(key, value);

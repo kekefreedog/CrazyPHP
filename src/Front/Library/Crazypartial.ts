@@ -75,8 +75,9 @@ export default abstract class Crazypartial {
      * Reload
      * 
      * @param state:Object|null
+     * @returns {void}
      */
-    public reload = (state:Object|null = null) => {
+    public reload = (state:Object|null = null):void => {
         
         // Check target
         if(this.input.target instanceof HTMLElement && this.html !== null){
@@ -171,7 +172,7 @@ export default abstract class Crazypartial {
      * 
      * @param callable
      * @param options
-     * @return any
+     * @returns {any}
      */
     public onChange = (callable:(result:any)=>void, options:Record<any, any>):any => {
 

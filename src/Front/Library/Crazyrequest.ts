@@ -96,7 +96,7 @@ export default class Crazyrequest{
      * Fetch current request
      * 
      * @param body
-     * @return Promise<Response>
+     * @returns {Promise<Response|any>}
      */
     public fetch = (body:Array<any>|Object|string|BodyInit|undefined|FormData|string = undefined):Promise<Response|any> => {
 
@@ -235,8 +235,16 @@ export default class Crazyrequest{
 
     /**
      * Ger Json
+     * 
+     * @param result
+     * @returns {void}
      */
-    private getJson = (result:Response) => {result.value = result.json()};
+    private getJson = (result:Response):void => {
+        
+        // Get json
+        result.value = result.json()
+    
+    };
 
     /** Private Methods
      ******************************************************
@@ -264,7 +272,7 @@ export default class Crazyrequest{
      * Get Key from request
      * 
      * @param request:Request
-     * @return string
+     * @returns {string}
      */
     private getKey = (request:Request, body:any):string => {
 
@@ -292,7 +300,7 @@ export default class Crazyrequest{
      * Prepare Given Options
      * 
      * @param options:CrazyFetchOption
-     * @return void
+     * @returns {void}
      */
     private prepareGivenOptions = (options:CrazyFetchOption):void => {
 
@@ -314,7 +322,7 @@ export default class Crazyrequest{
      * Prepare Request Options
      * 
      * @param url:string
-     * @return void
+     * @returns {void}
      */
     private prepareRequestOptions = ():void => {
 
@@ -393,7 +401,7 @@ export default class Crazyrequest{
      * Push Body In Request Options
      * 
      * @param body body:BodyInit|undefined
-     * @return void
+     * @returns {void}
      */
     private pushBodyInRequestOptions = (body:Array<any>|Object|string|BodyInit|undefined):void => {
 
@@ -628,7 +636,7 @@ export default class Crazyrequest{
      * Get Url of the current request
      * 
      * @param withQueryParameters:boolean Get Query Parameters with it
-     * @return string
+     * @returns {string}
      */
     private getUrl = (withQueryParameters:boolean = false):string => {
 
@@ -658,7 +666,7 @@ export default class Crazyrequest{
      * 
      * @param obj 
      * @param prefix 
-     * @returns 
+     * @returns {string}
      */
     public static toQueryString(obj: any, prefix: string = ""):string {
 
@@ -783,26 +791,65 @@ export default class Crazyrequest{
      * 
      * @param obj 
      * @param prefix 
-     * @returns 
+     * @returns {string}
      */
-    public static toQueryStringLegacy(obj:Object, prefix:string = "") {
-        var str:Array<any> = [], k:string, v:Object;
+    public static toQueryStringLegacy(obj:Object, prefix:string = ""):string {
+
+        // Set variables
+        var 
+            str:Array<any> = [], 
+            k:string, 
+            v:Object
+        ;
+
+        // Iteration obj
         for(var p in obj) {
-            if (!obj.hasOwnProperty(p)) {continue;} // skip things from the prototype
-            if (~p.indexOf('[')) {
-                k = prefix ? prefix + "[" + p.substring(0, p.indexOf('[')) + "]" + p.substring(p.indexOf('[')) : p;
-    // only put whatever is before the bracket into new brackets; append the rest
-            } else {
-                k = prefix ? prefix + "[" + p + "]" : p;
+
+            // Check has not p
+            if(!obj.hasOwnProperty(p))
+                
+                // skip things from the prototype
+                continue; 
+
+            // Check indox of [
+            if(~p.indexOf('[')){
+
+                // Set key - only put whatever is before the bracket into new brackets; append the rest
+                // k = prefix ? prefix + "[" + p.substring(0, p.indexOf('[')) + "]" + p.substring(p.indexOf('[')) : p;
+                k = prefix 
+                    ? `${prefix}[${p.substring(0, p.indexOf('['))}]${p.substring(p.indexOf('['))}` 
+                    : p
+                ;
+
+    
+            // Else
+            }else{
+
+                // Set key
+                k = prefix 
+                    // ? prefix + "[" + p + "]" 
+                    ? `${prefix}[${p}]`
+                    : p
+                ;
+
             }
+
+            // Set value
             v = obj[p];
+
+            // Set temp
             var temp:string = typeof v == "object"
                 ? Crazyrequest.toQueryString(v, k) 
                 : encodeURIComponent(k) + "=" + encodeURIComponent(v)
             ;
+
+            // Push in str
             str.push(temp);
         }
+
+        // Return result
         return str.join("&");
+
     }
 
 }

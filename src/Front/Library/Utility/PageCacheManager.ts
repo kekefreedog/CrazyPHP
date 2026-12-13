@@ -11,7 +11,7 @@
 /**
  * Dependances
  */
-import localforage from "localforage";
+import Crazycache from "../Crazycache";
 import Strings from "./Strings";
 
 /**
@@ -46,7 +46,7 @@ export default class PageCacheManager {
     private readonly _caches:CacheStorage;
 
     /** Dedicated fallback store */
-    private readonly _store:LocalForage;
+    private readonly _store:Crazycache;
 
     /** Latest build announced by the application */
     private _currentHash:string|null = null;
@@ -81,7 +81,10 @@ export default class PageCacheManager {
         }
 
         // Select the available backend
-        this._mode = this._caches ? "cache" : "localforage";
+        this._mode = this._caches 
+            ? "cache"
+            : "localforage"
+        ;
 
         // Open a private fallback store
         if(this._mode === "localforage"){
@@ -93,7 +96,10 @@ export default class PageCacheManager {
                 console.warn("CacheStorage unavailable, switching to localforage.");
 
             // Isolate page data from other localforage users
-            this._store = localforage.createInstance({name: "crazy-page-cache", storeName: "page_cache"});
+            this._store = new Crazycache("page-cache", {
+                storeName: "page_cache",
+                timestamps: false
+            });
 
         }
 
@@ -121,7 +127,7 @@ export default class PageCacheManager {
      * 
      * @param page 
      * @param currentHash 
-     * @returns 
+     * @returns {Promise<boolean>}
      */
     public has = async (page:string, currentHash:string):Promise<boolean> => {
 
@@ -135,7 +141,7 @@ export default class PageCacheManager {
             if(this._mode === "localforage"){
 
                 // Get item
-                const data = await this._store.getItem<CachedPage>(this._prefix + page);
+                const data = await this._store.get<CachedPage>(this._prefix + page);
 
                 // Set result
                 result = !!data && data.hash === currentHash;
@@ -169,7 +175,7 @@ export default class PageCacheManager {
      * Get Page
      * 
      * @param page 
-     * @returns 
+     * @returns {Promise<string|null>}
      */
     public get = async (page:string):Promise<string|null> => {
 
@@ -183,7 +189,7 @@ export default class PageCacheManager {
             if(this._mode === "localforage"){
 
                 // Get data
-                const data = await this._store.getItem<CachedPage>(this._prefix + page);
+                const data = await this._store.get<CachedPage>(this._prefix + page);
 
                 // Set result
                 result = data ? data.content : null;
@@ -227,7 +233,7 @@ export default class PageCacheManager {
      * @param page 
      * @param hash 
      * @param content 
-     * @returns 
+     * @returns {Promise<void>}
      */
     public set = async (page:string, hash:string, content:string):Promise<void> => {
 
@@ -245,6 +251,7 @@ export default class PageCacheManager {
      * Delete
      *
      * @param page Exact page name to remove
+     * @returns {Promise<void>}
      */
     public delete = async (page:string):Promise<void> => {
 
@@ -258,7 +265,7 @@ export default class PageCacheManager {
                 if(this._mode === "localforage"){
 
                     // Remove the page by its exact key
-                    await this._store.removeItem(this._prefix + page);
+                    await this._store.remove(this._prefix + page);
 
                 }else{
 
@@ -280,6 +287,8 @@ export default class PageCacheManager {
      * Delete All
      *
      * Clear the selected page store, including retired page cache namespaces.
+     * 
+     * @returns {Promise<void>}
      */
     public deleteAll = async ():Promise<void> => {
 
@@ -308,6 +317,7 @@ export default class PageCacheManager {
      *
      * @param currentHash Build to retain
      * @returns Number of stale page entries removed from the active store
+     * @returns {Promise<number>}
      */
     public purgeStale = async (currentHash:string):Promise<number> => {
 
@@ -323,7 +333,7 @@ export default class PageCacheManager {
      * Fetch
      *
      * @param pageUrl Page bundle URL
-     * @returns Script content on a hit or a successful download
+     * @returns {Promise<string|null>} Script content on a hit or a successful download
      */
     public fetch = async (pageUrl:string):Promise<string|null> => {
 
@@ -352,7 +362,7 @@ export default class PageCacheManager {
                 if(this._mode === "localforage"){
 
                     // Read the page record
-                    const cached = await this._store.getItem<CachedPage>(this._prefix + page);
+                    const cached = await this._store.get<CachedPage>(this._prefix + page);
 
                     // Use the record only for the requested version
                     if(cached?.hash === hash)
@@ -438,7 +448,7 @@ export default class PageCacheManager {
      * 
      * @returns {'cache'|'localforage'}
      */
-    public getMode = (): 'cache'|'localforage' => {
+    public getMode = ():'cache'|'localforage' => {
 
         // Return current mode
         return this._mode;
@@ -453,6 +463,10 @@ export default class PageCacheManager {
      * Build Request
      *
      * Anchor the cache key at the origin on every route.
+     * 
+     * @param page
+     * @param hash
+     * @returns {Request}
      */
     private _request(page:string, hash:string):Request {
 
@@ -469,6 +483,10 @@ export default class PageCacheManager {
      *
      * Legacy relative requests can occur under nested routes. Match their entire
      * final path segment. Localforage keeps its hash in the record instead.
+     * 
+     * @param key
+     * @param storedHash
+     * @returns {PageVersion|null}
      */
     private _parseKey(key:string, storedHash?:string):PageVersion|null {
 
@@ -481,7 +499,8 @@ export default class PageCacheManager {
         // Match a versioned key or the exact legacy unversioned sentinel
         const match = storedHash === undefined
             ? /\/page-cache-([A-Za-z0-9_]+)-([a-f0-9]{6,}|nohash)$/.exec(path)
-            : /^page-cache-([A-Za-z0-9_]+)$/.exec(path);
+            : /^page-cache-([A-Za-z0-9_]+)$/.exec(path)
+        ;
 
         // Check the key format
         if(match)
@@ -498,6 +517,8 @@ export default class PageCacheManager {
      * Enqueue Mutation
      *
      * Serialize read-modify-write operations without locking cache hits or downloads.
+     * 
+     * @returns {Promise<T>}
      */
     private _enqueue<T>(operation:() => Promise<T>):Promise<T> {
 
@@ -517,6 +538,13 @@ export default class PageCacheManager {
      *
      * Publish a new version before pruning its predecessors. A quota failure
      * gets one retry after stale pages have been removed.
+     * 
+     * @param page
+     * @param hash
+     * @param content
+     * @param requestedBuild
+     * @param response
+     * @returns {Promise<void>}
      */
     private async _write(page:string, hash:string, content:string, requestedBuild:string|null, response?:Response):Promise<void> {
 
@@ -537,7 +565,8 @@ export default class PageCacheManager {
                         ? cache.put(this._request(page, hash), response?.clone() ?? new Response(content, {
                             headers: {"Content-Type": "text/html; charset=utf-8"},
                         }))
-                        : this._store.setItem(this._prefix + page, {hash, content});
+                        : this._store.set(this._prefix + page, {hash, content})
+                    ;
 
                     // Attempt the write before removing any old version
                     try{
@@ -597,7 +626,9 @@ export default class PageCacheManager {
     /**
      * Delete Entries
      *
-     * @returns Number of matching requests actually removed
+     * @param cache
+     * @param matches
+     * @returns {Promise<number>} Number of matching requests actually removed
      */
     private async _deleteEntries(cache:Cache, matches:(entry:PageVersion) => boolean):Promise<number> {
 
@@ -627,6 +658,7 @@ export default class PageCacheManager {
      * Delete Caches
      *
      * @param includeCurrent Also delete the active namespace during an explicit reset
+     * @returns {Promise<void>}
      */
     private async _deleteCaches(includeCurrent:boolean):Promise<void> {
 
@@ -646,7 +678,10 @@ export default class PageCacheManager {
     /**
      * Purge Stale Entries
      *
-     * Run inside the current mutation, including during quota recovery.
+     * Run inside the current mutation, including during quota recovery
+     * 
+     * @param currentHash
+     * @returns {Promise<number>}
      */
     private async _purgeStale(currentHash:string):Promise<number> {
 
@@ -660,7 +695,7 @@ export default class PageCacheManager {
             const stale:string[] = [];
 
             // Inspect the hash stored alongside each script
-            await this._store.iterate<CachedPage, void>((record, key) => {
+            await this._store.iterate<CachedPage>((record, key) => {
 
                 // Recognize an exact page key
                 const entry = this._parseKey(key, record.hash);
@@ -677,7 +712,7 @@ export default class PageCacheManager {
             for(const key of stale){
 
                 // Remove the record
-                await this._store.removeItem(key);
+                await this._store.remove(key);
 
                 // Count a successful deletion
                 result++;
@@ -706,6 +741,9 @@ export default class PageCacheManager {
      * Schedule Purge
      *
      * Coalesce superseded builds and remember a hash only after cleanup succeeds.
+     * 
+     * @param hash
+     * @returns {void}
      */
     private _schedulePurge(hash:string|null|undefined):void {
 
@@ -784,6 +822,10 @@ export default class PageCacheManager {
     }
 
 }
+
+/** Interfaces
+ ******************************************************
+ */
 
 /** Parsed page version in either backend */
 interface PageVersion {
