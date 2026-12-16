@@ -1,210 +1,225 @@
 /**
- * Front
+ * Frontend State
  *
- * Front TS Scrips for your Crazy App
+ * Manage reactive page, application and partial data with Killa.
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
- * @copyright  2022-2024 Kévin Zarshenas
+ * @copyright  2022-2026 Kévin Zarshenas
  */
 
 /**
  * Dependances
  */
-import { createStore, Store } from 'killa';
+import {createStore} from "killa";
 
 /**
  * State
  *
- * Methods for store and manage your app state using new approach
+ * Route page operations to independent stores and preserve the public root schema.
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
- * @copyright  2022-2024 Kévin Zarshenas
+ * @copyright  2022-2026 Kévin Zarshenas
  */
 export default class State {
 
-    /** Public parameters
+    /** Public Parameters
      ******************************************************
      */
 
-    /** @var defaultSchema */
-    public static defaultSchema:Record<string,any>|any[] = {
-        "_page": {},
-        "_global": {},
-        "_partial": {},
+    /** Initial application state */
+    public static defaultSchema:StatePage = {
+        _page: {},
+        _global: {},
+        _partial: {},
     };
 
-    /** Private parameters
+    /** Private Parameters
      ******************************************************
      */
 
-    /** @var _instance */
-    private static _instance:State|null = null;
+    /** Shared application state */
+    private static _instance:State;
 
-    /** @var _store:Store<StatePage> */
-    private _store:Store<StatePage>;
+    /** Operation selected by the latest accessor */
+    private _trigger:"set"|"get"|"delete" = "get";
 
-    /** @var dynamicMethods:Set<string> dynamic methods */
-    private _dynamicMethods:Set<string>;
+    /** Shared data and any pages requested through the live root store */
+    private _root = createStore<StatePage>(State.defaultSchema);
 
-    /** @var _trigger:Set<string> dynamic methods */
-    private static _trigger:"set"|"get"|"delete" = "get";
+    /** Isolated pages until a caller needs a live aggregate */
+    private _pages:Map<string, StateStore>|null = new Map();
 
-    /** @var _eventRegister */
-    private _eventRegister:Record<string, {
-        name:string,
-        callback:(state:any,prevState:any)=>void,
-        selector?:(state:any)=>any,
-    }> = {};
+    /** Named subscribers and their individual disposal handles */
+    private readonly _events = new Map<string, StateSubscription>();
+
+    /** Methods installed by the application */
+    private readonly _dynamicMethods = new Set<string>();
 
     /**
-     * Constructor
+     * Initialize State
      */
-    private constructor() {
-      
-        // Initialize the store with the default state
-        this._store = createStore<StatePage>({});
-        
+    private constructor(){
+
+        // Keep custom preloaded pages in the root store
+        if(Object.keys(State.defaultSchema._page ?? {}).length)
+
+            // Preserve the supplied schema as one unit
+            this._pages = null;
+
     }
 
-    /** Public methods | Get or Set
+    /** Public Static Methods
      ******************************************************
      */
 
     /**
-     * Get
-     * 
-     * Get the singleton instance of the store with trigger switch to get
-     * 
+     * Select Read Access
+     *
      * @returns {State}
      */
     public static get = ():State => {
-      
-        // Check instance
-        if(!State._instance){
 
-            // New _instance
-            State._instance = new State();
+        // Prepare the singleton on first access
+        const result = State._instance ??= new State();
 
-            // Set default schema
-            State._instance._store.setState((state:Record<string,any>|any[]) => State.defaultSchema);
+        // Select read access
+        result._trigger = "get";
 
-        }
-
-        // Set trigger
-        State._trigger = "get";
-
-        // Return instance 
-        return State._instance;
+        // Return result
+        return result;
 
     }
 
     /**
-     * Set
-     * 
-     * Set the singleton instance of the store with trigger switch to set
-     * 
+     * Select Write Access
+     *
      * @returns {State}
      */
     public static set = ():State => {
-      
-        // Check instance
-        if(!State._instance){
 
-            // New _instance
-            State._instance = new State();
+        // Prepare result
+        const result = State.get();
 
-            // Set default schema
-            State._instance._store.setState((state:Record<string,any>|any[]) => State.defaultSchema)
+        // Select write access
+        result._trigger = "set";
 
-        }
-
-        // Set trigger
-        State._trigger = "set";
-
-        // Return instance 
-        return State._instance;
+        // Return result
+        return result;
 
     }
 
     /**
-     * Delete
-     * 
-     * Set the singleton instance of the store with trigger switch to set
-     * 
+     * Select Delete Access
+     *
      * @returns {State}
      */
     public static delete = ():State => {
-      
-        // Check instance
-        if(!State._instance){
 
-            // New _instance
-            State._instance = new State();
+        // Prepare result
+        const result = State.get();
 
-            // Set default schema
-            State._instance._store.setState((state:Record<string,any>|any[]) => State.defaultSchema)
+        // Select delete access
+        result._trigger = "delete";
 
-        }
-
-        // Set trigger
-        State._trigger = "delete";
-
-        // Return instance 
-        return State._instance;
+        // Return result
+        return result;
 
     }
 
-    /** Public methods | Store
+    /** Public Methods | Data
      ******************************************************
      */
 
     /**
-     * store
-     * 
-     * Get the raw Killa store
-     * 
-     * @returns {Store<StatePage>}
+     * Get Live Store
+     *
+     * Raw writes and root subscriptions require one authoritative Killa store.
+     * Merge once and keep that store live for the lifetime of the singleton.
+     *
+     * @returns {StateStore}
      */
-    public store = ():Store<StatePage> => this._store;
+    public store = ():StateStore => {
 
-    /** Public methods | Data
-     ******************************************************
-     */
+        // Prepare result
+        const result = this._root;
+
+        // Join isolated pages on first access
+        if(this._pages){
+
+            // Capture the current data before switching modes
+            const snapshot = this._snapshot();
+
+            // Route subsequent operations to the same live store
+            this._pages = null;
+
+            // Populate the store before attaching page listeners
+            result.setState(() => snapshot, true);
+
+            // Transfer subscriptions without emitting a page change
+            for(const event of this._events.values()){
+
+                // Release the original page subscription
+                event.unsubscribe();
+
+                // Bind to the same path on the live store
+                event.unsubscribe = result.subscribe(event.callback, event.selector);
+
+            }
+
+        }
+
+        // Return result
+        return result;
+
+    }
 
     /**
-     * Data
-     * 
-     * Get or set data
-     * 
-     * @param key 
-     * @param value 
+     * Access Root Path
+     *
+     * @param key Dot-separated path from the application root
+     * @param value Replacement value for write access
      * @returns {any}
      */
     public data = (key:string, value?:any):any => {
 
-        // Set result
+        // Prepare result
         let result:any = null;
 
-        // Check if get
-        if(State._trigger === "set" && typeof value !== "undefined"){
+        // Parse the path once for all operations
+        const keys = key.split(".");
 
-            // Set state
-            this._store.setState((state:Record<string,any>|any[]) => (this._setValueByKeyPath(state, key, value)));
+        // Reject empty segments and prototype traversal
+        if(keys.every(part => part && !["__proto__", "constructor", "prototype"].includes(part))){
 
-        }else
-        // If get
-        if(State._trigger === "get"){
-        
-            // Return data
-            result = this._getValueByKeyPath(this._store.getState().data, key);
-  
-        }else
-        // If delete
-        if(State._trigger === "delete"){
+            // Resolve the page partition when a page name is present
+            const page = keys[0] === "_page" ? keys[1] : undefined;
 
-            this._store.setState((state:Record<string,any>|any[]) => (this._removeValueByKeyPath(state, key)))
+            // Read a detached snapshot
+            if(this._trigger === "get"){
+
+                // Collect all pages only when explicitly requested
+                const snapshot = key === "_page"
+                    ? this._snapshot()
+                    : this._resolve(page, false).getState()
+                ;
+
+                // Select the requested value
+                result = this._read(snapshot, keys);
+
+            }else if(this._trigger === "delete" || value !== undefined){
+
+                // Resolve the store responsible for this mutation
+                const store = key === "_page" ? this.store() : this._resolve(page, this._trigger === "set");
+
+                // Replace the root on deletion because Killa normally merges top-level keys
+                const remove = this._trigger === "delete";
+
+                // Apply the operation to Killa's private draft
+                store.setState(state => this._update(state, keys, value, remove), remove);
+
+            }
 
         }
 
@@ -214,59 +229,28 @@ export default class State {
     }
 
     /**
-     * Page
-     * 
-     * Get or set data
-     * 
-     * @param key 
-     * @param value 
+     * Access Page
+     *
+     * @param page Page name with an optional nested path
+     * @param value Relative path for reads or replacement for writes
      * @returns {any}
      */
     public page = (page?:string, value?:any):any => {
 
-        // Declare result
+        // Prepare result
         let result:any = null;
 
-        // Check page
-        if(!page)
+        // Resolve omitted names from the active page
+        const name = page || window.Crazyobject.currentPage.get()?.name;
 
-            // Set page
-            page = window.Crazyobject.currentPage.get()?.name as string;
+        // Require a resolved page
+        if(name){
 
-        // Check page
-        if(!page)
+            // Append the optional read path
+            const suffix = this._trigger === "get" && value ? "." + value : "";
 
-            // Stop
-            return result;
-
-        // Set key
-        let key = `_page.${page}`;
-
-        // Check if get
-        if(State._trigger === "set" && typeof value !== "undefined"){
-
-            // Set state
-            this._store.setState((state:Record<string,any>|any[]) => (this._setValueByKeyPath(state, key, value)));
-
-        }else
-        // If get
-        if(State._trigger === "get"){
-
-            // Check if value
-            if(value)
-
-                // Push it into key
-                key += `.${value}`;
-        
-            // Return data
-            result = this._getValueByKeyPath(this._store.getState(), key);
-  
-        }else
-        // If delete
-        if(State._trigger === "delete"){
-
-            // Delete all
-            this._store.setState((state:Record<string,any>|any[]) => (this._removeValueByKeyPath(state, key)))
+            // Access the page namespace
+            result = this.data("_page." + name + suffix, value);
 
         }
 
@@ -276,49 +260,16 @@ export default class State {
     }
 
     /**
-     * Global Partial
-     * 
-     * Get or set data
-     * 
-     * @param key 
-     * @param value 
+     * Access Shared Partial
+     *
+     * @param partialName Partial key
+     * @param value Replacement value
      * @returns {any}
      */
     public globalPartial = (partialName:string, value?:any):any => {
 
-        // Declare result
-        let result:any = null;
-
-        // Check page
-        if(!partialName)
-
-            // Stop
-            return result;
-
-        // Set key
-        let key = `_partial.${partialName}`;
-
-        // Check if get
-        if(State._trigger === "set" && typeof value !== "undefined"){
-
-            // Set state
-            this._store.setState((state:Record<string,any>|any[]) => (this._setValueByKeyPath(state, key, value)));
-
-        }else
-        // If get
-        if(State._trigger === "get"){
-        
-            // Return data
-            result = this._getValueByKeyPath(this._store.getState(), key);
-  
-        }else
-        // If delete
-        if(State._trigger === "delete"){
-
-            // Delete all
-            this._store.setState((state:Record<string,any>|any[]) => (this._removeValueByKeyPath(state, key)))
-
-        }
+        // Prepare result
+        const result = partialName ? this.data("_partial." + partialName, value) : null;
 
         // Return result
         return result;
@@ -326,38 +277,25 @@ export default class State {
     }
 
     /**
-     * Get All Data
-     * 
-     * Retrieve all data
-     * 
-     * @returns {Record<string,any>}
+     * Read Or Clear All Data
+     *
+     * @returns {StatePage}
      */
-    public all = ():Record<string,any> => {
+    public all = ():StatePage => {
 
-        // Declare result
-        let result:any = null;
+        // Prepare result
+        let result:StatePage = {};
 
-        // Check if get
-        if(State._trigger === "set"){
+        // Read a full snapshot
+        if(this._trigger === "get"){
 
-            // Set state
-            // @ts-ignore
-            this._store.setState((state:Record<string,any>|any[]) => {});
+            // Assemble the application data
+            result = this._snapshot();
 
-        }else
-        // If get
-        if(State._trigger === "get"){
-        
-            // Return data
-            result = this._store.getState();
-  
-        }else
-        // If delete
-        if(State._trigger === "delete"){
+        }else{
 
-            // Delete all
-            // @ts-ignore
-            this._store.setState((state:Record<string,any>|any[]) => {});
+            // Restore data while keeping application methods
+            this.reset(false);
 
         }
 
@@ -367,39 +305,79 @@ export default class State {
     }
 
     /**
-     * Add Method
-     * 
-     * Add dynamic methods
-     * 
-     * @param name 
-     * @param method 
+     * Reset State
+     *
+     * @param removeMethods Remove dynamically registered methods
+     * @returns {void}
+     */
+    public reset = (removeMethods:boolean = true):void => {
+
+        // Restore shared data from Killa's initial schema
+        this._root.resetState();
+
+        // Restore isolated pages while preserving live subscriptions
+        if(this._pages){
+
+            // Capture the current stores before invoking any callbacks
+            const stores = Array.from(this._pages.values());
+
+            // Reset each page to an empty namespace
+            for(const store of stores)
+
+                // Notify listeners of removed data
+                store.resetState();
+
+        }
+
+        // Check method cleanup
+        if(removeMethods){
+
+            // Remove registered application methods
+            for(const name of this._dynamicMethods)
+
+                // Release the bound method
+                delete (this as any)[name];
+
+            // Clear registrations
+            this._dynamicMethods.clear();
+
+        }
+
+    }
+
+    /**
+     * Manage Dynamic Method
+     *
+     * @param name Application method name
+     * @param method Function to bind to this instance
+     * @returns {any}
      */
     public method = (name:string, method?:Function):any => {
 
-        // Declare result
+        // Prepare result
         let result:any = null;
 
-        // Check if get
-        if(State._trigger === "set" && method){
+        // Register only application-owned names
+        if(
+            this._trigger === "set" &&
+            method &&
+            (!(name in this) || this._dynamicMethods.has(name))
+        ){
 
-            // Add method
+            // Bind the method
             (this as any)[name] = method.bind(this);
 
-            // Push into _dynamicMethods
+            // Record ownership
             this._dynamicMethods.add(name);
 
-        }else
-        // If get
-        if(State._trigger === "get"){
-        
-            // Return data
-            result = (this as any)[name] as Function;
-  
-        }else
-        // If delete
-        if(State._trigger === "delete"){
+        }else if(this._trigger === "get"){
 
-            // Delete all
+            // Read the method
+            result = (this as any)[name];
+
+        }else if(this._trigger === "delete" && this._dynamicMethods.delete(name)){
+
+            // Remove the application method
             delete (this as any)[name];
 
         }
@@ -408,234 +386,306 @@ export default class State {
         return result;
 
     }
-    
-    /**
-     * Reset
-     * 
-     * Reset all dynamic data
-     * 
-     * @param removeMethods:boolean Delete methods added
-     * @returns {void}
+
+    /** Public Methods | Events
+     ******************************************************
      */
-    public reset = (removeMethods:boolean = true):void => {
-
-        // Delete all
-        // @ts-ignore
-        this._store.setState((state:Record<string,any>|any[]) => {});
-
-        // Check removeMethods 
-        if(removeMethods){
-
-            // ITeration dynamicMethods
-            this._dynamicMethods.forEach((methodName) => {
-
-                // Remove each dynamic method
-                delete (this as any)[methodName];
-            
-            });
-
-            // Clear dynamicMethods
-            this._dynamicMethods.clear();
-
-        }
-
-    }
 
     /**
-     * Event
-     * 
-     * Get or set event
-     * 
-     * @param key 
-     * @param value 
+     * Manage Named Subscription
+     *
+     * @param name Event name or all events when omitted
+     * @param callback Subscriber receiving current and previous snapshots
+     * @param selector Optional root path to watch
+     * @param options Page context and lifetime
      * @returns {any}
      */
     public event = (
         name?:string,
-        callback?:(state:any,prevState:any)=>void,
+        callback?:(state:any, prevState:any) => void,
         selector?:string,
-        options?:Partial<{
-            context?:"page",
-            target?:string // Target of context if needed
-        }>
+        options?:StateEventOptions
     ):any => {
 
-        // Declare result
+        // Prepare result
         let result:any = null;
 
-        // Check if get
-        if(State._trigger === "set"){
+        // Register or replace one subscription
+        if(this._trigger === "set" && name && callback){
 
-            // Check name
-            if(name && callback){
+            // Release the existing callback before replacing it
+            this._removeEvent(name);
 
-                // Declare process callback
-                let processedCallback = callback;
+            // Resolve the optional selector
+            const keys = selector?.split(".");
 
-                // Check context page
-                if(options?.context && options?.context === "page"){
+            // Keep page-relative subscriptions on their target store
+            const page = options?.context === "page" ? options.target : undefined;
 
-                    // set processedCallback
-                    processedCallback = (state:any, prevState:any) => {
+            // Use the live root for callbacks requiring application snapshots
+            const store = page && keys?.[0] === "_page" && keys[1] === page
+                ? this._resolve(page)
+                : this.store()
+            ;
 
-                        // Get page name
-                        let pageName = options.target 
-                            ? options.target
-                            : window.Crazyobject.currentPage.get()?.name as string
-                        ;
+            // Translate a dot path into Killa's function selector
+            const select = keys ? (state:StatePage) => this._read(state, keys) : undefined;
 
-                        // If pageName
-                        if(pageName){
+            // Give each subscription its own function because Killa annotates subscribers
+            const notify = (state:StatePage, previous:StatePage) => {
 
-                            // Process state
-                            let processedState = this._getValueByKeyPath(state, `_page.${pageName}`);
+                // Resolve dynamic page context when no target was supplied
+                const target = options?.context === "page"
+                    ? options.target ?? window.Crazyobject.currentPage.get()?.name
+                    : undefined
+                ;
 
-                            // Process prev state
-                            let processedPrevState = this._getValueByKeyPath(prevState, `_page.${pageName}`);
+                // Pass the requested snapshots to the application
+                callback(
+                    target ? state._page?.[target] ?? null : state,
+                    target ? previous._page?.[target] ?? null : previous
+                );
 
-                            // Process calback as is
-                            callback(processedState, processedPrevState);
+            };
 
-                        }else{
+            // Save the individual Killa disposal handle
+            this._events.set(name, {
+                name,
+                callback: notify,
+                selector: select,
+                pageScoped: options?.lifetime === "page",
+                unsubscribe: store.subscribe(notify, select),
+            });
 
-                            // Process calback as is
-                            callback(state, prevState);
+        }else if(this._trigger === "get"){
 
-                        }
+            // Read one entry or the named registry
+            result = name ? this._events.get(name) ?? null : Object.fromEntries(this._events);
 
-                    };
+        }else if(this._trigger === "delete"){
 
-                }
+            // Remove only the requested named subscriptions
+            for(const key of name ? [name] : this._events.keys())
 
-                // Check if name already in _eventRegister
-                if(name in this._eventRegister){
+                // Leave unrelated Killa subscribers intact
+                this._removeEvent(key);
 
-                    // Remove all event current event
-                    // @ts-ignore
-                    this._store.destroy();
+        }
 
-                    // Push name into event register
-                    this._eventRegister[name] = selector 
-                        ? {
-                            name: name,
-                            callback: processedCallback,
-                            selector: (state:any)=>(this._getValueByKeyPath(state, selector))
-                        }
-                        : {
-                            name: name,
-                            callback: processedCallback
-                        }
-                    ;
+        // Return result
+        return result;
 
-                    // Iteration of all events in register
-                    for(let k in this._eventRegister){
+    }
 
-                        // Register new event
-                        this._eventRegister[k].selector
-                            ? this._store.subscribe(
-                                this._eventRegister[k].callback,
-                                this._eventRegister[k].selector
-                            )
-                            : this._store.subscribe(
-                                this._eventRegister[k].callback,
-                            )
-                        ;
+    /**
+     * Release Outgoing Page Events
+     *
+     * @returns {void}
+     */
+    public releasePageEvents = ():void => {
 
-                    }
+        // Check each subscription's lifetime
+        for(const event of this._events.values())
 
-                }else{
+            // Keep application-level subscriptions
+            if(event.pageScoped)
 
-                    // Push name into event register
-                    this._eventRegister[name] = selector 
-                        ? {
-                            name: name,
-                            callback: processedCallback,
-                            selector: (state:any)=>(this._getValueByKeyPath(state, selector))
-                        }
-                        : {
-                            name: name,
-                            callback: processedCallback
-                        }
-                    ;
+                // Release the page instance before replacing its state
+                this._removeEvent(event.name);
 
-                    // Register new event
-                    selector 
-                        ? this._store.subscribe(
-                            processedCallback,
-                            // selector
-                            this._eventRegister[name].selector
-                        )
-                        : this._store.subscribe(
-                            processedCallback,
-                        )
-                    ;
-                    
+    }
 
-                }
+    /** Private Methods | Stores
+     ******************************************************
+     */
+
+    /**
+     * Resolve Store
+     *
+     * @param page Optional page name
+     * @param create Allocate a missing page on writes and subscriptions
+     * @returns {StateStore}
+     */
+    private _resolve = (page?:string, create:boolean = true):StateStore => {
+
+        // Prepare result
+        let result = this._root;
+
+        // Allocate each page independently
+        if(page && this._pages){
+
+            // Keep reads and deletions free of new allocations
+            if(create && !this._pages.has(page))
+
+                // Start with an empty page namespace
+                this._pages.set(page, createStore<StatePage>({_page: {}}));
+
+            // Missing pages are absent from the shared root as well
+            result = this._pages.get(page) ?? this._root;
+
+        }
+
+        // Return result
+        return result;
+
+    }
+
+    /**
+     * Assemble Root Snapshot
+     *
+     * @returns {StatePage}
+     */
+    private _snapshot = ():StatePage => {
+
+        // Prepare the detached shared data
+        const result = this._root.getState();
+
+        // Collect page snapshots without changing their subscriptions
+        if(this._pages)
+
+            // Visit each page once
+            for(const store of this._pages.values())
+
+                // Add only existing page entries
+                Object.assign(result._page, store.getState()._page);
+
+        // Return result
+        return result;
+
+    }
+
+    /**
+     * Remove Subscription
+     *
+     * @param name Registered event
+     * @returns {void}
+     */
+    private _removeEvent = (name:string):void => {
+
+        // Unsubscribe just this callback
+        this._events.get(name)?.unsubscribe();
+
+        // Release the registry entry
+        this._events.delete(name);
+
+    }
+
+    /** Private Methods | Paths
+     ******************************************************
+     */
+
+    /**
+     * Read Own Path
+     *
+     * @param state State snapshot
+     * @param keys Path segments
+     * @returns {any}
+     */
+    private _read = (state:StatePage, keys:string[]):any => {
+
+        // Prepare result
+        let result:any = state;
+
+        // Traverse explicit data properties
+        for(const key of keys){
+
+            // Check the next branch
+            if(
+                result === null ||
+                typeof result !== "object" ||
+                !Object.prototype.hasOwnProperty.call(result, key)
+            ){
+
+                // Preserve the missing-path convention
+                result = null;
+
+                // Stop at the missing branch
+                break;
 
             }
 
-        }else
-        // If get
-        if(State._trigger === "get"){
+            // Follow the property
+            result = result[key] ?? null;
 
-            // Check name
-            if(name){ 
-                
-                // Check name in register
-                if(name in this._eventRegister)
+        }
 
-                    // Return event register matching
-                    result = this._eventRegister[name];
+        // Return result
+        return result;
 
-            // Return all event
-            }else{
+    }
 
-                // Return all event
-                result = this._eventRegister;
+    /**
+     * Update Own Path
+     *
+     * @param state Detached Killa draft
+     * @param keys Validated path segments
+     * @param value Replacement value
+     * @param remove Delete the selected entry
+     * @returns {StatePage}
+     */
+    private _update = (state:StatePage, keys:string[], value:any, remove:boolean):StatePage => {
 
-            }
-  
-        }else
-        // If delete
-        if(State._trigger === "delete"){
+        // Prepare result
+        const result = state;
 
-            // Check name
-            if(!name){
+        // Start at the draft root
+        let current:any = result;
 
-                // Destroy all events
-                // @ts-ignore
-                this._store.destroy();
+        // Resolve the parent container
+        for(let index = 0; index < keys.length - 1; index++){
 
-                // Clear event
-                this._eventRegister = {};
+            // Read the next branch
+            const key = keys[index];
 
-            }else
-            // Check name in register
-            if(name in this._eventRegister){
+            // Create missing containers only on writes
+            if(
+                !Object.prototype.hasOwnProperty.call(current, key) ||
+                current[key] === null ||
+                typeof current[key] !== "object"
+            ){
 
-                // Destroy all events
-                // @ts-ignore
-                this._store.destroy();
+                // Stop deletion at missing parents
+                if(remove){
 
-                // Clear event
-                delete this._eventRegister[name];
+                    // Mark the path as absent
+                    current = null;
 
-                // Iteration of all events in register
-                for(let k in this._eventRegister){
-
-                    // Register events excepted deleted one
-                    this._eventRegister[k].selector
-                        ? this._store.subscribe(
-                            this._eventRegister[k].callback,
-                            this._eventRegister[k].selector
-                        )
-                        : this._store.subscribe(
-                            this._eventRegister[k].callback,
-                        )
-                    ;
+                    // End traversal
+                    break;
 
                 }
+
+                // Infer an array from the following numeric segment
+                current[key] = /^(0|[1-9]\d*)$/.test(keys[index + 1]) ? [] : {};
+
+            }
+
+            // Descend into the container
+            current = current[key];
+
+        }
+
+        // Read the final property name
+        const key = keys[keys.length - 1];
+
+        // Update the selected property
+        if(!remove){
+
+            // Assign the new value
+            current[key] = value;
+
+        }else if(current && Object.prototype.hasOwnProperty.call(current, key)){
+
+            // Preserve dense array indices
+            if(Array.isArray(current) && /^(0|[1-9]\d*)$/.test(key)){
+
+                // Remove the selected item
+                current.splice(Number(key), 1);
+
+            }else if(!Array.isArray(current)){
+
+                // Remove the selected object property
+                delete current[key];
 
             }
 
@@ -646,178 +696,27 @@ export default class State {
 
     }
 
-    /** Private methods | Utilities
-     ******************************************************
-     */
+}
 
-    /**
-     * Get Value By Key Path
-     * 
-     * @param data 
-     * @param key 
-     * @param separator 
-     * @returns {any}
-     */
-    private _getValueByKeyPath = (data:any, key:string, separator:string = "."):any => {
-        
-        // Split the keyPath into an array of keys
-        const keys = key.split(separator ? separator : ".");
-        
-        // Use a single loop to traverse the structure
-        for(const k of keys){
+/** Types
+ ******************************************************
+ */
 
-            // Check data
-            if(data == null || typeof data !== 'object')
+/** Public Killa store including reset and subscription disposal */
+type StateStore = ReturnType<typeof createStore<StatePage>>;
 
-                // If current data is not navigable, return null
-                return null; 
-    
-            // Attempt to access the key
-            data = data[k];
-            
-        }
-    
-        // Return value if found, else null
-        return data !== undefined 
-            ? data
-            : null
-        ;
-    }
+/** Optional page projection and navigation cleanup */
+interface StateEventOptions {
+    context?:"page";
+    target?:string;
+    lifetime?:"page";
+}
 
-    /**
-     * Set Value By Key Path
-     * 
-     * @param data 
-     * @param keyPath 
-     * @param value 
-     * @param separator
-     * @returns {any}
-     */
-    private _setValueByKeyPath = (data:Record<string,any>|any[], key:string, value:any, separator:string = "."):any => {
-
-        // Get keys
-        const keys = key.split(separator);
-
-        // Extract the last key
-        const lastKey = keys.pop(); 
-    
-        // If no keys are provided
-        if(!lastKey) 
-            
-            // Return false
-            return data; 
-    
-        // Set current
-        let current:any = data;
-    
-        // Iteration of keys
-        for(const k of keys){
-
-            // Check current
-            if(current[k] == null || typeof current[k] !== 'object')
-
-                // If the key does not exist or is not an object, initialize it as an empty object
-                current[k] = isNaN(Number(keys[0])) 
-                    ? {} 
-                    : []
-                ;
-
-            // Navigate deeper
-            current = current[k];
-
-        }
-    
-        // Set the value at the final key
-        current[lastKey] = value;
-    
-        // Indicate successful set
-        return data;
-
-    }
-
-    /**
-     * Remove Value By Key Path
-     * 
-     * @param data 
-     * @param key 
-     * @param separator 
-     * @returns {any}
-     */
-    private _removeValueByKeyPath = (data:Record<string,any>|any[], key:string, separator:string = "."):any => {
-
-        console.log("keu");
-        console.log(key);
-
-        console.log("before");
-        console.log({...data});
-
-        // Set keys
-        const keys = key.split(separator);
-
-        // Extract the last key
-        const lastKey = keys.pop();
-    
-        // If no keys are provided
-        if(!lastKey) 
-            
-            // Return false
-            return false;
-    
-        // Set current
-        let current:any = data;
-    
-        // Iteration of keys
-        for(const k of keys){
-
-            // Check current
-            if(current == null || typeof current !== 'object')
-
-                // If the path is invalid, return false
-                return false;
-    
-            // Navigate deeper
-            current = current[k];
-
-        }
-    
-        // Check if last key
-        if(current && lastKey in current)
-
-            // If the final key exists, delete it
-            if(Array.isArray(current)){
-
-                // For arrays, use splice to remove the element if the key is a valid index
-                const index = parseInt(lastKey, 10);
-
-                // Splice value
-                if(!isNaN(index) && index >= 0 && index < current.length){
-
-                    // Splice
-                    current.splice(index, 1);
-
-                    // Return trye
-                    return data;
-
-                }
-
-            }else
-            // For objects, use delete to remove the key
-            {
-            
-                // Delete
-                delete current[lastKey];
-
-                // Return true
-                return data;
-            }
-
-            console.log("after");
-            console.log({...data});
-        
-    
-        // Key not found, return false
-        return data; 
-
-    }
-
+/** Lifecycle of one named Killa subscription */
+interface StateSubscription {
+    name:string;
+    callback:(state:StatePage, previous:StatePage) => void;
+    selector?: (state:StatePage) => any;
+    pageScoped:boolean;
+    unsubscribe:() => boolean;
 }

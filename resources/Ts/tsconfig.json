@@ -15,7 +15,6 @@
         "esModuleInterop":true,
         "paths": {
             "tslib": ["./node_modules/tslib/tslib"],
-            "killa": ["./app/Front/types/killa"],
             "@materializecss/materialize": ["./node_modules/kmaterialize/dist/js/materialize.d.ts"]
         }
     },

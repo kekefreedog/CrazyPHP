@@ -11,6 +11,8 @@
 /**
  * Dependances
  */
+import Partial from "../../../../src/Front/Library/Loader/Partial";
+import Crazypage from "../../../../src/Front/Library/Crazypage";
 import Page from "../../../../src/Front/Library/Loader/Page";
 import {afterEach, beforeEach, it, mock} from "node:test";
 import State from "../../../../src/Front/Library/State";
@@ -26,6 +28,9 @@ const originalWindow = globalThis.window;
 /** @var originalDocument Existing document global */
 const originalDocument = globalThis.document;
 
+/** Browser globals used by the DOM renderer */
+const originalDom = {DOMParser: globalThis.DOMParser, Node: globalThis.Node};
+
 /** @var originalRequest Native request constructor */
 const originalRequest = globalThis.Request;
 
@@ -40,6 +45,9 @@ beforeEach(() => {
 
     // Install the browser document.
     globalThis.document = dom.window.document;
+
+    // Provide the parser and node constants used by the page renderer
+    Object.assign(globalThis, {DOMParser: dom.window.DOMParser, Node: dom.window.Node});
 
     // Match browser resolution of relative fetch requests.
     globalThis.Request = class extends originalRequest {
@@ -68,11 +76,20 @@ beforeEach(() => {
 // Restore the environment after each test.
 afterEach(() => {
 
+    // Release page events before resetting data
+    State.delete().event();
+
+    // Clear the previous navigation
+    State.get().reset();
+
     // Restore all replaced methods.
     mock.restoreAll();
 
     // Restore the native request constructor.
     globalThis.Request = originalRequest;
+
+    // Restore the original renderer globals
+    Object.assign(globalThis, originalDom);
 
     // Close the isolated document.
     dom.window.close();
@@ -315,5 +332,232 @@ it("accepts page state containing a new-tab redirect", async () => {
 
     // Verify the separate destination was opened.
     assert.equal(open.mock.callCount(), 1);
+
+});
+
+/**
+ * Navigation Fixture
+ *
+ * Register a reactive page using the real page lifecycle.
+ *
+ * @package    kzarshenas/crazyphp
+ * @author     kekefreedog <kevin.zarshenas@gmail.com>
+ * @copyright  2026 Kévin Zarshenas
+ */
+class searchPage extends Crazypage {
+
+    /** Public Parameters
+     ******************************************************
+     */
+
+    /** Field change observer */
+    public changed = mock.fn((state:{search:string}, _previous:unknown) => {
+
+        // Render the observed value in the live document
+        document.getElementById("crazy-root")!.textContent = state.search;
+
+    });
+
+    /** Public Methods
+     ******************************************************
+     */
+
+    /**
+     * Register Search
+     *
+     * @returns {void}
+     */
+    public onReady = ():void => {
+
+        // Observe the search path relative to the mounted page
+        this.registerEvents([{name: "search", selector: "search", callback: this.changed}]);
+
+    }
+
+}
+
+// Exercise a direct HTML visit followed by two accepted SPA transitions
+it("detaches outgoing events before replacing the same route and preserves shared listeners", async () => {
+
+    // Prepare the direct page request
+    const initial = await Page.loadUrl({name: "Home", status: {urlLoaded: true, contentLoaded: true}});
+
+    // Supply page responses through the request layer
+    mock.method(globalThis, "fetch", async(request:Request) => {
+
+        // Read the URL of the state request
+        const url = new URL(request.url);
+
+        // Prepare result
+        const result = Response.json({search: url.pathname});
+
+        // Verify state mode even when the route has its own query
+        assert.equal(url.searchParams.get("catch_state"), "true");
+
+        // Verify explicit route parameters
+        if(url.pathname === "/next")
+
+            // Preserve the supplied filter
+            assert.equal(url.searchParams.get("filter"), "active");
+
+        // Return the simulated page
+        return result;
+
+    });
+
+    // Load state for the existing server markup
+    const first = new searchPage(await Page.loadPageState(initial));
+
+    // Register the page selectors
+    first.onReady();
+
+    // Check the initial snapshot
+    assert.deepEqual(first.pageState, {search: "/"});
+
+    // Trigger a real page change
+    State.set().page("Home.search", "first");
+
+    // Observe the route independently of the page instance
+    const shared = mock.fn();
+
+    // Attach a persistent application subscription
+    State.set().event("shared", shared, "_page.Home.search", {context: "page", target: "Home"});
+
+    // Load the same route with new parameters
+    const next = await Page.loadPageState({
+        name: "Home",
+        url: new URL("https://toolkit.test/next?filter=active#content"),
+        content: (state:{search:string}) => '<div id="crazy-root">' + state.search + '</div>',
+    });
+
+    // Render the incoming page using the loader
+    const second = new searchPage(await Page.loadContent(next));
+
+    // Verify that the template received the new page snapshot
+    assert.equal(document.getElementById("crazy-root")?.textContent, "/next");
+
+    // Register the incoming page
+    second.onReady();
+
+    // Trigger its callback
+    State.set().page("Home.search", "second");
+
+    // Verify the reactive update reached the rendered document
+    assert.equal(document.getElementById("crazy-root")?.textContent, "second");
+
+    // Verify the outgoing instance never received the incoming payload
+    assert.equal(first.changed.mock.callCount(), 1);
+
+    // Verify the incoming instance received one update
+    assert.deepEqual(second.changed.mock.calls[0].arguments, [{search: "second"}, {search: "/next"}]);
+
+    // Load a different route
+    await Page.loadPageState({name: "Schedule", url: new URL("https://toolkit.test/schedule")});
+
+    // Simulate an update to a previously mounted page
+    State.set().page("Home.search", "third");
+
+    // Verify the old page could not overwrite the document
+    assert.equal(document.getElementById("crazy-root")?.textContent, "second");
+
+    // Verify the departed instance stayed detached
+    assert.equal(second.changed.mock.callCount(), 1);
+
+    // Verify application listeners survived both transitions
+    assert.equal(shared.mock.callCount(), 3);
+
+});
+
+// Preserve active listeners when the next page fails to load
+it("keeps outgoing page observers on failed navigation", async () => {
+
+    // Mount the current page
+    const current = new searchPage({name: "Home"});
+
+    // Register the current observer
+    current.onReady();
+
+    // Reject the state request before a new page is accepted
+    mock.method(globalThis, "fetch", async () => Promise.reject(new Error("offline")));
+
+    // Check rejection
+    await assert.rejects(Page.loadPageState({name: "Schedule", url: new URL("https://toolkit.test/schedule")}));
+
+    // Update the active page
+    State.set().page("Home.search", "still mounted");
+
+    // Check the active observer
+    assert.equal(current.changed.mock.callCount(), 1);
+
+});
+
+// Verify the partial loader updates its requesting page and retains the query
+it("loads missing partial state once and ignores stale or read-only responses", async () => {
+
+    // Supply a stable current page instance
+    let current = {name: "Home"};
+
+    // Provide the live page to both state helpers
+    window.Crazyobject.currentPage.get = () => current;
+
+    // Set a current query parameter
+    window.history.replaceState({}, "", "/home?view=grid");
+
+    // Return a distinct result for each fetch
+    let count = 0;
+
+    // Inspect the outgoing request
+    const fetch = mock.method(globalThis, "fetch", async () => Response.json({search: ++count}));
+
+    // Request content for a registered partial without supplied state
+    const result = await Partial.loadContent({
+        scriptLoaded: {html: () => ""} as unknown as LoaderPartialOptions["scriptLoaded"],
+        status: {scriptRegistered: true},
+    });
+
+    // Read the input passed to fetch
+    const request = fetch.mock.calls[0].arguments[0];
+
+    // Confirm the framework built a request
+    assert.ok(request instanceof Request);
+
+    // Read the state URL
+    const url = new URL(request.url);
+
+    // Confirm query preservation
+    assert.equal(url.searchParams.get("view"), "grid");
+
+    // Confirm state mode
+    assert.equal(url.searchParams.get("catch_state"), "true");
+
+    // Verify the partial status
+    assert.equal(result.status?.hasState, true);
+
+    // Verify the correct page was updated
+    assert.deepEqual(State.get().page(), {search: 1});
+
+    // Reuse materialized content
+    await Partial.loadContent(result);
+
+    // Verify there was no second fetch
+    assert.equal(count, 1);
+
+    // Fetch without applying the response
+    await Crazypage.loadPageState("", false);
+
+    // Begin a refresh
+    const pending = Crazypage.loadPageState();
+
+    // Replace the active page while the request is in flight
+    current = {name: "Schedule"};
+
+    // Wait for the old response
+    await pending;
+
+    // Verify neither response changed the old page
+    assert.deepEqual(State.get().page("Home"), {search: 1});
+
+    // Verify the new page did not inherit old data
+    assert.equal(State.get().page(), null);
 
 });

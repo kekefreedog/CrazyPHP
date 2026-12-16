@@ -1,7 +1,7 @@
 {
     "compilerOptions": {
         "target": "es6",
-        "lib": ["es6", "dom", "es2017"],
+        "lib": ["es2022", "dom", "dom.iterable"],
         "module": "esnext",
         "moduleResolution": "bundler",
         "sourceMap": true,

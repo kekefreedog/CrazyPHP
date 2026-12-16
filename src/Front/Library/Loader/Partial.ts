@@ -175,69 +175,51 @@ export default class Partial {
     }
 
     /**
-     * Load Content
-     * 
-     * Load html Content of the page
-     * 
-     * @param options:LoaderPartialOptions Options with all page details
-     * @return Promise<LoaderPartialOptions>
+     * Load Partial Content
+     *
+     * @param options Partial request and any supplied state
+     * @returns {Promise<LoaderPartialOptions>}
      */
-    public static loadContent = async(options:LoaderPartialOptions):Promise<LoaderPartialOptions> =>  {
+    public static loadContent = async(options:LoaderPartialOptions):Promise<LoaderPartialOptions> => {
 
-        // Check status
-        if(options.status?.contentLoaded === true)
+        // Prepare result
+        const result = options;
 
-            // Stop function
-            return options;
+        // Preserve previously loaded content
+        if(!result.status?.contentLoaded){
 
-        // Declare state
-        let stateObject:Object = {};
+            // Fetch missing state before attaching the template
+            if(!result.status?.hasState && result.scriptLoaded){
 
-        // Prepare stateObject
-        if(options.status?.hasState){
+                // Load the current page snapshot
+                result.state = await Crazypage.loadPageState();
 
-            // Set state
-            stateObject = options.state as object;
+                // Mark the response as available
+                Partial.setStatus(result, "hasState", true);
 
-        }else
-        // Check options.scriptLoaded
-        if(options.scriptLoaded && options.scriptLoaded !== null){
-            
-            // Get state
-            // @ts-ignore
-            stateObject = await Crazypage.loadPageState();
+            }else if(!result.status?.hasState){
 
-            // check options status
-            if(options.status && options.status === null){
+                // Provide an empty template context
+                result.state = {};
 
-                // Set options status
-                options.status = {};
+            }
 
-                // Set status
-                options.status.hasState = true;
+            // Attach the registered template
+            if(result.status?.scriptRegistered && result.scriptLoaded){
+
+                // Store the rendering function
+                result.content = result.scriptLoaded.html;
+
+                // Mark the content as ready
+                Partial.setStatus(result, "contentLoaded", true);
 
             }
 
         }
 
-        // Push stateObject into state
-        options.state = stateObject;
+        // Return result
+        return result;
 
-        // Check name
-        if(options.status?.scriptRegistered === true && options.scriptLoaded){
-
-            // Push content into option
-            // @ts-ignore
-            options.content = options.scriptLoaded.html;
-        
-            // Set options
-            options = this.setStatus(options, "contentLoaded", true);
-
-        }
-
-        // Return options
-        return options;
-        
     }
 
     /**

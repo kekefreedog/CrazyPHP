@@ -531,6 +531,23 @@ export default class Page {
             // Normalize caller-supplied relative URLs
             const pageUrl = new URL(String(result.url), window.location.href);
 
+            // Preserve allowed query parameters when loading the current page
+            if(pageUrl.href === Crazyurl.get(true)){
+
+                // Resolve the parameters declared by this page
+                const params = Crazyurl.getQueryParameters(result.scriptLoaded?.queryParameters);
+
+                // Encode the current parameters once
+                pageUrl.search = Crazyrequest.toQueryString(params);
+
+            }
+
+            // Preserve explicit route arguments and remove the browser fragment
+            pageUrl.hash = "";
+
+            // Request state even when the route already contains a query
+            pageUrl.searchParams.set("catch_state", "true");
+
             // Prepare the page state request
             const query = new Crazyrequest(pageUrl.href, {
                 method: "get",
@@ -538,17 +555,8 @@ export default class Page {
                 from: "internal",
             });
 
-            // Preserve allowed query parameters when loading the current page
-            const queryParams = pageUrl.href === Crazyurl.get(true)
-                ? Crazyurl.getQueryParameters(result.scriptLoaded?.queryParameters)
-                : {}
-            ;
-
             // Fetch the page state and dispatch its response events
-            const pageState = await query.fetch({
-                catch_state: true,
-                ...queryParams
-            });
+            const pageState = await query.fetch();
 
             // Clear the consumed state cookie
             Cookie.clear(Page.COOKIE_UUID_STATE, "/");
@@ -560,7 +568,7 @@ export default class Page {
                     (event:LoaderEventRedirection) => event.type === "redirect" &&
                     event.target !== "_blank" &&
                     (
-                        event.name || 
+                        event.name ||
                         event.url
                     )
                 )
@@ -568,6 +576,9 @@ export default class Page {
 
                 // Leave the redirect event in charge of the next page
                 throw Page._redirected;
+
+            // Detach outgoing listeners before a same-name page receives new data
+            State.get().releasePageEvents();
 
             // Store only accepted page state
             State.set().page(result.name, pageState);

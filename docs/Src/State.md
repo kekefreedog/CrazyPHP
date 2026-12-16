@@ -1,25 +1,30 @@
 # State
 
-State is the mechanism that passes data from the PHP backend to the frontend on every page load and API response, and then keeps the frontend reactive to updates. The PHP side builds a state object; the frontend stores it in a Killa store and fires callbacks when slices of it change.
+PHP controllers prepare page data. The browser stores accepted responses in memory and subscribes to changes through the TypeScript `State` API.
 
 ---
 
 ## PHP — building the state
 
-Every controller has access to `State` via the inherited `static::State()` helper:
+Use the inherited `static::State()` helper in the page controller.
 
 ```php
-$state = static::State();
-$state
+# Build the page payload
+$data = static::State()
     ->pushTitle("My Page")
     ->pushResults($queryResults)
     ->pushForm(Form::MY_FORM)
     ->pushPartialState("workstation_collection", $workstations)
     ->pushContext()
-    ->render();
+    ->render()
+;
 ```
 
-`render()` serialises everything into a JSON structure and sends it as the HTTP response.
+`Library\State\Page::render()` normally returns an array for the HTML template. Pass it to the controller’s `static::Structure()` and send the HTML with `static::Response()`. The same controller also serves state requests.
+
+- A truthy `?catch_state=true` requests an API response and ends the PHP request. The transport can be JSON or MessagePack.
+- In the framework’s catch-state environment mode, `render()` throws `CatchState` with the payload. Let the framework handle it.
+- On the first interactive visit the loader can reuse cached state identified by the page UUID. Subsequent SPA navigation requests the destination state before rendering.
 
 ### `Library\State\Page` — key methods
 
@@ -64,166 +69,90 @@ $state
 
 ---
 
-## Frontend — the Killa store (`State.ts`)
+## Frontend state
 
-`State` is a singleton wrapping the Killa reactive store. It is initialised once by `Crazyobject` at boot.
+Import `State` from `crazyphp`. The singleton initializes on first access. Use an accessor and its operation together. A nested accessor or an `await` between them can change the shared access mode.
 
-Default root keys:
-
-| Key | Holds |
+| Path | Data |
 |---|---|
-| `_page` | Per-page state, keyed by page class name |
-| `_global` | App-wide state (language, user, etc.) |
-| `_partial` | Global partial state shared across pages |
+| `_page.<Name>` | Page data keyed by the registered page name |
+| `_global` | Application data held in memory |
+| `_partial.<name>` | Shared partial data |
 
-### Core API
+`window.Crazyobject.state` is a separate `Crazystate` instance backed by LocalForage. The Killa store survives SPA navigation and starts fresh on a full browser reload.
 
-```typescript
-import { State } from "crazyphp";
-
-// Read / write arbitrary path
-State.get().data("_page.Home.results");
-State.get().data("_page.Home.results", newValue);
-
-// Page-scoped shorthand (auto-resolves current page name)
-State.get().page();                 // entire page state
-State.get().page("Home");           // specific page
-State.get().page("Home", newData);  // update
-
-// Global partial state
-State.get().globalPartial("workstation_collection");
-State.get().globalPartial("workstation_collection", data);
-
-// Full store snapshot
-State.get().all();
-
-// Register a reactive listener
-State.get().event("myEvent", callback, "_page.Home.results");
-
-// Clear all state
-State.get().reset();
-```
-
-Paths use dot notation: `_page.Home._ui.partials.workstation_collection`.
-
----
-
-## Page integration — `Crazypage`
-
-Pages connect to the state store via `statePageEvents` and `registerEvents()`.
+### Read and write
 
 ```typescript
-export default class Settings extends Crazypage {
+/**
+ * Dependances
+ */
+import {State} from "crazyphp";
 
-    public statePageEvents: stateEvent[] = [
-        {
-            name: "workstations",
-            selector: "_ui.partials.workstation_collection",
-            callback: (state, prevState) => {
-                // called whenever that path changes
-                let partial = this.getPartial("workstation_collection");
-                partial?.scriptRunning?.reload({ state, global: state });
-            }
-        },
-        {
-            name: "search",
-            selector: "search",
-            callback: (state, prevState) => { /* … */ }
-        },
-    ];
+// Store a complete page response
+State.set().page("Home", response);
 
-    public constructor(options: LoaderPageOptions) {
-        super(options);
-        this.onReady();
-        this.registerEvents(this.statePageEvents);
-    }
+// Read a nested field from a detached snapshot
+const search = State.get().page("Home", "search");
 
-    public onReady = (): void => { /* mount logic */ }
-}
+// Update just that field
+State.set().page("Home.search", "today");
+
+// Read the same value by root path
+const query = State.get().data("_page.Home.search");
+
+// Remove an item and close the gap in the array
+State.delete().data("_page.Home.results.0");
+
+// Share a partial across pages
+State.set().globalPartial("toolbar", {compact: true});
+
+// Set an application preference for this session
+State.set().data("_global.language", "fr");
 ```
 
-`registerEvents()` subscribes each entry to the Killa store. The `selector` is a dot-notation path relative to the current page's slice of `_page`. When that path changes, `callback(newState, prevState)` fires.
+`State.get().page()` resolves the current page. During mounting, prefer the explicit page name because the loader sets the current page at the end of navigation. Missing paths return `null`. Write through `State.set()` to notify listeners. Changing a returned snapshot only affects that copy.
 
-### Reading the initial state in `onReady`
+### Page events
+
+Declare relative selectors in `statePageEvents`. After initialization call `this.registerEvents(this.statePageEvents)` as shown in [Pages](Pages.md). A selector such as `_ui.partials.workstation_collection` observes that path under the page name. Its callback receives the current and previous **page snapshots**. A page may be absent on creation, deletion or reset.
+
+The loader releases outgoing page listeners after accepting the response and before writing the incoming state, including on a same-name route change. A rejected request or redirect-only response leaves the mounted page’s listeners in place until the next accepted navigation. Page data remains available by name.
+
+For a listener with an independent lifetime, choose a unique event name and remove it when finished.
 
 ```typescript
-// Sync — already in store after page load
-let state = this.pageState;
+// Watch Home from another part of the application
+State.set().event(
+    "home_search",
+    callback,
+    "_page.Home.search",
+    {context: "page", target: "Home"}
+);
 
-// Async — force a fresh fetch from the server
-let freshState = await this.getPageState(true);
+// Release only this subscription
+State.delete().event("home_search");
 ```
 
----
+Re-registering a name replaces its subscription. `State.delete().event()` clears all named callbacks and preserves direct Killa subscribers. Page registration adds `lifetime: "page"` for automatic disposal.
 
-## Partial state updates
+### Page refresh and partials
 
-The most common pattern for reactive partials:
+- `this.pageState` is the snapshot captured at construction. Read `State.get().page(name)` for the latest value.
+- `this.getPageState(true)` requests a fresh response for the page instance.
+- The partial loader uses `Crazypage.loadPageState()` when state is missing. It preserves the URL query and updates the requesting page only if it is still current. Pass `false` as the second argument when fetching a different URL for inspection.
 
-**PHP controller (API endpoint):**
-```php
-$state = static::State();
-$state
-    ->pushPartialState("workstation_collection", $updatedData)
-    ->render();
-```
+### Reset and store access
 
-**TypeScript page event handler:**
-```typescript
-{
-    name: "workstations",
-    selector: "_ui.partials.workstation_collection",
-    callback: (state, prevState) => {
-        this.getPartial("workstation_collection")
-            ?.scriptRunning
-            ?.reload({ state, global: state });
-    }
-}
-```
+| Call | Effect |
+|---|---|
+| `State.get().all()` | Collect detached shared and page data |
+| `State.delete().page("Home")` | Remove the Home data |
+| `State.delete().all()` or `State.get().reset(false)` | Restore the initial data and keep dynamic methods |
+| `State.get().reset()` | Restore the initial data and remove dynamic methods |
 
-`partial.scriptRunning.reload(state)` re-renders the Handlebars template with the new data and calls `onReady()` on the partial class.
+Reset preserves subscriptions. Dispose listeners first when they must not run during reset.
 
----
+Each page normally uses its own Killa store. Reads and changes clone only the addressed store. Shared partials and globals use a common store. To inspect the whole application, prefer `all()`. Calling `store()`, registering an event that requires full application snapshots, or replacing the entire `_page` namespace joins the stores for the rest of the session. This preserves a live Killa reference and enables direct writes and cross-page subscriptions. Subsequent operations in that mode clone the combined data. A custom schema with preloaded pages also starts in combined mode.
 
-## State recovery (catch_state)
-
-When the frontend navigates to a page it requests the state with `?catch_state=true` appended to the URL. On the PHP side this activates a special execution mode: the controller runs normally but throws a `CatchState` exception at `render()` time, which is caught by the framework to return pure JSON instead of a full HTML page.
-
-This means the same controller method handles both:
-- **Full page load** (browser navigation) → returns HTML with embedded initial state
-- **SPA navigation** → returns JSON state only
-
----
-
-## Global state
-
-Data that must survive page transitions is stored in `_global`:
-
-```typescript
-// Written at boot (app/Front/index.ts)
-window.Crazyobject = new Crazyobject({
-    globalStateCollection: {
-        "language": Crazylanguage.getNavigatorLanguage()
-    }
-});
-
-// Read anywhere
-State.get().data("_global.language");
-```
-
----
-
-## Data flow summary
-
-```
-Controller::pushPartialState("wsc", $data)
-  └─ State::render() → JSON: { _ui: { partials: { wsc: … } } }
-
-Frontend receives JSON (catch_state)
-  └─ State.get().page("Settings", json) → stored in Killa
-
-statePageEvents["workstations"] fires
-  └─ selector matches "_ui.partials.workstation_collection"
-  └─ callback(newState, prevState)
-       └─ partial.scriptRunning.reload(newState) → re-renders DOM
-```
+Run `node --import tsx tests/Front/Bench/state.ts` in the library to measure the median cost of a read and a reactive write while an unrelated scheduling dataset grows.

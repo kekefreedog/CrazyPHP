@@ -156,32 +156,29 @@ export default abstract class Crazypage {
      */
 
     /**
-     * Register Events
-     * 
+     * Register Page Events
+     *
+     * @param events Subscriptions owned by this page instance
      * @returns {void}
      */
     public registerEvents = (events:stateEvent[]):void => {
 
-        // Check page events
-        if(this.options?.name && this.statePageEvents && this.statePageEvents.length)
+        // Resolve the page once for all callbacks
+        const page = this.options?.name;
 
-            // Iteration of page event
-            for(let event of this.statePageEvents){
+        // Require a named page
+        if(page)
 
-                // Push event into state
+            // Register the supplied relative selectors
+            for(const event of events)
+
+                // Release these listeners on the next accepted navigation
                 State.set().event(
-                    `${this.options.name}_${event.name}`,
+                    page + "_" + event.name,
                     event.callback,
-                    `_page.${this.options.name}.${event.selector}`,
-                    {
-                        context: 'page',
-                        target: this.options.name 
-                    }
+                    "_page." + page + "." + event.selector,
+                    {context: "page", target: page, lifetime: "page"}
                 );
-
-                console.log(`${event.name} (${this.options.name}_${event.name}) registered`);
-
-            }
 
     }
 
@@ -664,61 +661,48 @@ export default abstract class Crazypage {
 
     /**
      * Load Page State
-     * 
-     * Load current page state
-     * 
-     * @param url:string
-     * @param updateState:boolean
-     * @returns {Promise(Object|Array<any>)}
+     *
+     * @param url Optional page URL with query parameters
+     * @param updateState Update the current page when still mounted
+     * @returns {Promise<PageState>}
      */
-    public static loadPageState = async (url:string = "", updateState:boolean = true):Promise<PageState> => { 
+    public static loadPageState = async(url:string = "", updateState:boolean = true):Promise<PageState> => {
 
-        // Check state stored
-        /* let internStoreState = State.get().page();
+        // Resolve relative URLs against the active page
+        const target = new URL(url || window.location.href, window.location.href);
 
-        // Check internStoreState
-        if(internStoreState){
+        // Request the state representation
+        target.searchParams.set("catch_state", "true");
 
-            // Return
-            return internStoreState;
+        // Capture the requesting instance before awaiting the response
+        const current = window.Crazyobject.currentPage.get();
 
-        }else{ */
-            
-            // Check url
-            if(!url)
+        // Prepare the page request
+        const query = new Crazyrequest(target.href, {
+            method: "get",
+            cache: false,
+            responseType: "json",
+            from: "internal"
+        });
 
-                // Get current url
-                url = Crazyurl.get(true);
+        // Prepare result
+        const result:PageState = await query.fetch();
 
-            // New query
-            let query = new Crazyrequest(
-                `${url}?catch_state=true`,
-                {
-                    method: "get",
-                    cache: false,
-                    responseType: "json",
-                    from: "internal"
-                }
-            );
+        // Ignore stale responses after navigation
+        if(
+            updateState &&
+            current?.name &&
+            current === window.Crazyobject.currentPage.get() &&
+            result &&
+            typeof result === "object"
+        )
 
-            // Rerurn result
-            return query.fetch()
-                .then((value:any) => {
+            // Replace the page under its actual name
+            State.set().page(current.name, result);
 
-                    // Check value
-                    if(updateState && value && Object.keys(value))
+        // Return result
+        return result;
 
-                        // Set page state
-                        State.set().page(value);
-
-                    // Return value
-                    return value;
-
-                })
-            ;
-
-        /* } */
-        
     }
 
 }

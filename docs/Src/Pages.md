@@ -64,7 +64,7 @@ class Home extends Controller {
 }
 ```
 
-`State::render()` returns a JSON object the frontend stores as the page state.
+For a direct visit, pass the array from `$state->render()` to the HTML template. For an SPA visit, the same controller handles the [state request](State.md).
 
 ### HTML-only pages
 
@@ -131,16 +131,16 @@ Key members of the abstract `Crazypage` class:
 | `static html` | Compiled Handlebars template function |
 | `static css` | Compiled styles |
 | `static parameters` | URL parameters declared by the route |
-| `pageState` | Current page state from the Killa store |
+| `pageState` | Page snapshot captured at construction |
 | `statePageEvents` | Array of reactive state listeners |
 | `onReady()` | Called on mount and after each reload |
-| `registerEvents(events)` | Subscribes `statePageEvents` to the state store |
+| `registerEvents(events)` | Watches the supplied page-relative selectors until the next accepted navigation |
 | `getPartial(name)` | Returns the `RegisterPartialScanned` for a partial in this page |
 | `getAllPartials()` | Returns all scanned partials |
 | `getPageState(forceRefresh?)` | Async — fetches state from the server |
 | `redirectTo(path)` | Navigate to an absolute path |
 | `redirectByName(name, options)` | Navigate using a route name |
-| `static loadPageState(url?)` | Static loader used by `LoaderPage` |
+| `static loadPageState(url?, updateState?)` | Refreshes the current page for partials unless updates are disabled |
 
 ---
 
@@ -155,8 +155,8 @@ loadPageDetail          initialise status flags
   ↓ openNewTab          open in new tab if requested
   ↓ loadPageCacheManager prepare IndexedDB cache
   ↓ loadScript          dynamically inject dist/page/app/<Name>.<hash>.js
+  ↓ loadPageState       accept state, release outgoing page events and store the response
   ↓ updateUrl           push new URL to browser history
-  ↓ loadPageState       fetch JSON state from server
   ↓ updateTitle         set document.title
   ↓ cleanPotentialExisitingPartials  destroy old partial instances
   ↓ loadStyle           inject compiled CSS
