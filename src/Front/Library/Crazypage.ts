@@ -177,7 +177,13 @@ export default abstract class Crazypage {
                     page + "_" + event.name,
                     event.callback,
                     "_page." + page + "." + event.selector,
-                    {context: "page", target: page, lifetime: "page"}
+                    {
+                        context: "page",
+                        target: page,
+                        lifetime: "page",
+                        payload: event.payload,
+                        equality: event.equality
+                    }
                 );
 
     }

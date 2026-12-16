@@ -63,3 +63,6 @@ export {default as Hash} from "./Library/Utility/Hash";
 export {default as DomRoot} from "./Library/Dom/Root";
 export {default as MapApi} from './Library/Map/Api';
 export {default as State} from './Library/State';
+
+/** Public state contracts */
+export type {StateEquality, StateEventOptions, StateListener, StateStore, StateWatchOptions} from "./Library/State";

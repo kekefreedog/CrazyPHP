@@ -121,6 +121,8 @@ window.Crazyobject.register(Home);
 
 ---
 
+Newly generated pages include an empty `statePageEvents` list and register it in `onReady`. Keep one registration after initialization. The existing example above registers from the constructor. Callbacks receive detached page snapshots by default. For large pages, use a narrow selector with `payload: "selection"` to receive the selected values directly. See [selected values and batching](State.md#subscribe-to-selected-values).
+
 ## Base class — `Crazypage`
 
 Key members of the abstract `Crazypage` class:

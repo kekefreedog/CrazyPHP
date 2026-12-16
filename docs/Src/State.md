@@ -79,7 +79,7 @@ Import `State` from `crazyphp`. The singleton initializes on first access. Use a
 | `_global` | Application data held in memory |
 | `_partial.<name>` | Shared partial data |
 
-`window.Crazyobject.state` is a separate `Crazystate` instance backed by LocalForage. The Killa store survives SPA navigation and starts fresh on a full browser reload.
+`window.Crazyobject.state` is a separate `Crazystate` instance backed by LocalForage. The in-memory state survives SPA navigation and starts fresh on a full browser reload.
 
 ### Read and write
 
@@ -134,7 +134,7 @@ State.set().event(
 State.delete().event("home_search");
 ```
 
-Re-registering a name replaces its subscription. `State.delete().event()` clears all named callbacks and preserves direct Killa subscribers. Page registration adds `lifetime: "page"` for automatic disposal.
+Re-registering a name replaces its subscription. `State.delete().event()` clears all named callbacks and preserves direct store subscribers. Page registration adds `lifetime: "page"` for automatic disposal.
 
 ### Page refresh and partials
 
@@ -153,6 +153,101 @@ Re-registering a name replaces its subscription. `State.delete().event()` clears
 
 Reset preserves subscriptions. Dispose listeners first when they must not run during reset.
 
-Each page normally uses its own Killa store. Reads and changes clone only the addressed store. Shared partials and globals use a common store. To inspect the whole application, prefer `all()`. Calling `store()`, registering an event that requires full application snapshots, or replacing the entire `_page` namespace joins the stores for the rest of the session. This preserves a live Killa reference and enables direct writes and cross-page subscriptions. Subsequent operations in that mode clone the combined data. A custom schema with preloaded pages also starts in combined mode.
+### Subscribe to selected values
 
-Run `node --import tsx tests/Front/Bench/state.ts` in the library to measure the median cost of a read and a reactive write while an unrelated scheduling dataset grows.
+Existing page subscriptions receive two detached page snapshots. Setting `payload: "page"` makes this default explicit. A listener registered without page context receives the application root. The optional `payload: "selection"` sends only the selected value and its previous value. Objects and arrays are detached for each matching callback. A missing selection reads as `null`.
+
+```typescript
+// Observe a scalar using the generated page's event list
+public statePageEvents:stateEvent<string | null>[] = [
+    {
+        name: "view",
+        selector: "View",
+        payload: "selection",
+        callback: (view, previousView) => this._showView(view, previousView)
+    }
+];
+
+// Register once after the page initializes
+public onReady = ():void => {
+
+    // Attach this page's listeners
+    this.registerEvents(this.statePageEvents);
+
+};
+```
+
+The generated page already calls `registerEvents` from `onReady`. Keep that call after initialization. For mixed lists, type individual items with `stateEvent<CallbackPayload, SelectedValue>` before collecting them in a `stateEvent[]`. The second generic defaults to the first. The same options work with a root path.
+
+```typescript
+// Observe a small subtree independently from the page instance
+State.set().event<{name:string} | null>(
+    "current_project",
+    project => renderProject(project),
+    "_page.Planning.Project",
+    {payload: "selection", equality: "shallow"}
+);
+```
+
+Equality applies to the **selector**, independently of the payload. Shared branches skip comparison. Equal writes are suppressed before publication, including replacement with structurally identical data.
+
+| Equality | Delivery rule |
+|---|---|
+| `deep` (default) | Compare values recursively, stopping at shared references |
+| `reference` | Compare selected identities using `Object.is`. Replacing an ancestor can create a fresh but equal child |
+| `shallow` | Compare fields or array elements one level down by identity |
+| `(next, previous) => boolean` | Return `true` to skip delivery. Inputs are detached. Prefer a narrower path when possible |
+
+### Batch synchronous edits
+
+```typescript
+// Commit related edits as one publication
+State.batch(() => {
+
+    // Select the report
+    State.set().page("Planning.View", "report");
+
+    // Set its scale
+    State.set().page("Planning.Zoom", 1.5);
+
+    // Restrict visible rows
+    State.set().page("Planning.Filter", "active");
+
+});
+```
+
+Reads see pending changes, including through the live store. Nested batches join the outer batch. A successful outer call returns the callback result and publishes once if the final values changed. Matching listeners receive final data first and original data second. A listener that writes again starts a separate synchronous publication before the outer notification loop continues.
+
+An exception escaping the outer callback discards pending data and propagates. Catching an inner exception inside the outer callback keeps edits made before the catch. There are no nested savepoints. An exception in a listener occurs after commit and propagates to the caller. Listener registration, method registration and external side effects are outside data rollback.
+
+Keep callbacks synchronous. Fetch or await data first. Returning a promise raises a `TypeError` and discards pending edits. A promise already started by user code can continue later.
+
+### Large datasets
+
+- Read a leaf with `State.get().page("Planning.rows.42.status")`. Reading the entire page copies the entire page.
+- Edit the smallest useful path. A single indexed edit copies the containing array's slots once and shares untouched rows. Group many edits to that array in one batch so the copy is reused.
+- Prefer selected scalar or small record subscriptions. Each matching legacy listener makes independent copies of both the previous and current page. Full snapshots remain proportional to page size and listener count.
+- Use `State.get().all()` for an intentional application snapshot. Calling `store()` keeps the same storage and cost model for ordinary path operations.
+
+```typescript
+// Apply received edits without reading or replacing the full collection
+State.batch(() => {
+
+    // Group all changes to this array
+    for(const edit of edits)
+
+        // Change only the affected leaf
+        State.set().page("Planning.rows." + edit.index + ".status", edit.status);
+
+});
+```
+
+### Storage and compatibility
+
+CrazyPHP uses one internal Zustand Vanilla store. Only `stateStore.ts` imports the backend. Applications continue importing `State` from `crazyphp`. No React runtime, backend selection or application rewrite is needed. Refresh dependencies and rebuild frontend bundles when upgrading. Linked installations must resolve `zustand/vanilla` from the framework's own location.
+
+`State.get().store()` returns a stable facade with `getState`, `getServerState`, `setState`, `subscribe`, `resetState` and `destroy`. The updater receives a private draft. Return a partial root to merge top-level fields or pass `true` as the second argument to replace the root. Both paths isolate incoming values. `subscribe` returns an individual disposer. `destroy` clears every subscription including named ones, so page owners should use their own disposers. Arbitrary live-store function selectors run against a detached root, which costs a full copy. Prefer named path selectors for large data, especially for reference comparisons.
+
+Keep state as acyclic data. Arrays, enumerable object data, dates, regular expressions, maps and sets are copied. Class instances become data records. Opaque functions retain their identity. Use dynamic methods for behavior. Compare values by path instead of relying on the enumeration order of page names after deletion and recreation. The live store's marker symbol is internal. Server snapshots and forced replacements are now isolated. Redundant root merges no longer notify observers. Map comparison checks all entries and regular expressions include their flags.
+
+See the [interactive performance report](StatePerformance.html) and [validation and reproduction notes](StateMigration.md).

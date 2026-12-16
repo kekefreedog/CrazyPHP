@@ -1,7 +1,7 @@
 /**
  * Frontend State Tests
  *
- * Exercise application snapshots, page isolation and Killa subscription ownership.
+ * Exercise application snapshots, page isolation and subscription ownership.
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
@@ -97,7 +97,7 @@ it("deletes top-level keys, resets data and optionally keeps methods", () => {
     // Remove the key
     State.delete().data("temporary");
 
-    // Confirm Killa did not merge it back
+    // Confirm the store did not merge it back
     assert.equal(State.get().data("temporary"), null);
 
     // Populate shared data
@@ -123,7 +123,7 @@ it("deletes top-level keys, resets data and optionally keeps methods", () => {
 
 });
 
-// Exercise individual Killa unsubscribe handles
+// Exercise individual unsubscribe handles
 it("isolates selector changes, replacements and same-function subscriptions", () => {
 
     // Prepare a page listener
@@ -182,7 +182,7 @@ it("isolates selector changes, replacements and same-function subscriptions", ()
 });
 
 // Verify the live store remains authoritative for raw consumers
-it("preserves subscriptions when joining pages and leaves external subscribers attached", () => {
+it("preserves subscriptions when accessing the live store and leaves external subscribers attached", () => {
 
     // Populate the page
     State.set().page("Home", {search: "first"});

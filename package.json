@@ -24,7 +24,7 @@
     },
     "devDependencies": {
         "@types/luxon": "^3.7.1",
-        "@types/node": "^20.14.10",
+        "@types/node": "^20.19.43",
         "@types/object-hash": "^3.0.6",
         "handlebars": "^4.7.8",
         "jsdom": "^29.1.1",
@@ -44,16 +44,16 @@
         "filepond-plugin-image-exif-orientation": "^1.0.11",
         "filepond-plugin-image-preview": "^4.6.12",
         "imask": "^7.6.1",
-        "killa": "^1.10.0",
         "luxon": "^3.7.2",
         "msgpackr": "^1.11.2",
         "pako": "^3.0.1",
         "reconnecting-websocket": "^4.4.0",
-        "tom-select": "^2.3.1"
+        "tom-select": "^2.3.1",
+        "zustand": "^5.1.0"
     },
     "peerDependencies": {
-        "kmaterialize": "*",
-        "@materializecss/materialize": "^2.1.0"
+        "@materializecss/materialize": "^2.1.0",
+        "kmaterialize": "*"
     },
     "peerDependenciesMeta": {
         "kmaterialize": {

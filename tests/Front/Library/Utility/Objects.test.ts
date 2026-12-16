@@ -152,7 +152,7 @@ describe("Front/Library/Utility/Objects", () => {
                 assert.equal(Object.getPrototypeOf(result), Object.prototype);
 
                 // Require the dangerous-looking root to be an ordinary own data property.
-                assert.equal(Object.hasOwn(result, "__proto__"), true);
+                assert.equal(Object.prototype.hasOwnProperty.call(result, "__proto__"), true);
 
                 // Preserve every literal filename after JSON serialization.
                 assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(
@@ -183,7 +183,7 @@ describe("Front/Library/Utility/Objects", () => {
             assert.equal(Array.isArray(result.package), true);
 
             // Store nested prototype-looking entries on the local leaf only.
-            assert.equal(Object.hasOwn(result.package, "__proto__"), true);
+            assert.equal(Object.prototype.hasOwnProperty.call(result.package, "__proto__"), true);
 
             // Leave shared arrays unchanged.
             assert.deepEqual(Object.getOwnPropertyDescriptors(Array.prototype), before);

@@ -45,6 +45,9 @@ export default class {{Name}} extends Crazypage {
      */
     public static readonly css = css;
 
+    /** Page-relative selectors released automatically on navigation */
+    public statePageEvents:stateEvent[] = [];
+
     /**
      * Constructor
      */
@@ -69,7 +72,8 @@ export default class {{Name}} extends Crazypage {
      */
     public onReady = ():void => {
 
-        console.log("hello {{Name}}");
+        // Attach page-owned callbacks after initialization
+        this.registerEvents(this.statePageEvents);
 
     }
 

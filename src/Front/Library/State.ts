@@ -1,7 +1,7 @@
 /**
  * Frontend State
  *
- * Manage reactive page, application and partial data with Killa.
+ * Manage reactive page, application and partial data.
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
@@ -11,12 +11,13 @@
 /**
  * Dependances
  */
-import {createStore} from "killa";
+import {container, equal, read, snapshot} from "./stateValues";
+import stateStore from "./stateStore";
 
 /**
  * State
  *
- * Route page operations to independent stores and preserve the public root schema.
+ * Keep page, partial and application state behind one snapshot API.
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
@@ -45,11 +46,14 @@ export default class State {
     /** Operation selected by the latest accessor */
     private _trigger:"set"|"get"|"delete" = "get";
 
-    /** Shared data and any pages requested through the live root store */
-    private _root = createStore<StatePage>(State.defaultSchema);
+    /** Private storage for every page and shared namespace */
+    private readonly _root = new stateStore(State.defaultSchema);
 
-    /** Isolated pages until a caller needs a live aggregate */
-    private _pages:Map<string, StateStore>|null = new Map();
+    /** Direct listeners have independent ownership from named events */
+    private readonly _direct = new Map<StateListener, () => boolean>();
+
+    /** Stable public store without access to internal references */
+    private readonly _live:StateStore;
 
     /** Named subscribers and their individual disposal handles */
     private readonly _events = new Map<string, StateSubscription>();
@@ -62,11 +66,30 @@ export default class State {
      */
     private constructor(){
 
-        // Keep custom preloaded pages in the root store
-        if(Object.keys(State.defaultSchema._page ?? {}).length)
+        // Keep one live handle across resets and navigations
+        this._live = Object.freeze<StateStore>({
+            $$store: Symbol("CrazyPHP.State"),
+            getState: () => snapshot(this._root.current()),
+            getServerState: () => snapshot(this._root.initial()),
+            setState: (update, force = false) => this._root.replace(update(this._live.getState()) || {}, force),
+            resetState: value => this._root.replace(container(value) ? value : this._root.initial(), true),
+            subscribe: this._subscribe,
+            destroy: () => {
 
-            // Preserve the supplied schema as one unit
-            this._pages = null;
+                // Dispose direct subscriptions individually
+                for(const unsubscribe of this._direct.values())
+
+                    // Remove the listener and release its registration
+                    unsubscribe();
+
+                // Release named callbacks as well
+                for(const name of this._events.keys())
+
+                    // Remove the corresponding handle
+                    this._removeEvent(name);
+
+            }
+        });
 
     }
 
@@ -128,6 +151,22 @@ export default class State {
 
     }
 
+    /**
+     * Publish Synchronous Data Changes Together
+     *
+     * @param callback Edits sharing one rollback boundary
+     * @returns {T}
+     */
+    public static batch<T>(callback:() => T):T {
+
+        // Preserve the current access mode when joining an active batch
+        const result = (State._instance ??= new State())._root.batch(callback);
+
+        // Return result
+        return result;
+
+    }
+
     /** Public Methods | Data
      ******************************************************
      */
@@ -135,40 +174,12 @@ export default class State {
     /**
      * Get Live Store
      *
-     * Raw writes and root subscriptions require one authoritative Killa store.
-     * Merge once and keep that store live for the lifetime of the singleton.
-     *
      * @returns {StateStore}
      */
     public store = ():StateStore => {
 
-        // Prepare result
-        const result = this._root;
-
-        // Join isolated pages on first access
-        if(this._pages){
-
-            // Capture the current data before switching modes
-            const snapshot = this._snapshot();
-
-            // Route subsequent operations to the same live store
-            this._pages = null;
-
-            // Populate the store before attaching page listeners
-            result.setState(() => snapshot, true);
-
-            // Transfer subscriptions without emitting a page change
-            for(const event of this._events.values()){
-
-                // Release the original page subscription
-                event.unsubscribe();
-
-                // Bind to the same path on the live store
-                event.unsubscribe = result.subscribe(event.callback, event.selector);
-
-            }
-
-        }
+        // Return the stable application-facing facade
+        const result = this._live;
 
         // Return result
         return result;
@@ -193,31 +204,16 @@ export default class State {
         // Reject empty segments and prototype traversal
         if(keys.every(part => part && !["__proto__", "constructor", "prototype"].includes(part))){
 
-            // Resolve the page partition when a page name is present
-            const page = keys[0] === "_page" ? keys[1] : undefined;
-
-            // Read a detached snapshot
+            // Resolve the branch before creating a snapshot
             if(this._trigger === "get"){
 
-                // Collect all pages only when explicitly requested
-                const snapshot = key === "_page"
-                    ? this._snapshot()
-                    : this._resolve(page, false).getState()
-                ;
-
-                // Select the requested value
-                result = this._read(snapshot, keys);
+                // Detach only the requested value
+                result = snapshot(read(this._root.current(), keys));
 
             }else if(this._trigger === "delete" || value !== undefined){
 
-                // Resolve the store responsible for this mutation
-                const store = key === "_page" ? this.store() : this._resolve(page, this._trigger === "set");
-
-                // Replace the root on deletion because Killa normally merges top-level keys
-                const remove = this._trigger === "delete";
-
-                // Apply the operation to Killa's private draft
-                store.setState(state => this._update(state, keys, value, remove), remove);
+                // Preserve unaffected branches
+                this._root.update(keys, value, this._trigger === "delete");
 
             }
 
@@ -290,7 +286,7 @@ export default class State {
         if(this._trigger === "get"){
 
             // Assemble the application data
-            result = this._snapshot();
+            result = this._live.getState();
 
         }else{
 
@@ -312,22 +308,8 @@ export default class State {
      */
     public reset = (removeMethods:boolean = true):void => {
 
-        // Restore shared data from Killa's initial schema
-        this._root.resetState();
-
-        // Restore isolated pages while preserving live subscriptions
-        if(this._pages){
-
-            // Capture the current stores before invoking any callbacks
-            const stores = Array.from(this._pages.values());
-
-            // Reset each page to an empty namespace
-            for(const store of stores)
-
-                // Notify listeners of removed data
-                store.resetState();
-
-        }
+        // Restore the original schema while keeping registrations
+        this._live.resetState();
 
         // Check method cleanup
         if(removeMethods){
@@ -373,7 +355,7 @@ export default class State {
         }else if(this._trigger === "get"){
 
             // Read the method
-            result = (this as any)[name];
+            result = typeof (this as any)[name] === "function" ? (this as any)[name] : undefined;
 
         }else if(this._trigger === "delete" && this._dynamicMethods.delete(name)){
 
@@ -400,11 +382,11 @@ export default class State {
      * @param options Page context and lifetime
      * @returns {any}
      */
-    public event = (
+    public event = <T = any, S = any>(
         name?:string,
-        callback?:(state:any, prevState:any) => void,
+        callback?:StateListener<T>,
         selector?:string,
-        options?:StateEventOptions
+        options?:StateEventOptions<S>
     ):any => {
 
         // Prepare result
@@ -419,42 +401,49 @@ export default class State {
             // Resolve the optional selector
             const keys = selector?.split(".");
 
-            // Keep page-relative subscriptions on their target store
-            const page = options?.context === "page" ? options.target : undefined;
+            // Resolve selectors against internal data without allocating snapshots
+            const select = keys ? (state:StatePage) => read(state, keys) : undefined;
 
-            // Use the live root for callbacks requiring application snapshots
-            const store = page && keys?.[0] === "_page" && keys[1] === page
-                ? this._resolve(page)
-                : this.store()
-            ;
-
-            // Translate a dot path into Killa's function selector
-            const select = keys ? (state:StatePage) => this._read(state, keys) : undefined;
-
-            // Give each subscription its own function because Killa annotates subscribers
+            // Resolve page context once per delivery for legacy dynamic targets
             const notify = (state:StatePage, previous:StatePage) => {
 
-                // Resolve dynamic page context when no target was supplied
+                // Keep explicit targets independent of the currently mounted page
                 const target = options?.context === "page"
                     ? options.target ?? window.Crazyobject.currentPage.get()?.name
-                    : undefined
-                ;
+                    : undefined;
 
-                // Pass the requested snapshots to the application
+                // Detach each matching listener's own payload
                 callback(
-                    target ? state._page?.[target] ?? null : state,
-                    target ? previous._page?.[target] ?? null : previous
+                    snapshot(target ? state._page?.[target] ?? null : state),
+                    snapshot(target ? previous._page?.[target] ?? null : previous)
                 );
 
             };
 
-            // Save the individual Killa disposal handle
+            // Subscribe once per name even when callbacks are reused
+            const dispose = this._watch(notify, select, options, callback);
+
+            // Track the handle independently from other registrations
             this._events.set(name, {
                 name,
                 callback: notify,
                 selector: select,
                 pageScoped: options?.lifetime === "page",
-                unsubscribe: store.subscribe(notify, select),
+                unsubscribe: () => {
+
+                    // Remove the original registration at most once
+                    const result = dispose();
+
+                    // Ignore stale handles after replacement
+                    if(result)
+
+                        // Release the callback and its owner
+                        this._events.delete(name);
+
+                    // Return result
+                    return result;
+
+                }
             });
 
         }else if(this._trigger === "get"){
@@ -467,7 +456,7 @@ export default class State {
             // Remove only the requested named subscriptions
             for(const key of name ? [name] : this._events.keys())
 
-                // Leave unrelated Killa subscribers intact
+                // Leave unrelated subscribers intact
                 this._removeEvent(key);
 
         }
@@ -495,59 +484,134 @@ export default class State {
 
     }
 
-    /** Private Methods | Stores
+    /** Private Methods | Subscriptions
      ******************************************************
      */
 
     /**
-     * Resolve Store
+     * Subscribe Through The Live Store
      *
-     * @param page Optional page name
-     * @param create Allocate a missing page on writes and subscriptions
-     * @returns {StateStore}
+     * @param callback Application subscriber
+     * @param selector Optional user code operating on detached state
+     * @param options Payload and comparison strategy
+     * @returns {Function}
      */
-    private _resolve = (page?:string, create:boolean = true):StateStore => {
+    private _subscribe = (
+        callback:StateListener,
+        selector?:(state:StatePage) => any,
+        options?:StateWatchOptions
+    ):() => boolean => {
 
-        // Prepare result
-        let result = this._root;
+        // Preserve direct subscriber identity
+        let result = this._direct.get(callback);
 
-        // Allocate each page independently
-        if(page && this._pages){
+        // Avoid duplicate listeners for the same function
+        if(!result){
 
-            // Keep reads and deletions free of new allocations
-            if(create && !this._pages.has(page))
+            // Detach arbitrary user selectors from the internal root
+            const select = selector ? (state:StatePage) => selector(snapshot(state)) : undefined;
 
-                // Start with an empty page namespace
-                this._pages.set(page, createStore<StatePage>({_page: {}}));
+            // Preserve full application snapshots for ordinary listeners
+            const notify = (state:StatePage, previous:StatePage) => callback(snapshot(state), snapshot(previous));
 
-            // Missing pages are absent from the shared root as well
-            result = this._pages.get(page) ?? this._root;
+            // Keep direct registrations separate from page navigation
+            const dispose = this._watch(notify, select, options, callback);
+
+            // Release the callback only once
+            result = () => {
+
+                // Unsubscribe the original listener
+                const result = dispose();
+
+                // Ignore stale handles after re-registration
+                if(result)
+
+                    // Drop the direct subscriber reference
+                    this._direct.delete(callback);
+
+                // Return result
+                return result;
+
+            };
+
+            // Retain the live handle until disposal
+            this._direct.set(callback, result);
 
         }
 
         // Return result
         return result;
 
-    }
+    };
 
     /**
-     * Assemble Root Snapshot
+     * Filter Publications Before Copying Callback Data
      *
-     * @returns {StatePage}
+     * @param notify Full page or root delivery
+     * @param select Internal selection
+     * @param options Optional payload and equality
+     * @param callback Selected payload delivery
+     * @returns {Function}
      */
-    private _snapshot = ():StatePage => {
+    private _watch(
+        notify:StateListener<StatePage>,
+        select:((state:StatePage) => any) | undefined,
+        options:StateWatchOptions | undefined,
+        callback:StateListener
+    ):() => boolean {
 
-        // Prepare the detached shared data
-        const result = this._root.getState();
+        // Bypass selection bookkeeping for ordinary raw root observers
+        const unfiltered = !select && !options?.equality && options?.payload !== "selection";
 
-        // Collect page snapshots without changing their subscriptions
-        if(this._pages)
+        // Use the entire root when no selector was supplied
+        const resolve = select ?? ((state:StatePage) => state);
 
-            // Visit each page once
-            for(const store of this._pages.values())
+        // Capture the comparison policy for this registration
+        const compare = options?.equality ?? "deep";
 
-                // Add only existing page entries
-                Object.assign(result._page, store.getState()._page);
+        // Resolve the initial value once
+        let last = unfiltered ? undefined : resolve(this._root.committed());
+
+        // Preserve synchronous depth-first delivery during nested writes
+        const result = this._root.subscribe(unfiltered ? notify : (state, previous) => {
+
+            // Resolve the branch before preparing either callback argument
+            const next = resolve(state);
+
+            // Shared references cannot have changed
+            let same = Object.is(next, last);
+
+            // Compare only changed selections with an applicable policy
+            if(!same && (select || options?.equality) && compare !== "reference")
+
+                // Keep custom comparison code away from internal references
+                same = typeof compare === "function"
+                    ? compare(snapshot(next), snapshot(last))
+                    : equal(next, last, compare === "deep");
+
+            // Skip snapshots for unmatched subscriptions
+            if(!same || (!select && !options?.equality)){
+
+                // Save the previous selection before reentrant writes
+                const prior = last;
+
+                // Update the cursor before invoking application code
+                last = next;
+
+                // Deliver only the selected branch on request
+                if(options?.payload === "selection")
+
+                    // Keep both arguments detached
+                    callback(snapshot(next), snapshot(prior));
+
+                else
+
+                    // Preserve legacy page and root arguments
+                    notify(state, previous);
+
+            }
+
+        });
 
         // Return result
         return result;
@@ -565,154 +629,46 @@ export default class State {
         // Unsubscribe just this callback
         this._events.get(name)?.unsubscribe();
 
-        // Release the registry entry
-        this._events.delete(name);
-
-    }
-
-    /** Private Methods | Paths
-     ******************************************************
-     */
-
-    /**
-     * Read Own Path
-     *
-     * @param state State snapshot
-     * @param keys Path segments
-     * @returns {any}
-     */
-    private _read = (state:StatePage, keys:string[]):any => {
-
-        // Prepare result
-        let result:any = state;
-
-        // Traverse explicit data properties
-        for(const key of keys){
-
-            // Check the next branch
-            if(
-                result === null ||
-                typeof result !== "object" ||
-                !Object.prototype.hasOwnProperty.call(result, key)
-            ){
-
-                // Preserve the missing-path convention
-                result = null;
-
-                // Stop at the missing branch
-                break;
-
-            }
-
-            // Follow the property
-            result = result[key] ?? null;
-
-        }
-
-        // Return result
-        return result;
-
-    }
-
-    /**
-     * Update Own Path
-     *
-     * @param state Detached Killa draft
-     * @param keys Validated path segments
-     * @param value Replacement value
-     * @param remove Delete the selected entry
-     * @returns {StatePage}
-     */
-    private _update = (state:StatePage, keys:string[], value:any, remove:boolean):StatePage => {
-
-        // Prepare result
-        const result = state;
-
-        // Start at the draft root
-        let current:any = result;
-
-        // Resolve the parent container
-        for(let index = 0; index < keys.length - 1; index++){
-
-            // Read the next branch
-            const key = keys[index];
-
-            // Create missing containers only on writes
-            if(
-                !Object.prototype.hasOwnProperty.call(current, key) ||
-                current[key] === null ||
-                typeof current[key] !== "object"
-            ){
-
-                // Stop deletion at missing parents
-                if(remove){
-
-                    // Mark the path as absent
-                    current = null;
-
-                    // End traversal
-                    break;
-
-                }
-
-                // Infer an array from the following numeric segment
-                current[key] = /^(0|[1-9]\d*)$/.test(keys[index + 1]) ? [] : {};
-
-            }
-
-            // Descend into the container
-            current = current[key];
-
-        }
-
-        // Read the final property name
-        const key = keys[keys.length - 1];
-
-        // Update the selected property
-        if(!remove){
-
-            // Assign the new value
-            current[key] = value;
-
-        }else if(current && Object.prototype.hasOwnProperty.call(current, key)){
-
-            // Preserve dense array indices
-            if(Array.isArray(current) && /^(0|[1-9]\d*)$/.test(key)){
-
-                // Remove the selected item
-                current.splice(Number(key), 1);
-
-            }else if(!Array.isArray(current)){
-
-                // Remove the selected object property
-                delete current[key];
-
-            }
-
-        }
-
-        // Return result
-        return result;
-
     }
 
 }
 
-/** Types
+/** Public Types
  ******************************************************
  */
 
-/** Public Killa store including reset and subscription disposal */
-type StateStore = ReturnType<typeof createStore<StatePage>>;
+/** Current and previous detached values */
+export type StateListener<T = any> = (state:T, previous:T) => void;
 
-/** Optional page projection and navigation cleanup */
-interface StateEventOptions {
+/** Comparators return true when the selection is unchanged */
+export type StateEquality<T = any> = "reference" | "shallow" | "deep" | ((next:T, previous:T) => boolean);
+
+/** Delivery and equality use separate types for legacy full-page callbacks */
+export interface StateWatchOptions<T = any> {
+    payload?:"page" | "selection";
+    equality?:StateEquality<T>;
+}
+
+/** Named listener context and lifetime */
+export interface StateEventOptions<T = any> extends StateWatchOptions<T> {
     context?:"page";
     target?:string;
     lifetime?:"page";
 }
 
-/** Lifecycle of one named Killa subscription */
+/** Detached live store for direct application access */
+export interface StateStore {
+    readonly $$store:symbol;
+    getState():StatePage;
+    getServerState():StatePage;
+    setState(update:(state:StatePage) => Partial<StatePage>, force?:boolean):void;
+    resetState(state?:unknown):void;
+    subscribe<T>(callback:StateListener<T>, selector:(state:StatePage) => T, options:StateWatchOptions<T> & {payload:"selection"}):() => boolean;
+    subscribe<T>(callback:StateListener<StatePage>, selector?:(state:StatePage) => T, options?:StateWatchOptions<T>):() => boolean;
+    destroy():void;
+}
+
+/** Lifecycle of one named subscription */
 interface StateSubscription {
     name:string;
     callback:(state:StatePage, previous:StatePage) => void;

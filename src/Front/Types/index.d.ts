@@ -611,11 +611,13 @@ declare global {
      ******************************************************
      */
 
-    // State Event 
-    interface stateEvent {
+    /** Callback payload and selected value can be typed independently */
+    interface stateEvent<T = any, S = T> {
         name:string,
-        callback:(state:any,prevState:any)=>void,
-        selector:string
+        callback:(state:T, previous:T) => void,
+        selector:string,
+        payload?:"page" | "selection",
+        equality?:import("../Library/State").StateEquality<S>
     }
 
     // Define the state shape
@@ -625,3 +627,6 @@ declare global {
 }
 
 export type {default as CrazyFormAdapter, CrazyFormAdapterOptions} from "../../Interface/CrazyFormAdapter";
+
+/** Public state contracts */
+export type {StateEquality, StateEventOptions, StateListener, StateStore, StateWatchOptions} from "../Library/State";
