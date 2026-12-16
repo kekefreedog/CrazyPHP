@@ -616,6 +616,7 @@ declare global {
         name:string,
         callback:(state:T, previous:T) => void,
         selector:string,
+        /** Prefer "selection" for the watched value. Use "page" for other fields too. Omission preserves page snapshots. */
         payload?:"page" | "selection",
         equality?:import("../Library/State").StateEquality<S>
     }

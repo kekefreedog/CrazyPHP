@@ -81,6 +81,18 @@ Import `State` from `crazyphp`. The singleton initializes on first access. Use a
 
 `window.Crazyobject.state` is a separate `Crazystate` instance backed by LocalForage. The in-memory state survives SPA navigation and starts fresh on a full browser reload.
 
+### Conventions for new pages
+
+| When writing a page | Preferred approach |
+|---|---|
+| A callback uses only the watched value | Set `payload: "selection"` explicitly. Use the current and previous values passed to the callback. |
+| A callback also needs other page fields | Set `payload: "page"` and read those fields from the supplied snapshots. Only a change to the selector triggers delivery. |
+| Several writes describe one action | Group them in a synchronous `State.batch()` after awaiting any requests. |
+| A control needs a value | Read the narrowest useful branch, such as `State.get().page("Planning.View")`. |
+| Reading, updating or subscribing | Prefer the public State methods and `registerEvents`. Reserve `State.get().store()` for integrations requiring a live store handle. |
+
+The default for existing page events remains `"page"` when `payload` is omitted. When switching to `"selection"`, update the callback to use its arguments directly. A change to `View` now passes the view value instead of an object containing `View`.
+
 ### Read and write
 
 ```typescript
@@ -115,19 +127,19 @@ State.set().data("_global.language", "fr");
 
 ### Page events
 
-Declare relative selectors in `statePageEvents`. After initialization call `this.registerEvents(this.statePageEvents)` as shown in [Pages](Pages.md). A selector such as `_ui.partials.workstation_collection` observes that path under the page name. Its callback receives the current and previous **page snapshots**. A page may be absent on creation, deletion or reset.
+Declare relative selectors in `statePageEvents`. After initialization call `this.registerEvents(this.statePageEvents)` as shown in [Pages](Pages.md). A selector such as `_ui.partials.workstation_collection` observes that path under the page name. With `payload: "selection"`, the callback receives the current and previous values at that path. A page may be absent on creation, deletion or reset.
 
 The loader releases outgoing page listeners after accepting the response and before writing the incoming state, including on a same-name route change. A rejected request or redirect-only response leaves the mounted page’s listeners in place until the next accepted navigation. Page data remains available by name.
 
 For a listener with an independent lifetime, choose a unique event name and remove it when finished.
 
 ```typescript
-// Watch Home from another part of the application
-State.set().event(
+// Render the selected search value from another part of the application
+State.set().event<string|null>(
     "home_search",
-    callback,
+    search => renderSearch(search),
     "_page.Home.search",
-    {context: "page", target: "Home"}
+    {context: "page", target: "Home", payload: "selection"}
 );
 
 // Release only this subscription
@@ -138,7 +150,7 @@ Re-registering a name replaces its subscription. `State.delete().event()` clears
 
 ### Page refresh and partials
 
-- `this.pageState` is the snapshot captured at construction. Read `State.get().page(name)` for the latest value.
+- `this.pageState` is the snapshot captured at construction. Read the live field you need, for example `State.get().page("Home.search")`.
 - `this.getPageState(true)` requests a fresh response for the page instance.
 - The partial loader uses `Crazypage.loadPageState()` when state is missing. It preserves the URL query and updates the requesting page only if it is still current. Pass `false` as the second argument when fetching a different URL for inspection.
 
@@ -197,6 +209,30 @@ Equality applies to the **selector**, independently of the payload. Shared branc
 | `reference` | Compare selected identities using `Object.is`. Replacing an ancestor can create a fresh but equal child |
 | `shallow` | Compare fields or array elements one level down by identity |
 | `(next, previous) => boolean` | Return `true` to skip delivery. Inputs are detached. Prefer a narrower path when possible |
+
+### When a callback needs page snapshots
+
+For example, opening a report may require both the new view and the current zoom. The following page event runs when `View` changes. Changing `Zoom` alone does not trigger it. If both fields change in the same batch, it sees the final zoom.
+
+```typescript
+/** Read the zoom when the view changes */
+public statePageEvents:stateEvent[] = [
+    {
+        name: "report",
+        selector: "View",
+        payload: "page",
+        callback: page => {
+
+            // Render the report with the current page scale
+            if(page?.View === "report")
+
+                // Apply the stored zoom or use the initial scale
+                this._showReport(page.Zoom ?? 1);
+
+        },
+    },
+];
+```
 
 ### Batch synchronous edits
 

@@ -81,47 +81,91 @@ Every page class extends `Crazypage` and must:
 3. Implement `onReady()` — called after the page is mounted
 4. Call `window.Crazyobject.register(ClassName)` at the bottom of the file
 
-```typescript
-import { Crazypage } from "crazyphp";
-const html = require("./template.hbs");
-const css  = require("./style.scss");
+The controller above sets `_ui.title` through `pushTitle()`. This example keeps the browser title in sync when the value changes after mounting.
 
+```typescript
+/**
+ * Dependances
+ */
+const css = require("!!css-loader!sass-loader!./style.scss");
+const html = require("./template.hbs");
+import {Crazypage} from "crazyphp";
+require("./style.scss");
+
+/** Home page registered under the Home route */
 export default class Home extends Crazypage {
 
-    public static readonly className: string = "Home";
-    public static readonly html = html;
-    public static readonly css  = css;
-    public static readonly parameters: string[] = ["language"];
+    /** Public Static Parameters
+     ******************************************************
+     */
 
-    public statePageEvents: stateEvent[] = [
+    /** Registered route name */
+    public static readonly className:string = "Home";
+
+    /** Compiled template */
+    public static readonly html = html;
+
+    /** Compiled stylesheet */
+    public static readonly css = css;
+
+    /** Route parameters */
+    public static readonly parameters:string[] = ["language"];
+
+    /** Public Parameters
+     ******************************************************
+     */
+
+    /** Receive only the title when it changes */
+    public statePageEvents:stateEvent<string|null>[] = [
         {
-            name: "projects",
-            selector: "Project",
-            callback: (state, prevState) => { this._onProjectsChange(state, prevState); }
+            name: "title",
+            selector: "_ui.title",
+            payload: "selection",
+            callback: title => {
+
+                // Restore the route name when the title is removed
+                document.title = title ?? Home.className;
+
+            },
         },
     ];
 
-    public constructor(options: LoaderPageOptions) {
+    /**
+     * Initialize Home
+     *
+     * @param options Mounted page options
+     */
+    public constructor(options:LoaderPageOptions){
+
+        // Initialize the page
         super(options);
+
+        // Mount the page controls
         this.onReady();
+
+    }
+
+    /**
+     * Register Page Events
+     *
+     * @returns {void}
+     */
+    public onReady = ():void => {
+
+        // Attach the page listeners once after initialization
         this.registerEvents(this.statePageEvents);
+
     }
 
-    public onReady = (): void => {
-        // DOM is ready, attach event listeners here
-    }
-
-    private _onProjectsChange = (state: any, prevState: any): void => {
-        // React to state changes
-    }
 }
 
+// Register the page
 window.Crazyobject.register(Home);
 ```
 
----
+Generated pages include an empty `statePageEvents` list and register it once in `onReady`. Add your listeners to that list. Choose `payload: "selection"` for the watched value and `payload: "page"` when the callback also needs other page fields. See the [five conventions for new pages](State.md#conventions-for-new-pages).
 
-Newly generated pages include an empty `statePageEvents` list and register it in `onReady`. Keep one registration after initialization. The existing example above registers from the constructor. Callbacks receive detached page snapshots by default. For large pages, use a narrow selector with `payload: "selection"` to receive the selected values directly. See [selected values and batching](State.md#subscribe-to-selected-values).
+---
 
 ## Base class — `Crazypage`
 
