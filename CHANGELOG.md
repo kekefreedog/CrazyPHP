@@ -1,0 +1,41 @@
+# CrazyPHP release notes
+
+## Unreleased
+
+- PostgreSQL models now work through the model facade and API v2. Enable
+  `pdo_pgsql` and follow the [PostgreSQL setup guide](docs/Model/Postgresql.md)
+  to configure a connection.
+- Composer now requires Symfony Routing 7.4.27 or later in 7.x, Symfony YAML
+  6.4.50 or later in 6.x and phpdotenv 5.8.1 or later in 5.x. Refresh locked
+  dependencies when upgrading. The framework's frontend tests use Handlebars
+  4.7.10 or later in 4.x.
+- The npm package now declares MPL-2.0 for the TypeScript code, matching the
+  PHP package. See the [license](LICENSE) and [security reporting instructions](SECURITY.md).
+
+## [1.3.0](https://github.com/kekefreedog/CrazyPHP/compare/v1.2.0...v1.3.0)
+
+- The [frontend State API](docs/Src/State.md) now uses Zustand Vanilla.
+  Existing imports stay the same. Refresh npm dependencies and rebuild the
+  frontend. Subscribers no longer receive notifications for equal writes.
+- A mode-specific API format now takes precedence over the request's `Accept`
+  header. If clients need to negotiate JSON or MessagePack, configure a single
+  default format instead. See [response formats](docs/Api/SchemaApiResponse.md).
+
+## [1.2.0](https://github.com/kekefreedog/CrazyPHP/compare/v1.1.1...v1.2.0)
+
+- Added optional [Redis caching](docs/Src/Cache.md). Install the PHP Redis
+  extension and select the Redis driver to use it. Existing cache defaults remain.
+- Forms can [remember selected fields](docs/Src/FormPersistence.md) between
+  visits. Enable persistence only for fields appropriate for browser storage.
+- API responses support HTTP gzip compression. Clients that automatically
+  decode gzip should pass the decoded body directly to their JSON or
+  MessagePack parser.
+
+## [1.1.1](https://github.com/kekefreedog/CrazyPHP/compare/v1.1.0...v1.1.1)
+
+- Fixed navigation to named routes so the browser origin, query and fragment
+  survive page changes. Check redirects and deep links after upgrading.
+- Dependent form fields now ignore late results from an earlier selection
+  and preserve disabled defaults when loading an existing record.
+
+See [GitHub Releases](https://github.com/kekefreedog/CrazyPHP/releases) for earlier versions.

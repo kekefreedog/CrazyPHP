@@ -35,12 +35,25 @@ node --import tsx --test tests/Front/Library/Crazycomponent2.test.ts
 1. Keep changes focused. Follow the style of nearby files and the
    [comment header guide](docs/Src/CommentHeaders.md).
 2. Update the source in `src/` and any affected project templates in `resources/`.
-   Add regression tests under `tests/` and update the documentation for public changes.
+   Include automated tests under `tests/` for new features and regression tests
+   for bug fixes. Update the documentation for public changes.
 3. Run the relevant suites. For changes to project generation or Docker setup,
    run `CRAZY_E2E_STRATEGY=default composer test:e2e` with Docker running.
    Use disposable databases for optional integration tests.
 4. Open a pull request against `main`. Link any related issue, explain the
    behavior change and list tests run, skipped checks and migration steps.
+
+## Prepare a release
+
+Before tagging a release, review the Testing and Security workflow results for
+the exact commit being released. If needed, run Security manually on the release
+branch. Investigate warnings and resolve confirmed security findings before
+publishing. Keep sensitive details in the [private reporting process](SECURITY.md).
+
+Summarize user-facing changes and upgrade steps in [CHANGELOG.md](CHANGELOG.md).
+Include the identifiers of publicly disclosed vulnerabilities fixed by the
+release, where assigned. Copy the version's summary into the GitHub release
+notes and link to the comparison with the previous tag.
 
 ## Coverage and security checks
 

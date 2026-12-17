@@ -13,7 +13,11 @@
   ░        
 ```
 
-My crazy framework for creating ultra-fast webapps.
+CrazyPHP is a PHP and TypeScript framework for building web applications and APIs.
+Its CLI generates projects, routes and models. PHP controllers and TypeScript
+pages share Handlebars templates and page state across initial loads and browser navigation.
+
+[Get started](docs/NewProject.md) · [Release notes](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 
 ## Installation
 
