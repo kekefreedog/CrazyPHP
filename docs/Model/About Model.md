@@ -6,6 +6,8 @@
 
 ## Config
 
+See [PostgreSQL models](Postgresql.md) for a complete database and model configuration using `driver.name` and `driver.arguments`.
+
 In config Model you define all options about your Model (Name, Labels, Attributes)
 
 Using the type you can automatically let API dynamically process exchange with data. Or overwrite methods to have a full customizablable model.

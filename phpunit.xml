@@ -9,6 +9,11 @@
   colors="false"
   testdox="false"
 >
+  <source>
+    <include>
+      <directory suffix=".php">src</directory>
+    </include>
+  </source>
   <testsuites>
     <testsuite name="Crazy PHP | Library tests">
       <directory>tests</directory>

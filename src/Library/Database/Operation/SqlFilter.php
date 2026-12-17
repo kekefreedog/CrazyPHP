@@ -25,6 +25,9 @@ use CrazyPHP\Core\Model;
  */
 class SqlFilter {
 
+    /** @var class-string<SqlOperation> SQL dialect used throughout the predicate */
+    protected const OPERATION = SqlOperation::class;
+
     /** Public Static Methods
      ******************************************************
      */
@@ -46,10 +49,10 @@ class SqlFilter {
         ];
 
         # Validate the source table
-        SqlOperation::identifier($table);
+        static::OPERATION::identifier($table);
 
         # Quote the main table alias
-        $prefix = SqlOperation::identifier($alias).".";
+        $prefix = static::OPERATION::identifier($alias).".";
 
         # Compile filters in their original order
         foreach($filters as $key => $value){
@@ -95,10 +98,10 @@ class SqlFilter {
             }else{
 
                 # Validate and qualify the selected column
-                $column = $prefix.SqlOperation::identifier($key);
+                $column = $prefix.static::OPERATION::identifier($key);
 
                 # Create an operation parser for this predicate
-                $operation = new SqlOperation();
+                $operation = new (static::OPERATION)();
 
                 # Bind IN values without interpreting them as SQL operations
                 if(is_array($value)){
@@ -176,7 +179,7 @@ class SqlFilter {
         ] : ($sort ?? []);
 
         # Quote the optional alias
-        $prefix = $alias === "" ? "" : SqlOperation::identifier($alias).".";
+        $prefix = $alias === "" ? "" : static::OPERATION::identifier($alias).".";
 
         # Validate every requested sort field
         foreach($sort as $field){
@@ -200,7 +203,7 @@ class SqlFilter {
             $descending = str_starts_with($field, "-");
 
             # Validate and quote the actual field
-            $column = SqlOperation::identifier($descending ? substr($field, 1) : $field);
+            $column = static::OPERATION::identifier($descending ? substr($field, 1) : $field);
 
             # Add a fixed direction keyword
             $fields[] = $prefix.$column.($descending ? " DESC" : " ASC");
@@ -238,7 +241,7 @@ class SqlFilter {
         ];
 
         # Validate the linked field
-        SqlOperation::identifier($key);
+        static::OPERATION::identifier($key);
 
         # Require a plain relation expression
         if(!is_string($value) || $value === ""){
@@ -255,7 +258,7 @@ class SqlFilter {
         $related = array_shift($parts);
 
         # Validate the table identifier before consulting configuration
-        $relatedTable = SqlOperation::identifier($related);
+        $relatedTable = static::OPERATION::relatedTable($related);
 
         # Require a configured model
         if(!Model::exists($related)){
@@ -274,12 +277,12 @@ class SqlFilter {
         $subAlias = $alias === "related" ? "related_item" : "related";
 
         # Quote the subquery alias
-        $quotedAlias = SqlOperation::identifier($subAlias);
+        $quotedAlias = static::OPERATION::identifier($subAlias);
 
         # Build the relation using validated identifiers
         $result["sql"] = ($exclude ? "NOT " : "")."EXISTS (SELECT 1 FROM ".$relatedTable." AS ".$quotedAlias
-            ." WHERE ".$quotedAlias.".".SqlOperation::identifier($linked)
-            ." = ".SqlOperation::identifier($alias).".".SqlOperation::identifier($key);
+            ." WHERE ".$quotedAlias.".".static::OPERATION::identifier($linked)
+            ." = ".static::OPERATION::identifier($alias).".".static::OPERATION::identifier($key);
 
         # Bind each extra relation constraint
         foreach($parts as $part){
@@ -296,7 +299,7 @@ class SqlFilter {
             }
 
             # Append a validated field and positional placeholder
-            $result["sql"] .= " AND ".$quotedAlias.".".SqlOperation::identifier($pair[0])." = ?";
+            $result["sql"] .= " AND ".$quotedAlias.".".static::OPERATION::identifier($pair[0])." = ?";
 
             # Preserve the literal value without SQL interpretation
             $result["parameters"][] = $pair[1];

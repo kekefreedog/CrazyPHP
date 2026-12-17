@@ -1,0 +1,50 @@
+name: Security
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          tools: composer
+          coverage: none
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      # The library does not commit lockfiles. Audit a fresh resolution.
+      - name: Audit Composer dependencies
+        run: |
+          composer update --no-install --no-plugins --no-scripts --no-interaction --no-audit
+          composer audit --locked --no-plugins
+      - name: Audit npm dependencies
+        if: ${{ !cancelled() }}
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm audit
+
+  semgrep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install semgrep==1.190.0
+      - name: Scan the framework and project templates
+        run: semgrep scan --config p/ci --metrics=off --disable-version-check --severity ERROR --error src bin resources

@@ -63,7 +63,7 @@ class SqlOperation extends Operation {
         $parsed = parent::parseEqual($input, $operation);
 
         # Validate the existing column-reference syntax
-        $column = self::identifier(($options["prefix"] ?? "").$parsed["value"][1].($options["suffix"] ?? ""), true);
+        $column = static::identifier(($options["prefix"] ?? "").$parsed["value"][1].($options["suffix"] ?? ""), true);
 
         # Compare identifiers without accepting SQL expressions
         $result = [
@@ -93,7 +93,7 @@ class SqlOperation extends Operation {
         $parsed = parent::parseNotEqual($input, $operation);
 
         # Validate the existing column-reference syntax
-        $column = self::identifier(($options["prefix"] ?? "").$parsed["value"][1].($options["suffix"] ?? ""), true);
+        $column = static::identifier(($options["prefix"] ?? "").$parsed["value"][1].($options["suffix"] ?? ""), true);
 
         # Compare identifiers without accepting SQL expressions
         $result = [
@@ -428,6 +428,22 @@ class SqlOperation extends Operation {
 
         # Quote each identifier component
         $result = "`".str_replace(".", "`.`", $input)."`";
+
+        # Return result
+        return $result;
+
+    }
+
+    /**
+     * Quote A Related Table
+     *
+     * @param string $entity Related model name
+     * @return string
+     */
+    public static function relatedTable(string $entity):string {
+
+        # Use the model name as the default SQL table
+        $result = static::identifier($entity);
 
         # Return result
         return $result;

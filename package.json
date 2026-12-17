@@ -5,6 +5,8 @@
     "main": "src/Front/index.ts",
     "types": "./src/Front/Types/index.d.ts",
     "files": [
+        "CONTRIBUTING.md",
+        "SECURITY.md",
         "./src/Front/",
         "./src/Interface/CrazyFormAdapter.ts"
     ],
@@ -13,20 +15,21 @@
         "url": "git+https://github.com/kekefreedog/CrazyPHP.git"
     },
     "author": "kekefreedog",
-    "license": "ISC",
+    "license": "MPL-2.0",
     "bugs": {
         "url": "https://github.com/kekefreedog/CrazyPHP/issues"
     },
     "homepage": "https://github.com/kekefreedog/CrazyPHP#readme",
     "scripts": {
         "bench": "node --import tsx tests/Front/Bench/run.ts",
-        "test": "find tests/Front -name '*.test.ts' -print0 | xargs -0 node --import tsx --test"
+        "test": "find tests/Front -name '*.test.ts' -print0 | xargs -0 node --import tsx --test",
+        "test:coverage": "mkdir -p .cache/coverage && npm test -- --experimental-test-coverage --test-coverage-include='src/Front/**/*.ts' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=.cache/coverage/front.info"
     },
     "devDependencies": {
         "@types/luxon": "^3.7.1",
         "@types/node": "^20.19.43",
         "@types/object-hash": "^3.0.6",
-        "handlebars": "^4.7.8",
+        "handlebars": "^4.7.10",
         "jsdom": "^29.1.1",
         "kmaterialize": "*",
         "localforage": "^1.10.0",

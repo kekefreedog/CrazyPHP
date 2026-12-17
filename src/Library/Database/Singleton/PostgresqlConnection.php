@@ -1,45 +1,39 @@
 <?php declare(strict_types=1);
 /**
- * Database
+ * PostgreSQL Connection
  *
- * Manipulate databases
+ * Reuse PDO connections for the same endpoint, database and credentials.
  *
- * PHP version 8.1.2
+ * PHP version 8.5
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
- * @copyright  2022-2024 Kévin Zarshenas
+ * @copyright  2022-2026 Kévin Zarshenas
  */
 namespace CrazyPHP\Library\Database\Singleton;
 
-/** 
+/**
  * Dependances
  */
-use CrazyPHP\Library\Database\Driver\Mariadb;
+use CrazyPHP\Library\Database\Driver\Postgresql;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Interface\CrazySingleton;
-use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\File\Config;
-use CrazyPHP\Library\File\File;
 use PDOException;
 use PDO;
 
 /**
- * Postgresql Connection
+ * PostgreSQL Connection
  *
- * Connection to Postgresql database
- *
- * @package    kzarshenas/crazyphp
- * @author     kekefreedog <kevin.zarshenas@gmail.com>
- * @copyright  2022-2024 Kévin Zarshenas
+ * Reuse PDO connections for the same endpoint, database and credentials.
  */
 class PostgresqlConnection implements CrazySingleton {
 
-    /** Public Static Parameters
+    /** Private Static Parameters
      ******************************************************
      */
 
-    /** @var array instance */
+    /** @var array<string, PDO> Process-local connections */
     private static array $_instances = [];
 
     /** Public Static Methods
@@ -47,192 +41,168 @@ class PostgresqlConnection implements CrazySingleton {
      */
 
     /**
-     * Get Instance
-     * 
-     * Singleton method
-     * 
-     * @param array $options
+     * Get Or Open A Connection
+     *
+     * @param array $options User index or login and optional database
      * @return PDO
      */
-    public static function getInstance(array $options = [
-        "user"    =>  0
-    ]):PDO {
+    public static function getInstance(array $options = []):PDO {
 
-        # Set user
-        $user = ($options["user"] ?? false)
-            ? $options["user"]
-            : 0
-        ;
+        # Prepare result
+        $result = null;
 
-        # Check instance
-        if(!array_key_exists($user, static::$_instances))
+        # Resolve the current configuration before selecting a cached connection
+        $arguments = self::_arguments($options);
 
-            # Connect
-            static::connect($options);
+        # Keep credentials out of the cache key
+        $key = hash("sha256", serialize($arguments));
 
-        # Return instance
-        return static::$_instances[$user];
+        # Reuse the connection including any active transaction
+        $result = self::$_instances[$key] ??= self::_open($arguments);
+
+        # Return result
+        return $result;
 
     }
 
     /**
-     * Connect
-     * 
-     * Establish connection
-     * 
+     * Replace A Connection
+     *
+     * @param array $options User and database selection
      * @return void
      */
-    public static function connect(array $options = [
-        "user"    =>  0
-    ]):void {
+    public static function connect(array $options = []):void {
 
-        # Cache Instance
-        $cacheInstance = new Cache();
+        # Resolve the requested endpoint
+        $arguments = self::_arguments($options);
 
-        # Set user
-        $user = ($options["user"] ?? false)
-            ? $options["user"]
-            : 0
-        ;
-
-        # Separate host and container connection caches for their different endpoints
-        $key = Cache::getKeyWithCacheName(__CLASS__, "connectionArray.$user.".(getenv("CRAZYPHP_DOCKER") === "1" ? "docker" : "local"));
-
-        $lastModifiedDate = File::getLastModifiedDate(File::path(static::CONFIG_PATH));
-
-        # Check cache is valid
-        if($cacheInstance->hasUpToDate($key, $lastModifiedDate)){
-
-            # Set connectionArray
-            $connectionArray = $cacheInstance->get($key);
-            
-        # Set cache
-        }else{
-
-            # Get config
-            $config = Config::getValue(self::CONFIG_KEY);
-
-            # Connection
-            $connection = [];
-
-            # Check if root
-            if($user === "root"){
-
-                # Set login
-                $connection["login"] = $config["root"]["login"];
-
-                # Set passord
-                $connection["password"] = $config["root"]["password"];
-
-            }else
-            # Check user
-            if($user === "" || !array_key_exists($user, $config["users"]))
-
-                # New Exception
-                throw new CrazyException(
-                    "User \"$user\" can't be found...",
-                    500,
-                    [
-                        "custom_code"    =>  "postgresqlconnection-001",
-                    ]
-                );
-
-            else
-            # Check if key
-            if(isset($config["users"][$user]) && !empty($config["users"][$user])){
-
-                # Set login
-                $connection["login"] = $config["users"][$user]["login"];
-
-                # Set passord
-                $connection["password"] = $config["users"][$user]["password"];
-
-            }else
-
-                # New Exception
-                throw new CrazyException(
-                    "User \"$user\" don't exists...",
-                    500,
-                    [
-                        "custom_code"    =>  "postgresqlconnection-002",
-                    ]
-                );
-
-            # Get host
-            $connection["host"] = $config["host"];
-
-            # Datanbase name
-            $connection["database"] = $user === "root" ?
-                "admin" :
-                    $config["database"][0];
-            
-
-                # Set database
-
-            # Get port
-            $connection["port"] = $config["port"];
-
-            # Get connection string
-            $connectionArray = Mariadb::getConnectionArray($connection);
-
-            # Push  connectionArray in cache
-            $cacheInstance->set($key, $connectionArray);
-
-        }
-        
-        # Try
-        try{
-
-            # Set client
-            static::$_instances[$user] = new PDO(...$connectionArray);
-
-        # Catch
-        }catch(PDOException $e) {
-
-            # New Exception
-            throw new CrazyException(
-                $e->getMessage(),
-                500,
-                [
-                    "custom_code"    =>  "postgresqlconnection-010",
-                ]
-            );
-        
-        }
+        # Replace only the matching connection
+        self::$_instances[hash("sha256", serialize($arguments))] = self::_open($arguments);
 
     }
 
     /**
-     * Disconnect
-     * 
-     * isconnect method
-     * 
-     * @param array $options
+     * Release A Connection
+     *
+     * @param array $options User and database selection
      * @return void
      */
-    public static function disconnect(array $options = [
-        "user"    =>  0
-    ]):void {
+    public static function disconnect(array $options = []):void {
 
-        # Set user
-        $user = ($options["user"] ?? false)
-            ? $options["user"]
-            : 0
-        ;
+        # Resolve the requested endpoint
+        $arguments = self::_arguments($options);
 
-        # Set null on pdo
-        unset(static::$_instances[$user]);
+        # Drop the singleton reference without affecting other users
+        unset(self::$_instances[hash("sha256", serialize($arguments))]);
 
     }
 
-    /** Public constants
+    /** Private Static Methods
      ******************************************************
      */
 
-    /** @var string CONFIG_KEY Config key for current database */
-    public const CONFIG_KEY = "Database.collection.postgresql";
+    /**
+     * Resolve PDO Arguments
+     *
+     * @param array $options User and database selection
+     * @return array
+     */
+    private static function _arguments(array $options):array {
 
-    /** @var string CACHE_ROUTER */
+        # Prepare result
+        $result = [];
+
+        # Read the runtime configuration including the mounted Docker overlay
+        $config = Config::getValue(self::CONFIG_KEY);
+
+        # Require PostgreSQL to be configured
+        if(!is_array($config) || empty($config["database"][0])){
+
+            # Report a configuration error without exposing credentials
+            throw new CrazyException("No PostgreSQL database configured.", 500);
+
+        }
+
+        # Select the first configured login by default
+        $user = $options["user"] ?? 0;
+
+        # Normalize the database driver interface's empty selection
+        $user = $user === "" ? 0 : $user;
+
+        # Resolve named administrators and indexed accounts
+        $account = $user === "root"
+            ? ($config["root"] ?? $config["users"][0] ?? null)
+            : ($config["users"][$user] ?? null);
+
+        # Resolve a login when no configuration index matches
+        if($account === null && is_string($user)){
+
+            # Index the configured accounts by login
+            $account = array_column($config["users"] ?? [], null, "login")[$user] ?? null;
+
+        }
+
+        # Reject unknown accounts before contacting the server
+        if(empty($account["login"])){
+
+            # Explain the missing account
+            throw new CrazyException("Unknown PostgreSQL user.", 500);
+
+        }
+
+        # Select the maintenance database only for explicit administration
+        $database = $options["database"] ?? ($user === "root" ? "postgres" : $config["database"][0]);
+
+        # Build native PDO arguments without persisting passwords to disk
+        $result = Postgresql::getConnectionArray([
+            "host"        =>  $config["host"] ?? "localhost",
+            "port"        =>  $config["port"] ?? 5432,
+            "database"    =>  $database,
+            "login"       =>  $account["login"],
+            "password"    =>  $account["password"] ?? ""
+        ]);
+
+        # Return result
+        return $result;
+
+    }
+
+    /**
+     * Open A Native PostgreSQL Connection
+     *
+     * @param array $arguments Validated PDO constructor arguments
+     * @return PDO
+     */
+    private static function _open(array $arguments):PDO {
+
+        # Prepare result
+        $result = null;
+
+        # Establish the connection
+        try{
+
+            # Open the selected database
+            $result = new PDO(...$arguments);
+
+        }catch(PDOException $exception){
+
+            # Keep endpoint details and credentials out of the error response
+            throw new CrazyException("PostgreSQL connection failed.", 500);
+
+        }
+
+        # Return result
+        return $result;
+
+    }
+
+    /** Public Constants
+     ******************************************************
+     */
+
+    /** @var string Database configuration key */
+    public const CONFIG_KEY = Postgresql::CONFIG_KEY;
+
+    /** @var string Application database configuration file */
     public const CONFIG_PATH = "@app_root/config/Database.yml";
-
 }

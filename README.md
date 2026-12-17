@@ -201,11 +201,14 @@ Run `composer bench` for PHP routing and Handlebars. Run `npm run bench` for fro
 - Structure
   - [Create Folder Structure](docs/Structure/CreateFolderStructure.md) : Tutoriel to learn how to create folder schema
 
- ## License
+## Contributing and security
 
-This framework is licensed under the [MPL 2.0](https://www.mozilla.org/MPL/2.0/).
+See [CONTRIBUTING.md](CONTRIBUTING.md) to report bugs, propose features, run tests and submit pull requests.
+Please [report suspected vulnerabilities privately](SECURITY.md).
 
-You are free to use, modify, and redistribute it, provided that any modified files are also distributed under the same license.
+## License
 
-For a commercial license or professional support, please contact [kevin.zashenas@gmail.com](mailto:kevin.zashenas@gmail.com).
+The CrazyPHP framework, including the PHP and TypeScript source, is licensed under the [Mozilla Public License 2.0](LICENSE).
+
+For a commercial license or professional support, contact [kevin.zarshenas@gmail.com](mailto:kevin.zarshenas@gmail.com).
 
