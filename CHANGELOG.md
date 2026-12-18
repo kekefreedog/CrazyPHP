@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Generated Docker stacks and the CLI now pin image digests for PHP 8.3,
+  8.4 and 8.5. Existing stacks need a [manual image update](docs/Docker/InstallDocker.md#image-updates).
+- Dependabot checks package, workflow and Docker dependencies weekly.
+  Release version updates now go through [pull requests](CONTRIBUTING.md#prepare-a-release).
 - Password generation now uses cryptographically secure randomness for both
   character selection and shuffling. HTTP and HTTPS validators require an
   absolute URL with the matching scheme and no embedded credentials.

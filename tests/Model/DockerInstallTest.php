@@ -195,6 +195,15 @@ class DockerInstallTest extends TestCase {
         # Create Caddy only when HTTPS needs it and FrankenPHP does not already provide it
         $this->assertSame($managed && $type !== "frankenphp", isset($compose["services"]["caddy"]));
 
+        # Check each external web service selected by this topology
+        foreach($compose["services"] as $service)
+
+            # Skip application images built from the generated Dockerfile
+            if(isset($service["image"]))
+
+                # Require the immutable registry digest
+                $this->assertMatchesRegularExpression('/@sha256:[a-f0-9]{64}\z/', $service["image"]);
+
         # Keep an existing proxy's backend on loopback
         if($proxy === "yes"){
 
@@ -452,6 +461,20 @@ class DockerInstallTest extends TestCase {
         # Keep all four databases alongside Nginx and PHP
         $this->assertCount(7, $compose["services"]);
 
+        # Verify the engine and version family of each database volume
+        foreach([
+            "mongo"         =>  "mongo:7",
+            "mysql"         =>  "mysql:8.4",
+            "mariadb"       =>  "mariadb:11.4",
+            "postgresql"    =>  "postgres:16-alpine"
+        ] as $service => $tag)
+
+            # Require a full digest for the expected image
+            $this->assertMatchesRegularExpression(
+                '/\A'.preg_quote($tag, '/').'@sha256:[a-f0-9]{64}\z/',
+                $compose["services"][$service]["image"]
+            );
+
         # Preserve literal passwords through Compose's dollar interpolation
         $this->assertSame(str_replace('$', '$$', $password), $compose["services"]["mariadb"]["environment"]["MYSQL_PASSWORD"]);
 
@@ -660,36 +683,115 @@ class DockerInstallTest extends TestCase {
     }
 
     /**
-     * Test Images Follow Project Php Version
+     * Provide PHP Runtime Images
      *
+     * @return array
+     */
+    public static function runtimeImages():array {
+
+        # Prepare result
+        $result = [];
+
+        # Cover each version supported by the project wizard
+        foreach([
+            "8.3",
+            "8.4",
+            "8.5"
+        ] as $version)
+
+            # Include every supported server
+            foreach([
+                "nginx"         =>  "php:$version-fpm-bookworm",
+                "apache"        =>  "php:$version-apache-bookworm",
+                "frankenphp"    =>  "dunglas/frankenphp:1-php$version-bookworm"
+            ] as $type => $tag)
+
+                # Identify the failing runtime in test reports
+                $result["$type-$version"] = [
+                    $version,
+                    $type,
+                    $tag
+                ];
+
+        # Return result
+        return $result;
+
+    }
+
+    /**
+     * Test Images Follow Project PHP Version
+     *
+     * @param string $version PHP minor version
+     * @param string $type HTTP server
+     * @param string $tag Expected image family
      * @return void
      */
-    public function testImagesFollowProjectPhpVersion():void {
+    #[DataProvider("runtimeImages")]
+    public function testImagesFollowProjectPhpVersion(string $version, string $type, string $tag):void {
 
-        # Choose PHP 8.5 in the project manifest
-        file_put_contents($this->_root."/composer.json", json_encode([
+        # Select a supported version in the application manifest
+        $manifest = [
             "require"    =>  [
-                "php"    =>  "^8.5"
+                "php"    =>  "^8.3"
             ],
             "config"     =>  [
                 "platform"    =>  [
-                    "php"    =>  "8.5.0"
+                    "php"    =>  "$version.0"
                 ]
             ]
-        ]));
+        ];
 
-        # Generate a FrankenPHP stack
+        # Write the isolated project configuration
+        file_put_contents($this->_root."/composer.json", json_encode($manifest));
+
+        # Select the HTTP server
         $install = new Install([
-            "type"        =>  "frankenphp",
+            "type"        =>  $type,
             "security"    =>  "http"
         ], $this->_runtime);
+
+        # Generate the stack
         $install->run();
 
-        # Build the server image for that version
-        $this->assertStringContainsString("FROM dunglas/frankenphp:1-php8.5-bookworm", file_get_contents($this->_root."/docker/php/Dockerfile"));
+        # Inspect the rendered build stages
+        $dockerfile = file_get_contents($this->_root."/docker/php/Dockerfile");
+
+        # Verify the selected PHP image and both build tools
+        foreach([
+            $tag,
+            "composer:2",
+            "mlocati/php-extension-installer:2"
+        ] as $image)
+
+            # Require an immutable digest on each external stage
+            $this->assertMatchesRegularExpression(
+                '/^FROM '.preg_quote($image, '/').'@sha256:[a-f0-9]{64}(?: AS \w+)?$/m',
+                $dockerfile
+            );
 
         # Show the version in the summary
-        $this->assertStringContainsString("Server: frankenphp (PHP 8.5)", $install->describe());
+        $this->assertStringContainsString("Server: $type (PHP $version)", $install->describe());
+
+    }
+
+    /**
+     * Test Missing PHP Runtime
+     *
+     * @return void
+     */
+    public function testUnknownPhpVersionIsRejectedBeforeGeneration():void {
+
+        # Specify an unsupported version
+        file_put_contents($this->_root."/composer.json", '{"require":{"php":"^99.0"}}');
+
+        # Expect an unsupported PHP version
+        $this->expectException(CrazyException::class);
+
+        # Identify the missing image
+        $this->expectExceptionMessage("No pinned Docker image for nginx-99.0");
+
+        # Resolve the selected image before invoking Docker
+        new Install([], $this->_runtime);
 
     }
 

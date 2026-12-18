@@ -48,6 +48,20 @@ Nginx uses a separate PHP-FPM container. Apache and FrankenPHP serve PHP within 
 
 New projects default to PHP 8.5. For that version, FrankenPHP uses `dunglas/frankenphp:1-php8.5-bookworm`; projects selecting PHP 8.3 or 8.4 keep their selected version. Changing `composer.json` alone does not upgrade an existing image or container.
 
+### Image updates
+
+The CLI, web server, build tools and database services use SHA-256 image digests.
+The installer selects the server and database references from the framework's
+[image catalog](../../resources/Docker/server/docker-compose.yml). Select PHP
+8.3, 8.4 or 8.5. If the selected version has no pinned image, generation stops
+before creating any files.
+
+Upgrading CrazyPHP leaves an existing application’s `docker/php/Dockerfile`
+and `docker-compose.yml` unchanged. Review the matching tags and digests in
+the updated framework, apply the new references to your files and test
+`docker compose up -d --build` in a development environment first. Keep the
+same database version family unless you have planned a database migration.
+
 Both generated Caddy configurations remove the `Server` and `X-Powered-By` response headers regardless of their values. Both Caddy configurations and Nginx limit request bodies to 512 MiB, matching PHP’s generated `post_max_size=512M`. Individual uploads are limited to `500M`, leaving room for multipart form data. These template defaults apply to newly generated stacks; existing Caddyfiles must be updated separately.
 
 After editing an existing FrankenPHP Caddyfile, validate and reload it without restarting Docker or rebuilding the image:

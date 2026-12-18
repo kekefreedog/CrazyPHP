@@ -1,13 +1,13 @@
 # #
 # Release Versions
 #
-# Synchronize package versions after publication.
+# Propose package version changes in a pull request after publication.
 #
 # @package    kzarshenas/crazyphp
 # @author     kekefreedog <kevin.zarshenas@gmail.com>
 # @copyright  2026 Kévin Zarshenas
 # #
-name: Update Version Workflow
+name: Release version pull request
 
 on:
   release:
@@ -16,11 +16,16 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: release-version-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
 jobs:
   update-versions:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name }}
     steps:
@@ -36,25 +41,44 @@ jobs:
           php-version: "8.3"
           coverage: none
 
-      - name: Check release tag and update versions
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-            echo "Expected a version tag such as v1.3.0."
-            exit 1
-          fi
-          php ./.github/workflows/scripts/update-versions.php "$RELEASE_TAG"
+      - name: Update package versions
+        run: php .github/workflows/scripts/update-versions.php "$RELEASE_TAG"
 
-      - name: Commit and push version changes
+      - name: Open a version pull request
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git add composer.json package.json
+          set -euo pipefail
+          git add -- composer.json package.json
           if git diff --cached --quiet; then
             echo "Version numbers already match the release."
             exit 0
           fi
-          git config user.name "GitHub Actions"
-          git config user.email "actions@github.com"
-          git commit -m "Update version numbers to $RELEASE_TAG"
+
+          branch="automation/release-${RELEASE_TAG#v}"
+          git check-ref-format --branch "$branch"
+          existing=$(gh pr list --base main --head "$branch" --state open --json url --jq '.[0].url // empty')
+          if [[ -n "$existing" ]]; then
+            echo "Pull request already open at $existing"
+            exit 0
+          fi
+
           gh auth setup-git --hostname github.com
-          git push origin HEAD:main
+          ref="refs/heads/$branch"
+          if [[ -n "$(git ls-remote --heads origin "$ref")" ]]; then
+            # Recover from a previous push whose PR creation failed.
+            git fetch --no-tags origin "$ref"
+            if ! git diff --cached --quiet FETCH_HEAD; then
+              echo "::error::Existing branch $branch differs from the proposed changes. Review it before retrying."
+              exit 1
+            fi
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update package versions for $RELEASE_TAG"
+            git push origin "HEAD:$ref"
+          fi
+
+          gh pr create --base main --head "$branch" \
+            --title "Update package versions for $RELEASE_TAG" \
+            --body "Sync composer.json and package.json with the published release $RELEASE_TAG. Approve the workflow runs and review both versions before merging."

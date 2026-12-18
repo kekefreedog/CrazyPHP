@@ -1,0 +1,64 @@
+# #
+# Dependency Updates
+#
+# Propose weekly updates to the library, Docker images and GitHub Actions.
+#
+# @package    kzarshenas/crazyphp
+# @author     kekefreedog <kevin.zarshenas@gmail.com>
+# @copyright  2026 Kévin Zarshenas
+# #
+version: 2
+updates:
+  - package-ecosystem: composer
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      php-compatible:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      frontend-compatible:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: docker
+    directories:
+      - "/resources/Docker/cli"
+      - "/resources/Docker/server/php"
+      - "/resources/Extensions/CrazyWebsocket/Scripts/Docker/php-websocket"
+    schedule:
+      interval: weekly
+    # Keep the PHP stages and toolchain on their supported release lines.
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+
+  - package-ecosystem: docker-compose
+    directory: "/resources/Docker/server"
+    schedule:
+      interval: weekly
+    # Database and PHP version migrations require separate compatibility checks.
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"

@@ -1,0 +1,40 @@
+# #
+# Docker Image References
+#
+# Select images for generated applications. This catalog is not a running stack.
+#
+# @package    kzarshenas/crazyphp
+# @author     kekefreedog <kevin.zarshenas@gmail.com>
+# @copyright  2026 Kévin Zarshenas
+# #
+services:
+  nginx:
+    image: nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+  caddy:
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+  mongodb:
+    image: mongo:7@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
+  mysql:
+    image: mysql:8.4@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
+  mariadb:
+    image: mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+  postgresql:
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+  nginx-8.3:
+    image: php:8.3-fpm-bookworm@sha256:2a2c397b6da169df440f1e836a2724f3e98f31a85e61ce6f522b1b8ac2f5b3c6
+  apache-8.3:
+    image: php:8.3-apache-bookworm@sha256:51b3ad7e358589246e2b0bc3b6b6ad4c29d955fe23bd327c3d74232ac80e1c0d
+  frankenphp-8.3:
+    image: dunglas/frankenphp:1-php8.3-bookworm@sha256:99c1e64caf145f9f1120c7fa8829d78f573fe0b9c53924264ac55b4c0465ef82
+  nginx-8.4:
+    image: php:8.4-fpm-bookworm@sha256:2e4963f0b9bad25218b0221be061d0e9be6351a3f05a0eb986098421a0c70817
+  apache-8.4:
+    image: php:8.4-apache-bookworm@sha256:72f974692444088364ed5a3e0ee089cfffa2fa710874ced3188a7719ca40c6bd
+  frankenphp-8.4:
+    image: dunglas/frankenphp:1-php8.4-bookworm@sha256:21ea814d9cbe65d779bc3f5275af30a5bee498e26fa0b40541189ca249cadab0
+  nginx-8.5:
+    image: php:8.5-fpm-bookworm@sha256:8d7da055fe7a7992630ce226c5b8845000a465c602a5170cbe0064345a9109d1
+  apache-8.5:
+    image: php:8.5-apache-bookworm@sha256:0b257b3cfe7f5a0ce413eba83775c55de152ba3e3ec4887f7112d53251e9eb21
+  frankenphp-8.5:
+    image: dunglas/frankenphp:1-php8.5-bookworm@sha256:ba10fed55d5d94f471524f30692a92ac7b44d6e4c1dee80e24254588af9683d9

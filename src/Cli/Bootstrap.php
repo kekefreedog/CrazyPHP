@@ -119,6 +119,9 @@ class Bootstrap {
      */
     private static function _docker(string $entry, array $arguments, array $positionals):int {
 
+        # Prepare result
+        $result = 0;
+
         # Require Docker only when explicitly requested
         if(self::_invoke([
             "docker",
@@ -128,14 +131,18 @@ class Bootstrap {
             # Explain why the requested runtime cannot start
             throw new RuntimeException("--docker requires an installed Docker client and a running daemon.");
 
-        # Resolve the application and library directories
+        # Resolve the application directory
         $root = getcwd();
+
+        # Resolve the library directory
         $library = dirname(__DIR__, 2);
 
         # Read the platform without loading the application's dependencies
         $composer = is_file($root."/composer.json")
             ? json_decode(file_get_contents($root."/composer.json"), true)
             : [];
+
+        # Use the minimum PHP version for projects without a platform setting
         $platform = $composer["config"]["platform"]["php"] ?? "8.3.0";
 
         # Require a platform version that can identify the CLI image
@@ -148,6 +155,18 @@ class Bootstrap {
         $version = version_compare($matches[1].".".$matches[2], "8.3", "<")
             ? "8.3"
             : $matches[1].".".$matches[2];
+
+        # Limit the build argument to the pinned stages declared in the CLI Dockerfile
+        if(!in_array($version, [
+            "8.3",
+            "8.4",
+            "8.5"
+        ], true))
+
+            # Prevent an unknown stage from resolving to an external image
+            throw new RuntimeException("No pinned Docker CLI image for PHP $version. Select PHP 8.3, 8.4 or 8.5.");
+
+        # Name the local toolchain image
         $image = "crazyphp-cli:php$version-node22";
 
         # Build the maintained PHP, Composer and Node toolchain using Docker's cache
@@ -275,13 +294,16 @@ class Bootstrap {
         }
 
         # Preserve arguments and propagate the container's exit code
-        return self::_invoke([
+        $result = self::_invoke([
             ...$command,
             $image,
             "php",
             $entry,
             ...$arguments
         ]);
+
+        # Return result
+        return $result;
 
     }
 

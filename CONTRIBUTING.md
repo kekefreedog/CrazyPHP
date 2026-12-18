@@ -55,6 +55,34 @@ Include the identifiers of publicly disclosed vulnerabilities fixed by the
 release, where assigned. Copy the version's summary into the GitHub release
 notes and link to the comparison with the previous tag.
 
+After publication, the [release workflow](.github/workflows/publishing.yml)
+opens a pull request from `automation/release-<version>` into `main` if either
+package manifest needs updating. It accepts tags such as `v1.3.0` and
+`1.4.0-rc.1`. The pull request only affects future commits. To include a new
+version in the tag itself, update both manifests in a reviewed PR before tagging.
+
+Keep GitHub Actions allowed to create pull requests in **Settings → Actions →
+General**. The workflow uses the repository token. If GitHub asks for
+[workflow approval](https://docs.github.com/en/actions/using-workflows/triggering-a-workflow),
+inspect the two manifest changes and choose **Approve workflows to run**.
+Wait for the checks before merging. A retry reuses an open PR or a matching
+branch. Investigate conflicting branch contents before retrying.
+
+## Review dependency updates
+
+[Dependabot](.github/dependabot.yml) checks Composer, npm, GitHub Actions,
+Dockerfiles and the [Compose image catalog](resources/Docker/server/docker-compose.yml)
+weekly. Review the upstream changes and test the affected runtime before merging.
+The Docker rules leave major and minor migrations to maintainers. When changing
+an image tag or digest, verify the registry index supports Linux on both amd64
+and arm64. Keep the supported PHP versions in the CLI and server templates
+aligned with the project wizard.
+
+Run `docker compose -f resources/Docker/server/docker-compose.yml config --quiet`
+to check the catalog syntax. Use the generated application for runtime checks.
+Run `CRAZY_E2E_STRATEGY=default composer test:e2e` and test other affected server
+or database combinations when reviewing image updates.
+
 ## Coverage and security checks
 
 | Command                        | What it checks                                                                                                                                 |
@@ -103,9 +131,8 @@ for `main` after the checks have run.
 
 - Block force pushes and branch deletion. Keep default workflow permissions
   read-only and review who has write access.
-- The [release workflow](.github/workflows/publishing.yml) pushes version
-  changes directly to `main`. Move version updates into a reviewed pull
-  request before requiring pull requests and status checks on every change.
+- Require pull requests for changes to `main`, including version updates.
+  Add required reviewer approvals when an independent reviewer is available.
 - Require the successful `Gitleaks`, `dependencies`, `semgrep`, `phpunit` and
   both `front` matrix checks using their names from a pull request.
   Scorecard runs on the default branch, so leave it out of PR requirements.

@@ -11,7 +11,7 @@
 namespace Tests\Library\Cli;
 
 /**
- * Dependencies
+ * Dependances
  */
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
@@ -377,6 +377,47 @@ CLIENT);
             ...$flags
         ], array_slice($command, -11));
         $this->assertNotContains("DOCKER_HOST=unix:///var/run/docker.sock", $command);
+
+    }
+
+    /**
+     * Test Unknown Docker CLI Version
+     *
+     * @return void
+     */
+    public function testUnknownDockerVersionStopsBeforeBuild():void {
+
+        # Select a PHP version without a pinned CLI stage
+        $manifest = [
+            "config"    =>  [
+                "platform"    =>  [
+                    "php"    =>  "99.0.0"
+                ]
+            ]
+        ];
+
+        # Update the isolated application manifest
+        file_put_contents($this->_root."/composer.json", json_encode($manifest));
+
+        # Use the normal CLI bootstrap
+        [$status, , $error] = $this->_run("CrazyCommand", [
+            "--docker",
+            "--yes",
+            "version"
+        ]);
+
+        # Reject the unknown stage
+        $this->assertNotSame(0, $status);
+
+        # Explain the missing PHP image
+        $this->assertStringContainsString("No pinned Docker CLI image", $error);
+
+        # Permit only the daemon probe
+        $this->assertSame([
+            [
+                "info"
+            ]
+        ], $this->_calls());
 
     }
 

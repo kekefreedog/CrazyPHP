@@ -145,6 +145,9 @@ class Install extends CrazyModel implements CrazyCommand {
     /** @var array $_options Validated wizard answers */
     private array $_options;
 
+    /** @var array $_images Pinned service and PHP runtime images */
+    private array $_images;
+
     /** @var Runtime $_runtime Checked subprocess execution */
     private Runtime $_runtime;
 
@@ -280,6 +283,9 @@ class Install extends CrazyModel implements CrazyCommand {
 
         # Store the validated choices
         $this->_options = $options;
+
+        # Resolve all image references before writing any application files
+        $this->_images = $this->_loadImages();
 
         # Use file caching while preparing a database-backed application
         Env::set([
@@ -587,6 +593,9 @@ class Install extends CrazyModel implements CrazyCommand {
      */
     public function runDockerConfig():self {
 
+        # Prepare result
+        $result = $this;
+
         # Identify whether the PHP server also serves HTTP
         $integrated = $this->_options["type"] !== "nginx";
 
@@ -649,7 +658,7 @@ class Install extends CrazyModel implements CrazyCommand {
 
             # Share the public directory and forward PHP requests over the private network
             $this->_compose["services"]["webserver"] = [
-                "image"         =>  "nginx:stable-alpine",
+                "image"         =>  $this->_images["nginx"],
                 "volumes"       =>  [
                     ...$mounts,
                     "./docker/nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro"
@@ -702,7 +711,7 @@ class Install extends CrazyModel implements CrazyCommand {
 
                 # Create the dedicated TLS proxy
                 $this->_compose["services"]["caddy"] = [
-                    "image"         =>  "caddy:2",
+                    "image"         =>  $this->_images["caddy"],
                     "volumes"       =>  [
                         "./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro"
                     ],
@@ -760,8 +769,8 @@ class Install extends CrazyModel implements CrazyCommand {
         # Save startup and proxy instructions next to the generated files
         $this->_write("docker/README.md", $this->_instructions());
 
-        # Return the installer
-        return $this;
+        # Return result
+        return $result;
 
     }
 
@@ -772,30 +781,20 @@ class Install extends CrazyModel implements CrazyCommand {
      */
     public function runDatabaseServices():self {
 
+        # Prepare result
+        $result = $this;
+
         # Generate one persistent service for every configured database engine
         foreach($this->_databases as $engine => $configuration){
 
             # Preserve service names used by the existing database setup command
             $service = Docker::DATABASE_TO_SERVICE[$engine];
 
-            # Select a maintained image family and its persistent data directory
-            [$image, $directory] = match($engine){
-                "mongodb" => [
-                    "mongo:7",
-                    "/data/db"
-                ],
-                "mysql" => [
-                    "mysql:8.4",
-                    "/var/lib/mysql"
-                ],
-                "mariadb" => [
-                    "mariadb:11.4",
-                    "/var/lib/mysql"
-                ],
-                "postgresql" => [
-                    "postgres:16-alpine",
-                    "/var/lib/postgresql/data"
-                ],
+            # Keep each database engine's persistent data directory
+            $directory = match($engine){
+                "mongodb" => "/data/db",
+                "mysql", "mariadb" => "/var/lib/mysql",
+                "postgresql" => "/var/lib/postgresql/data",
             };
 
             # Read the existing initial database and application account
@@ -834,7 +833,7 @@ class Install extends CrazyModel implements CrazyCommand {
 
             # Keep databases private to the stack; external clients can add port mappings explicitly
             $this->_compose["services"][$service] = [
-                "image"          =>  $image,
+                "image"          =>  $this->_images[$engine],
                 "environment"    =>  $environment,
                 "volumes"        =>  [
                     "database_$service:$directory"
@@ -859,8 +858,8 @@ class Install extends CrazyModel implements CrazyCommand {
         # Restrict access because the generated Compose document contains database credentials
         chmod($this->_root."/docker-compose.yml", 0600);
 
-        # Return the installer
-        return $this;
+        # Return result
+        return $result;
 
     }
 
@@ -904,6 +903,60 @@ class Install extends CrazyModel implements CrazyCommand {
     /** Private Methods
      ******************************************************
      */
+
+    /**
+     * Load Docker Images
+     *
+     * Select the PHP variant and check the digests in the bundled Compose catalog.
+     *
+     * @return array<string, string>
+     */
+    private function _loadImages():array {
+
+        # Prepare result
+        $result = [];
+
+        # Load the image references maintained by Dependabot
+        $catalog = Yaml::open("@crazyphp_root/resources/Docker/server/docker-compose.yml");
+
+        # Match the PHP version used by the target application
+        $runtime = $this->_options["type"]."-".Composer::getPhpVersion();
+
+        # Require a pinned runtime for the selected PHP version
+        if(!isset($catalog["services"][$runtime]))
+
+            # Reject unknown versions before creating the stack
+            throw new CrazyException("No pinned Docker image for $runtime. Select PHP 8.3, 8.4 or 8.5.", 400);
+
+        # Collect the PHP runtime, web services and supported database engines
+        foreach([
+            "php"           =>  $runtime,
+            "nginx"         =>  "nginx",
+            "caddy"         =>  "caddy",
+            "mongodb"       =>  "mongodb",
+            "mysql"         =>  "mysql",
+            "mariadb"       =>  "mariadb",
+            "postgresql"    =>  "postgresql"
+        ] as $service => $key){
+
+            # Read the complete reference including its human-readable tag
+            $image = $catalog["services"][$key]["image"] ?? null;
+
+            # Reject missing references and mutable tags
+            if(!is_string($image) || !preg_match('/\A[\w.\/-]+:[\w.-]+@sha256:[a-f0-9]{64}\z/', $image))
+
+                # Identify the entry that needs a reviewed digest
+                throw new CrazyException("Invalid Docker image reference for $key.", 500);
+
+            # Keep the application service names independent of catalog keys
+            $result[$service] = $image;
+
+        }
+
+        # Return result
+        return $result;
+
+    }
 
     /**
      * Write Environment
@@ -1095,16 +1148,6 @@ class Install extends CrazyModel implements CrazyCommand {
      */
     private function _writeServerFiles():void {
 
-        # Use the project's PHP version
-        $version = Composer::getPhpVersion();
-
-        # Select the image variant of that version for the chosen HTTP server
-        $base = match($this->_options["type"]){
-            "nginx" => "php:$version-fpm-bookworm",
-            "apache" => "php:$version-apache-bookworm",
-            "frankenphp" => "dunglas/frankenphp:1-php$version-bookworm",
-        };
-
         # Install the framework's shared runtime extensions and selected database drivers
         $extensions = "bcmath intl mbstring zip opcache pcntl";
 
@@ -1128,7 +1171,7 @@ class Install extends CrazyModel implements CrazyCommand {
 
         # Render the common PHP image, enabling Apache rewrite only for Apache
         $this->_template("php/Dockerfile", "docker/php/Dockerfile", [
-            "{{base}}"          =>  $base,
+            "{{base}}"          =>  $this->_images["php"],
             "{{extensions}}"    =>  $extensions,
             "{{apache}}"        =>  $this->_options["type"] === "apache" ? "RUN a2enmod rewrite\n" : "",
             # FrankenPHP serves requests in its main process; keep caches owned by the host user
