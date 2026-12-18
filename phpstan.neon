@@ -1,0 +1,40 @@
+# #
+# PHPStan Configuration
+#
+# Run composer analyse from the CrazyPHP repository root.
+#
+# @package    kzarshenas/crazyphp
+# @author     kekefreedog <kevin.zarshenas@gmail.com>
+# @copyright  2026 Kévin Zarshenas
+# #
+
+# Match only previously recorded diagnostics. New findings fail the check.
+includes:
+    - phpstan-baseline.neon
+
+parameters:
+    # Check symbols, method calls and return types at level 3.
+    level: 3
+
+    # Analyze for supported PHP releases from 8.3 through 8.5.
+    phpVersion:
+        min: 80300
+        max: 80599
+
+    # Keep the analysis cache in the repository's ignored cache directory.
+    tmpDir: .cache/phpstan
+
+    # Discover App\Core\Kernel from the template without running an application.
+    scanFiles:
+        - resources/Php/app/Core/Kernel.php
+
+    # Include the framework and each CLI script without a .php extension.
+    paths:
+        - src
+        - bin/CrazyAsset
+        - bin/CrazyCommand
+        - bin/CrazyDocker
+        - bin/CrazyFront
+        - bin/CrazyMigration
+        - bin/CrazyWebsocket
+        - bin/CrazyWorkers
