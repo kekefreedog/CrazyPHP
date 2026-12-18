@@ -20,6 +20,43 @@ import assert from "node:assert/strict";
  */
 describe("Front/Library/stateStore", () => {
 
+    // Check repeated edits below a new branch
+    it("creates a local sparse array and reuses it during a batch", () => {
+
+        // Prepare an empty store
+        const store = new stateStore({});
+
+        // Group the edits into one publication
+        store.batch(() => {
+
+            // Shadow a built-in name with a local data field
+            store.update(["toString", "2", "name"], "Local", false);
+
+            // Retain the newly allocated array
+            const rows = store.current()["toString"];
+
+            // Add a sibling field
+            store.update(["toString", "2", "active"], true, false);
+
+            // Keep the draft array by reference
+            assert.equal(store.current()["toString"], rows);
+
+        });
+
+        // Resolve the new local data
+        const rows = Object.getOwnPropertyDescriptor(store.current(), "toString")?.value;
+
+        // Check the array shape
+        assert.equal(Array.isArray(rows), true);
+
+        // Preserve missing entries
+        assert.equal(Object.hasOwn(rows, 0), false);
+
+        // Check both edits
+        assert.deepEqual(rows[2], {name:"Local", active:true});
+
+    });
+
     // Check creation of missing branches
     it("validates the entire path before creating containers", () => {
 
@@ -46,6 +83,34 @@ describe("Front/Library/stateStore", () => {
 
         // Check the expected container types
         assert.deepEqual(store.current(), {rows:[{name:"Local"}]});
+
+    });
+
+    // Check ordinary writes and special array descriptors
+    it("detaches a new field and preserves array length semantics", () => {
+
+        // Prepare a list and a separate input record
+        const store = new stateStore({rows:[1, 2, 3]});
+
+        // Retain a caller-owned value
+        const input = {name:"Local"};
+
+        // Create a new field
+        store.update(["selection"], input, false);
+
+        // Change the caller's copy
+        input.name = "External";
+
+        // Shorten the stored array
+        store.update(["rows", "length"], 1, false);
+
+        // Verify the published values
+        assert.deepEqual(store.current(), {rows:[1], selection:{name:"Local"}});
+
+        // Keep the array length descriptor intact
+        assert.deepEqual(Object.getOwnPropertyDescriptor(store.current().rows, "length"), {
+            value:1, writable:true, enumerable:false, configurable:false
+        });
 
     });
 
@@ -78,6 +143,35 @@ describe("Front/Library/stateStore", () => {
 
     });
 
+    // Check deletion when an inherited name becomes visible again
+    it("deletes a local field once and leaves the previous version intact", () => {
+
+        // Shadow a built-in name with ordinary data
+        const store = new stateStore({settings:{toString:"Local", theme:"dark"}});
+
+        // Retain the published version
+        const before = store.current();
+
+        // Delete the local field
+        store.update(["settings", "toString"], undefined, true);
+
+        // Retain the changed version
+        const after = store.current();
+
+        // Check the previous data
+        assert.equal(before.settings.toString, "Local");
+
+        // Keep the remaining field
+        assert.deepEqual(after.settings, {theme:"dark"});
+
+        // Ignore deletion of an inherited name
+        store.update(["settings", "toString"], undefined, true);
+
+        // Suppress a redundant publication
+        assert.equal(store.current(), after);
+
+    });
+
     // Check direct deletions
     it("preserves reserved data and supports normal object and array deletions", () => {
 
@@ -104,6 +198,37 @@ describe("Front/Library/stateStore", () => {
 
         // Check the remaining data
         assert.deepEqual(store.current(), {settings:{prototype:{name:"Default"}}, rows:[2]});
+
+    });
+
+    // Check an update through an existing array entry
+    it("copies only the edited branch and preserves the previous version", () => {
+
+        // Prepare two independent rows
+        const store = new stateStore({rows:[{name:"A"}, {name:"B"}]});
+
+        // Retain the published version
+        const before = store.current();
+
+        // Change just the first row
+        store.update(["rows", "0", "name"], "Updated", false);
+
+        // Read the new rows
+        const rows = store.current().rows;
+
+        // Preserve the original records
+        assert.deepEqual(before.rows, [{name:"A"}, {name:"B"}]);
+
+        // Verify the updated record
+        assert.deepEqual(rows[0], {name:"Updated"});
+
+        // Keep the untouched record by reference
+        assert.equal(rows[1], before.rows[1]);
+
+        // Preserve the existing array slot flags
+        assert.deepEqual(Object.getOwnPropertyDescriptor(rows, "0"), {
+            value:rows[0], writable:true, enumerable:true, configurable:true
+        });
 
     });
 

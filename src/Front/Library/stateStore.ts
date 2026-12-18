@@ -221,17 +221,17 @@ export default class stateStore {
         // Resolve existing ancestors
         for(let index = 0; index < keys.length - 1 && container(parent); index++)
 
-            // Stop on a missing own property
-            parent = Object.prototype.hasOwnProperty.call(parent, keys[index]) ? parent[keys[index]] : undefined;
+            // Follow only data fields owned by the current parent
+            parent = Object.getOwnPropertyDescriptor(parent, keys[index])?.value;
 
         // Resolve the final field
         const field = keys[keys.length - 1];
 
-        // Distinguish an explicit null from a missing field
-        const exists = container(parent) && Object.prototype.hasOwnProperty.call(parent, field);
+        // Distinguish a missing field from an own field containing null
+        const property = container(parent) ? Object.getOwnPropertyDescriptor(parent, field) : undefined;
 
         // Ignore missing deletions and equivalent assignments
-        if(remove ? exists && (!Array.isArray(parent) || INDEX.test(field)) : !exists || !equal(parent[field], value)){
+        if(remove ? property && (!Array.isArray(parent) || INDEX.test(field)) : !property || !equal(property.value, value)){
 
             // Finish isolating input before touching any pending copies
             const incoming = remove ? undefined : snapshot(value);
@@ -248,42 +248,57 @@ export default class stateStore {
                 // Resolve the next field
                 const key = keys[index];
 
-                // Preserve unaffected siblings
-                if(Object.prototype.hasOwnProperty.call(current, key) && container(current[key])){
+                // Read the local branch without invoking a getter
+                const branch = Object.getOwnPropertyDescriptor(current, key)?.value;
 
-                    // Copy a shared branch before editing it
-                    current[key] = this._copy(current[key]);
+                // Preserve unaffected siblings
+                if(container(branch)){
+
+                    // Acquire a writable copy before descending
+                    const child = this._copy(branch);
+
+                    // Replace only the value of the existing data field
+                    Object.defineProperty(current, key, {value:child});
+
+                    // Continue through the detached branch
+                    current = child;
 
                 }else{
 
-                    // Create missing containers using the next segment
-                    current[key] = INDEX.test(keys[index + 1]) ? [] : {};
+                    // Select a container for the next path segment
+                    const child = INDEX.test(keys[index + 1]) ? [] : {};
 
-                    // Reuse new containers in subsequent batch edits
-                    this._pending?.owned.add(current[key]);
+                    // Create a local branch without invoking inherited setters
+                    this._writeField(current, key, child);
+
+                    // Reuse the new container in subsequent batch edits
+                    this._pending?.owned.add(child);
+
+                    // Continue through the new container
+                    current = child;
 
                 }
-
-                // Advance to the writable child
-                current = current[key];
 
             }
 
             // Apply the leaf operation
             if(!remove){
 
-                // Store the detached value
-                current[field] = incoming;
+                // Store the detached value directly on the writable parent
+                this._writeField(current, field, incoming);
 
             }else if(Array.isArray(current)){
 
                 // Close the gap left by an array deletion
                 current.splice(Number(field), 1);
 
-            }else{
+            }else if(Object.prototype.hasOwnProperty.call(current, field)){
 
-                // Remove the own property
-                delete current[field];
+                // Delete only a field owned by this writable parent
+                if(!Reflect.deleteProperty(current, field))
+
+                    // Preserve strict deletion failure semantics
+                    throw new TypeError("Cannot delete the state field");
 
             }
 
@@ -353,6 +368,27 @@ export default class stateStore {
     /** Private Methods | Structural Sharing
      ******************************************************
      */
+
+    /**
+     * Write An Own State Field
+     *
+     * @param target Writable object or array
+     * @param key Validated field name
+     * @param value Detached value
+     * @returns {void}
+     */
+    private _writeField(target:StatePage, key:string, value:unknown):void {
+
+        // Preserve existing property flags, including array length
+        const exists = Object.prototype.hasOwnProperty.call(target, key);
+
+        // Define new fields as ordinary writable data
+        Object.defineProperty(target, key, exists
+            ? {value}
+            : {value, writable:true, enumerable:true, configurable:true}
+        );
+
+    }
 
     /**
      * Acquire A Writable Container
