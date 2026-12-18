@@ -37,6 +37,9 @@ updates:
       actions:
         patterns:
           - "*"
+        update-types:
+          - minor
+          - patch
 
   - package-ecosystem: docker
     directories:
@@ -45,6 +48,10 @@ updates:
       - "/resources/Extensions/CrazyWebsocket/Scripts/Docker/php-websocket"
     schedule:
       interval: weekly
+    groups:
+      docker-images:
+        patterns:
+          - "*"
     # Keep the PHP stages and toolchain on their supported release lines.
     ignore:
       - dependency-name: "*"
@@ -56,6 +63,10 @@ updates:
     directory: "/resources/Docker/server"
     schedule:
       interval: weekly
+    groups:
+      compose-images:
+        patterns:
+          - "*"
     # Database and PHP version migrations require separate compatibility checks.
     ignore:
       - dependency-name: "*"

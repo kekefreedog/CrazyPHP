@@ -72,8 +72,12 @@ branch. Investigate conflicting branch contents before retrying.
 
 [Dependabot](.github/dependabot.yml) checks Composer, npm, GitHub Actions,
 Dockerfiles and the [Compose image catalog](resources/Docker/server/docker-compose.yml)
-weekly. Review the upstream changes and test the affected runtime before merging.
-The Docker rules leave major and minor migrations to maintainers. When changing
+weekly. Composer, npm and GitHub Actions each group minor and patch updates
+and propose major upgrades individually. Dockerfiles and Compose have separate
+groups for eligible image updates. Docker major and minor migrations remain
+manual. These groups apply to version updates only.
+
+Review the upstream changes and test the affected runtime before merging. When changing
 an image tag or digest, verify the registry index supports Linux on both amd64
 and arm64. Keep the supported PHP versions in the CLI and server templates
 aligned with the project wizard.
