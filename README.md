@@ -56,7 +56,8 @@ In a generated **Application**, change the Home page heading in two files.
 $state = static::State()
     ->pushColorSchema()
     ->pushResultsWithKey("visitor", "Ada")
-    ->render();
+    ->render()
+;
 ```
 
 **2. Use the same key in Handlebars.** Replace the heading in `app/Environment/Page/Home/template.hbs`.
@@ -95,13 +96,13 @@ The watcher compiles assets for your PHP server. Keep that server running while 
 
 Use these actions after `php vendor/kzarshenas/crazyphp/bin/CrazyCommand`.
 
-| Task | Actions |
-| --- | --- |
-| Routes | `new router` · `delete router` |
-| Router types | `new routerType` · `delete routerType` |
-| Partials | `new partial` · `delete partial` |
-| Extensions | `new extension` · `update extension` · `delete extension` |
-| Empty the framework trash | `delete trash` |
+| Task                      | Actions                                                   |
+| ------------------------- | --------------------------------------------------------- |
+| Routes                    | `new router` · `delete router`                            |
+| Router types              | `new routerType` · `delete routerType`                    |
+| Partials                  | `new partial` · `delete partial`                          |
+| Extensions                | `new extension` · `update extension` · `delete extension` |
+| Empty the framework trash | `delete trash`                                            |
 
 To remove generated Docker configuration, use `php vendor/kzarshenas/crazyphp/bin/CrazyDocker delete`.
 
@@ -114,36 +115,36 @@ To remove generated Docker configuration, use `php vendor/kzarshenas/crazyphp/bi
 
 [Env](src/Model/Env.php) stores application values in `$GLOBALS["__CRAZY_APP"]`. CrazyPHP resolves path tokens such as `@app_root` in framework paths.
 
-| Key | Token | Purpose |
-| --- | --- | --- |
-| `CRAZYPHP_ROOT` | `@crazyphp_root` | Installed framework directory |
-| `APP_ROOT` | `@app_root` | Application root |
-| `APP_ASSETS` | `@app_assets` | Application assets |
-| `PHPUNIT_TEST` | `@phpunit_test` | Test mode flag |
-| `CONFIG_LOCATION` | `@config_location` | Configuration directory |
-| `ROUTER_APP_PATH` | `@router_app_path` | Frontend page directory |
-| `ROUTER_CONTROLLER_PATH` | `@router_controller_path` | PHP controller directory |
-| `ROUTER_TYPE_PATH` | `@router_type_path` | Router type directory |
-| `TRASH_PATH` | `@trash_path` | Framework trash directory |
-| `TRASH_DISABLE` | `@trash_disable` | Disable trash backups |
-| `PARAMETERS_URL_OVERRIDE` | `@parameters_url_override` | Override route arguments |
+| Key                       | Token                      | Purpose                       |
+| ------------------------- | -------------------------- | ----------------------------- |
+| `CRAZYPHP_ROOT`           | `@crazyphp_root`           | Installed framework directory |
+| `APP_ROOT`                | `@app_root`                | Application root              |
+| `APP_ASSETS`              | `@app_assets`              | Application assets            |
+| `PHPUNIT_TEST`            | `@phpunit_test`            | Test mode flag                |
+| `CONFIG_LOCATION`         | `@config_location`         | Configuration directory       |
+| `ROUTER_APP_PATH`         | `@router_app_path`         | Frontend page directory       |
+| `ROUTER_CONTROLLER_PATH`  | `@router_controller_path`  | PHP controller directory      |
+| `ROUTER_TYPE_PATH`        | `@router_type_path`        | Router type directory         |
+| `TRASH_PATH`              | `@trash_path`              | Framework trash directory     |
+| `TRASH_DISABLE`           | `@trash_disable`           | Disable trash backups         |
+| `PARAMETERS_URL_OVERRIDE` | `@parameters_url_override` | Override route arguments      |
 
 </details>
 
 ## Documentation
 
-| Topic | Guides |
-| --- | --- |
-| Project setup | [New project](docs/NewProject.md) · [Folder structure](docs/Structure/CreateFolderStructure.md) · [Migrations](docs/Core/Migration.md) |
-| Routing | [Router adapters](docs/Src/Router.md) · [Configuration](docs/Src/ConfigRouter.md) · [CLI](docs/Cli/CrazyRouter.md) |
-| Pages | [Pages](docs/Src/Pages.md) · [State](docs/Src/State.md) · [Partials](docs/Src/Partials.md) · [Components](docs/Src/Components.md) |
-| Forms | [Form controls](docs/Src/Forms.md) · [Validation](docs/Model/Validate.md) · [Remembering values](docs/Src/FormPersistence.md) |
-| APIs | [API v2](docs/Api/Api2/About.md) · [Requests](docs/Api/SchemaApiRequest.md) · [Responses](docs/Api/SchemaApiResponse.md) · [Query parameters](docs/Api/SpecialsGetParameters.md) |
-| Data | [Models](docs/Model/About%20Model.md) · [Model methods](docs/Api/Model.md) · [PostgreSQL](docs/Model/Postgresql.md) · [Cache](docs/Src/Cache.md) |
-| Application context | [Context data](docs/Core/Context.md) · [Schema](docs/Src/Context.md) · [Clock](docs/Src/Clock.md) |
-| Assets | [Asset registration](docs/Cli/CrazyAsset.md) · [Favicons](docs/Src/Favicon.md) |
-| Docker | [Setup](docs/Docker/InstallDocker.md) · [PHP](docs/Docker/Php.md) · [Node.js](docs/Docker/Node.md) · [Nginx](docs/Docker/Nginx.md) |
-| Database containers | [MariaDB](docs/Docker/Mariadb.md) · [MySQL](docs/Docker/Mysql.md) · [MongoDB](docs/Docker/Mongo.md) · [PostgreSQL](docs/Docker/Postgresql.md) |
+| Topic               | Guides                                                                                                                                                                           |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Project setup       | [New project](docs/NewProject.md) · [Folder structure](docs/Structure/CreateFolderStructure.md) · [Migrations](docs/Core/Migration.md)                                           |
+| Routing             | [Router adapters](docs/Src/Router.md) · [Configuration](docs/Src/ConfigRouter.md) · [CLI](docs/Cli/CrazyRouter.md)                                                               |
+| Pages               | [Pages](docs/Src/Pages.md) · [State](docs/Src/State.md) · [Partials](docs/Src/Partials.md) · [Components](docs/Src/Components.md)                                                |
+| Forms               | [Form controls](docs/Src/Forms.md) · [Validation](docs/Model/Validate.md) · [Remembering values](docs/Src/FormPersistence.md)                                                    |
+| APIs                | [API v2](docs/Api/Api2/About.md) · [Requests](docs/Api/SchemaApiRequest.md) · [Responses](docs/Api/SchemaApiResponse.md) · [Query parameters](docs/Api/SpecialsGetParameters.md) |
+| Data                | [Models](docs/Model/About%20Model.md) · [Model methods](docs/Api/Model.md) · [PostgreSQL](docs/Model/Postgresql.md) · [Cache](docs/Src/Cache.md)                                 |
+| Application context | [Context data](docs/Core/Context.md) · [Schema](docs/Src/Context.md) · [Clock](docs/Src/Clock.md)                                                                                |
+| Assets              | [Asset registration](docs/Cli/CrazyAsset.md) · [Favicons](docs/Src/Favicon.md)                                                                                                   |
+| Docker              | [Setup](docs/Docker/InstallDocker.md) · [PHP](docs/Docker/Php.md) · [Node.js](docs/Docker/Node.md) · [Nginx](docs/Docker/Nginx.md)                                               |
+| Database containers | [MariaDB](docs/Docker/Mariadb.md) · [MySQL](docs/Docker/Mysql.md) · [MongoDB](docs/Docker/Mongo.md) · [PostgreSQL](docs/Docker/Postgresql.md)                                    |
 
 ## Contributing and security
 
@@ -162,11 +163,11 @@ See the [contribution guide](CONTRIBUTING.md) for coverage reports, Docker integ
 
 ### Performance benchmarks
 
-| Command | Measures |
-| --- | --- |
-| `composer bench` | PHP routing and Handlebars compilation and rendering |
-| `npm run bench` | HTTP latency, decoding and JSON vs. MessagePack transport with and without gzip |
-| `npm run bench -- --browser` | Browser timings at the local URL printed by the command |
+| Command                      | Measures                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------- |
+| `composer bench`             | PHP routing and Handlebars compilation and rendering                            |
+| `npm run bench`              | HTTP latency, decoding and JSON vs. MessagePack transport with and without gzip |
+| `npm run bench -- --browser` | Browser timings at the local URL printed by the command                         |
 
 The [benchmark guide](tests/Bench/README.md) explains how to reproduce results and compare equivalent workloads in CrazyPHP, Laravel and Symfony.
 
