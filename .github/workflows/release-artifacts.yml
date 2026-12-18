@@ -40,11 +40,18 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      - name: Test release versions and Composer tag discovery
+        if: github.event_name == 'pull_request'
+        run: bash tests/Release/versions.sh
       - name: Build and verify the exact event commit
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # Check the planned version on preparation PRs before the tag exists.
+          if [[ "$GITHUB_HEAD_REF" == automation/release-* ]]; then
+            export RELEASE_TAG="${GITHUB_HEAD_REF#automation/release-}"
+          fi
           bash .github/workflows/scripts/build-release.sh "$RUNNER_TEMP/release"
       - name: Save the validated files
         id: assets

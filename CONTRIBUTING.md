@@ -81,8 +81,9 @@ bash .github/workflows/scripts/build-release.sh "$output"
 The [build script](.github/workflows/scripts/build-release.sh) archives the
 committed tree at `HEAD` and creates two CycloneDX reports in the output
 directory. It installs its Composer report generator in a temporary directory.
-To label the reports for a tag, check out that tag first and set `RELEASE_TAG`
-to the same name when running the script. Only the publication job signs files.
+To check a tagged build, check out that tag and set `RELEASE_TAG` to its name
+when running the script. The build verifies both archived package versions
+before resolving dependencies. Only the publication job signs files.
 
 ## Prepare a pull request
 
@@ -115,11 +116,26 @@ Include the identifiers of publicly disclosed vulnerabilities fixed by the
 release, where assigned. Copy the summary into the GitHub release notes
 and link to the comparison with the previous tag.
 
-After publication, the [release workflow](.github/workflows/publishing.yml)
-opens a pull request from `automation/release-<version>` into `main` if either
-package manifest needs updating. It accepts tags such as `v1.3.0` and
-`1.4.0-rc.1`. The pull request only affects future commits. To include a new
-version in the tag itself, update both manifests in a reviewed PR before tagging.
+### Prepare the version before tagging
+
+1. In GitHub Actions, choose [Prepare release](.github/workflows/publishing.yml)
+   and **Run workflow** on `main`. Enter the planned tag, for example `v1.4.1`.
+   The workflow strips the optional `v` and proposes `1.4.1` in both
+   `composer.json` and `package.json` on `automation/release-1.4.1`. It
+   refuses an existing tag. If both files already match, no PR is needed.
+2. Review the two version fields, approve workflow runs if prompted and merge
+   after all checks pass. The release preview compares both versions with the
+   version in the preparation branch name.
+3. Check out the merged commit and run
+   `php .github/workflows/scripts/update-versions.php v1.4.1 --check` with
+   your planned tag. This checks both versions without writing files.
+4. Create that tag on the verified commit and publish the GitHub release.
+   Verify the signed assets and confirm the new version appears on
+   [Packagist](https://packagist.org/packages/kzarshenas/crazyphp).
+
+Composer skips a tag when the version inside its `composer.json` disagrees
+with it. Updating `main` later cannot repair an existing tag. If a mismatch
+has already been published, prepare a new version and leave the old tag intact.
 
 Keep GitHub Actions allowed to create pull requests in **Settings → Actions →
 General**. The workflow uses the repository token. If GitHub asks for
@@ -139,8 +155,8 @@ any existing assets before retrying. The workflow refuses to overwrite them.
 The source archive contains tracked files from the tag. The two CycloneDX
 software bills of materials (SBOMs) describe runtime dependencies resolved
 at build time for Composer and npm. CrazyPHP ships without lockfiles, so an
-application may resolve different versions. The SBOMs use the release version
-even when the version update PR is still pending.
+application may resolve different versions. A mismatch between either package
+version and the release tag stops the build before signing or upload.
 
 ## Verify a release
 

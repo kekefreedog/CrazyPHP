@@ -17,6 +17,15 @@ mkdir "$work/assets" "$project"
 git -C "$root" archive --format=tar --prefix=crazyphp/ "$commit" > "$work/source.tar"
 test "$(git get-tar-commit-id < "$work/source.tar")" = "$commit"
 tar -xf "$work/source.tar" -C "$project" --strip-components=1 crazyphp/composer.json crazyphp/package.json
+
+# Check the archived manifests before resolving dependencies or signing anything.
+# Untagged previews still require identical Composer and npm versions.
+(
+    cd "$project"
+    expected="${RELEASE_TAG:-$(jq -er '.version' package.json)}"
+    php "$root/.github/workflows/scripts/update-versions.php" "$expected" --check
+)
+
 gzip -n -c "$work/source.tar" > "$work/assets/crazyphp-source.tar.gz"
 
 # Install the generator in a private Composer home, never in the released project.
@@ -28,11 +37,6 @@ composer global require cyclonedx/cyclonedx-php-composer:7.0.0 \
 
 (
     cd "$project"
-
-    # The version PR can follow publication. Label only the temporary manifests.
-    if [[ -n "${RELEASE_TAG:-}" ]]; then
-        php "$root/.github/workflows/scripts/update-versions.php" "$RELEASE_TAG"
-    fi
 
     # Resolve PHP packages without installing application plugins or running scripts.
     composer update --no-install --no-dev --no-plugins --no-scripts --no-interaction --no-progress
