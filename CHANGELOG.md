@@ -5,6 +5,24 @@
 - The CrazyPHP npm package now installs `localforage` and `object-hash` for
   consumers that bundle the frontend directly. Generated apps already
   include both packages during the build.
+- Composer now declares `psr/simple-cache` 3.x directly for the cache interface.
+
+## [1.4.0](https://github.com/kekefreedog/CrazyPHP/compare/v1.3.0...v1.4.0)
+
+### Security and release verification
+
+- Frontend object helpers now validate nested paths. Collection decoding and
+  report rendering handle quoted and untrusted values more safely. State
+  updates are limited to own data properties. Rebuild frontend assets after
+  upgrading ([#41](https://github.com/kekefreedog/CrazyPHP/pull/41),
+  [#42](https://github.com/kekefreedog/CrazyPHP/pull/42)).
+- CI adds CodeQL, PHPStan level 3 and HTTP regression tests for error responses,
+  headers and cookies ([#40](https://github.com/kekefreedog/CrazyPHP/pull/40),
+  [#44](https://github.com/kekefreedog/CrazyPHP/pull/44)).
+- [GitHub release assets](https://github.com/kekefreedog/CrazyPHP/releases/tag/v1.4.0)
+  include signed provenance, checksums and two CycloneDX dependency reports.
+  Follow the [verification instructions](CONTRIBUTING.md#verify-a-release)
+  before using the archive ([#46](https://github.com/kekefreedog/CrazyPHP/pull/46)).
 - Generated Docker stacks and the CLI now pin image digests for PHP 8.3,
   8.4 and 8.5. Existing stacks need a [manual image update](docs/Docker/InstallDocker.md#image-updates).
 - Dependabot checks package, workflow and Docker dependencies weekly.
@@ -21,6 +39,8 @@
   dedicated directory as the removal root.
 - New Docker stacks set stricter [PHP session defaults](docs/Docker/InstallDocker.md#php-sessions).
   Existing configurations require a manual update.
+
+### Features and dependencies
 
 - PostgreSQL models now work through the model facade and API v2. Enable
   `pdo_pgsql` and follow the [PostgreSQL setup guide](docs/Model/Postgresql.md)

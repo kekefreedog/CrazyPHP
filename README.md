@@ -152,6 +152,8 @@ To remove generated Docker configuration, use `php vendor/kzarshenas/crazyphp/bi
 
 ## Contributing and security
 
+[System design, interfaces and security assessment](docs/Security.md) · [Maintainers](CONTRIBUTING.md#maintainers-and-contributors)
+
 [Verify signed release assets and dependency reports](CONTRIBUTING.md#verify-a-release)
 
 [Report a bug or suggest a feature](https://github.com/kekefreedog/CrazyPHP/issues) · [Contribute code](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md)
