@@ -1,7 +1,7 @@
 # #
 # Security Checks
 #
-# Audit dependencies and analyze the framework and project templates.
+# Audit dependencies, analyze code and test HTTP response protections.
 #
 # @package    kzarshenas/crazyphp
 # @author     kekefreedog <kevin.zarshenas@gmail.com>
@@ -45,6 +45,25 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm audit
+
+  owasp:
+    name: OWASP HTTP checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: "8.5"
+          extensions: curl
+          tools: composer
+          coverage: none
+      - name: Install test dependencies
+        run: composer install --no-interaction --no-progress --no-plugins --no-scripts
+      - name: Check HTTP errors, headers and cookies on loopback
+        run: composer test:owasp
 
   phpstan:
     runs-on: ubuntu-latest

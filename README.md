@@ -157,10 +157,11 @@ To work on CrazyPHP itself, run these commands from the **framework checkout**.
 composer install
 npm install
 composer test
+composer test:owasp
 TZ=UTC npm test
 ```
 
-See the [contribution guide](CONTRIBUTING.md) for coverage reports, Docker integration tests and security checks.
+The [OWASP HTTP checks](CONTRIBUTING.md#owasp-http-checks) verify public error responses, headers and cookie attributes. See the [contribution guide](CONTRIBUTING.md) for coverage reports and Docker integration tests.
 
 ### Performance benchmarks
 

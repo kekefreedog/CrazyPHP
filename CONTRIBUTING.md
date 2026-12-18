@@ -21,6 +21,7 @@ composer install
 npm install
 composer analyse
 composer test
+composer test:owasp
 TZ=UTC npm test
 ```
 
@@ -123,6 +124,30 @@ findings. Run the same scan locally with Semgrep installed.
 ```sh
 semgrep scan --config p/ci --metrics=off --disable-version-check --severity ERROR --error src bin resources
 ```
+
+### OWASP HTTP checks
+
+Run `composer test:owasp` from the framework root after `composer install`.
+The [Security workflow](.github/workflows/security.yml) runs the same command
+on pull requests, pushes to `main`, the weekly schedule and manual runs.
+The job fails on missing or skipped tests, warnings, risky tests and failed
+assertions.
+
+The [HTTP tests](tests/Security/OwaspHttpTest.php) start a temporary PHP
+server on an OS-assigned port at `127.0.0.1` for each case. PHP CLI needs
+the cURL extension, permission to run `proc_open` and access to loopback.
+No application credentials, Docker stack or external target are required.
+
+| OWASP guidance | What CrazyPHP tests over HTTP |
+|---|---|
+| [Error handling](https://cheatsheetseries.owasp.org/cheatsheets/Error_Handling_Cheat_Sheet.html) | Verify the public status and exact error body for JSON, YAML, MessagePack, SPA state and plain-text fallback responses. Keep the synthetic diagnostic out of headers and bodies. |
+| [REST security](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#security-headers) | Check the error media type, `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`. |
+| [Session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html#cookies) | Verify a sample `__Host-` cookie with explicit `Secure` and `SameSite=Strict`, default `HttpOnly`, root path and no domain. |
+
+These checks cover the framework response emitters. Applications still need
+to configure their own cookies and test authentication, authorization, TLS
+and reverse proxy behavior in their deployment. The suite does not certify
+OWASP compliance.
 
 ### Secret detection
 
