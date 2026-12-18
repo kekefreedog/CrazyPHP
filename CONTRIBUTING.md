@@ -2,6 +2,19 @@
 
 For suspected vulnerabilities, follow the [private reporting procedure](SECURITY.md).
 
+## Maintainers and contributors
+
+[@kekefreedog](https://github.com/kekefreedog) is the sole maintainer with
+repository administration, release and package publishing access. The maintainer
+manages access and CI settings, reviews and merges pull requests, verifies
+releases and handles private reports and coordinated disclosure. Update this
+list whenever privileged access changes.
+
+Contributors propose changes in issues, submit tested pull requests and
+respond to review. Only submit material you have the right to contribute under
+the [MPL-2.0](LICENSE). This applies to every commit submitted through GitHub
+under [section D.6 of GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service#6-contributions-under-repository-license).
+
 ## Report bugs and suggest features
 
 Search the [issue tracker](https://github.com/kekefreedog/CrazyPHP/issues)
@@ -39,6 +52,38 @@ checks the package names against `dependencies`, `optionalDependencies` and
 apps can keep their frontend build packages in `devDependencies` because
 they serve compiled assets from `public/dist`.
 
+## Build from source
+
+The PHP library loads through Composer's PSR-4 autoloader. The frontend ships
+as TypeScript. After the setup above, run `npm pack --dry-run --ignore-scripts`
+to inspect the frontend package. There is no root application bundle to build.
+
+To try this checkout in an application, copy the
+[Composer path configuration](docs/Misc/CrazyDevelopment.md) into a separate
+empty directory, adjust the checkout path and run `composer install`. Then run
+`php vendor/kzarshenas/crazyphp/bin/CrazyCommand new project` and choose
+Application with Vite or Webpack. The [generator](docs/NewProject.md)
+installs dependencies and runs the first build.
+In the application root, use `php vendor/kzarshenas/crazyphp/bin/CrazyFront run build`
+to rebuild `public/dist` after changing TypeScript or Handlebars templates.
+Backend-only projects skip this step.
+
+To reproduce the unsigned release build, use a clean checkout on Linux with
+Git, Bash, PHP 8.5, Composer 2, Node.js 24, npm 11, jq, tar, gzip and GNU
+coreutils. Run these commands from the framework root with network access.
+
+```sh
+output="$(mktemp -d)/release"
+bash .github/workflows/scripts/build-release.sh "$output"
+(cd "$output" && sha256sum --check SHA256SUMS)
+```
+
+The [build script](.github/workflows/scripts/build-release.sh) archives the
+committed tree at `HEAD` and creates two CycloneDX reports in the output
+directory. It installs its Composer report generator in a temporary directory.
+To label the reports for a tag, check out that tag first and set `RELEASE_TAG`
+to the same name when running the script. Only the publication job signs files.
+
 ## Prepare a pull request
 
 1. Keep changes focused. Follow the style of nearby files and the
@@ -51,6 +96,9 @@ they serve compiled assets from `public/dist`.
    Use disposable databases for optional integration tests.
 4. Open a pull request against `main`. Link any related issue, explain the
    behavior change and list tests run, skipped checks and migration steps.
+5. For new features or breaking changes, update the [system design, external
+   interfaces and risk assessment](docs/Security.md). Describe which actors
+   can use the feature, what data crosses a boundary and how to verify safeguards.
 
 ## Prepare a release
 
@@ -60,10 +108,12 @@ If needed, run Security and Release artifacts manually on the release
 branch. Investigate warnings and resolve confirmed security findings before
 publishing. Keep sensitive details in the [private reporting process](SECURITY.md).
 
-Summarize user-facing changes and upgrade steps in [CHANGELOG.md](CHANGELOG.md).
+Check the [security assessment](docs/Security.md) against the release
+candidate. Assign a unique version tag. Summarize functional and security
+changes and upgrade steps under that version in [CHANGELOG.md](CHANGELOG.md).
 Include the identifiers of publicly disclosed vulnerabilities fixed by the
-release, where assigned. Copy the version's summary into the GitHub release
-notes and link to the comparison with the previous tag.
+release, where assigned. Copy the summary into the GitHub release notes
+and link to the comparison with the previous tag.
 
 After publication, the [release workflow](.github/workflows/publishing.yml)
 opens a pull request from `automation/release-<version>` into `main` if either
@@ -124,6 +174,26 @@ are outside their scope.
 ```
 
 Only use the archive if every verification succeeds.
+
+## Select and track dependencies
+
+Before adding a dependency, explain the use case and compare it with existing
+libraries. Check the upstream maintenance history, license, security advisories,
+supported PHP or Node versions and additional runtime dependencies. Choose a
+compatible version range, identify the code that uses it and test that path.
+
+- Use Composer for PHP and npm for TypeScript. Declare runtime requirements
+  in [composer.json](composer.json) or [package.json](package.json), keeping
+  test and analysis tools in development dependencies.
+- Generated apps install CrazyPHP through Composer. The [generator](src/Model/App/Create.php)
+  uses [a local npm reference](src/Library/File/Package.php) to
+  `file:./vendor/kzarshenas/crazyphp`. Review the generated manifests and
+  [bundler package lists](resources/Yml/Package.yml) separately when changing
+  templates. Test the generated build with its development dependencies installed.
+- The library tracks constraints in Git. [Security CI](.github/workflows/security.yml)
+  audits fresh Composer and npm resolutions. The release reports capture the
+  runtime versions resolved for that build. Applications should retain their
+  own lockfiles and audit the versions they deploy.
 
 ## Review dependency updates
 
@@ -234,6 +304,8 @@ for `main` after the checks have run.
   read-only and review who has write access.
 - Require pull requests for changes to `main`, including version updates.
   Add required reviewer approvals when an independent reviewer is available.
-- Require the successful `Gitleaks`, `dependencies`, `semgrep`, `phpunit` and
-  both `front` matrix checks using their names from a pull request.
-  Scorecard runs on the default branch, so leave it out of PR requirements.
+- Require all pull request checks before merging. Use the exact check names
+  from the PR and update the ruleset when renaming jobs or changing a matrix.
+  Check PHPUnit, both frontend jobs, Gitleaks, dependency audits, Semgrep,
+  PHPStan, OWASP HTTP checks, both CodeQL jobs, the CodeQL result and the
+  release preview. Scorecard and release signing run outside the PR checks.

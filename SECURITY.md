@@ -21,16 +21,31 @@ Remove credentials, session cookies, private keys and personal data from
 examples and logs. If a sensitive attachment is necessary, ask about a secure
 transfer method in your initial email.
 
-## What happens next
+## Coordinated disclosure
+
+The maintainer aims to acknowledge your report by email within **14 calendar
+days**. This is the initial response target. The time needed for a fix depends
+on the impact and complexity. If you have not received a reply after 14 days,
+please follow up on the same thread.
 
 The maintainer reviews the report privately, follows up by email for missing
-details and checks which releases are affected. If confirmed, the maintainer
-coordinates disclosure with the reporter and publishes the affected versions,
-fix or mitigation and upgrade instructions in the
-[release notes](https://github.com/kekefreedog/CrazyPHP/releases).
+details and checks which releases are affected. For a confirmed issue the
+maintainer and reporter coordinate a disclosure date, allowing time to prepare
+and test a fix or mitigation. Please keep details private until disclosure.
 
-If you have not received a reply within 14 days, please follow up on the same
-email thread. For ordinary bugs, use the [contribution guide](CONTRIBUTING.md).
+## Public security information
+
+Check the [release notes](https://github.com/kekefreedog/CrazyPHP/releases)
+and [changelog](CHANGELOG.md) for security changes. At disclosure, the
+maintainer publishes the affected versions, how to check for exposure, the
+impact, mitigation or upgrade instructions and any assigned advisory IDs.
+If users need to act before a release, the maintainer posts a
+[GitHub security advisory](https://github.com/kekefreedog/CrazyPHP/security/advisories)
+and links it from the next release notes.
+
+See the [security assessment](https://github.com/kekefreedog/CrazyPHP/blob/main/docs/Security.md)
+for deployment considerations. For ordinary bugs, use the
+[contribution guide](CONTRIBUTING.md).
 
 ## If a credential is exposed
 
