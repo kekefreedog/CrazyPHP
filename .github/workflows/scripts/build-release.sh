@@ -9,11 +9,14 @@ commit=$(git rev-parse --verify HEAD)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
+# npm 11 uses the directory basename as the root component name in CycloneDX.
+project="$work/crazyphp"
+mkdir "$work/assets" "$project"
+
 # Keep the release archive independent of ignored files and dependency resolution.
-mkdir "$work/assets" "$work/project"
 git -C "$root" archive --format=tar --prefix=crazyphp/ "$commit" > "$work/source.tar"
 test "$(git get-tar-commit-id < "$work/source.tar")" = "$commit"
-tar -xf "$work/source.tar" -C "$work/project" --strip-components=1 crazyphp/composer.json crazyphp/package.json
+tar -xf "$work/source.tar" -C "$project" --strip-components=1 crazyphp/composer.json crazyphp/package.json
 gzip -n -c "$work/source.tar" > "$work/assets/crazyphp-source.tar.gz"
 
 # Install the generator in a private Composer home, never in the released project.
@@ -24,7 +27,7 @@ composer global require cyclonedx/cyclonedx-php-composer:7.0.0 \
     --no-plugins --no-scripts --no-interaction --no-progress
 
 (
-    cd "$work/project"
+    cd "$project"
 
     # The version PR can follow publication. Label only the temporary manifests.
     if [[ -n "${RELEASE_TAG:-}" ]]; then
