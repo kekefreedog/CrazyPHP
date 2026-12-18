@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The CrazyPHP npm package now installs `localforage` and `object-hash` for
+  consumers that bundle the frontend directly. Generated apps already
+  include both packages during the build.
 - Generated Docker stacks and the CLI now pin image digests for PHP 8.3,
   8.4 and 8.5. Existing stacks need a [manual image update](docs/Docker/InstallDocker.md#image-updates).
 - Dependabot checks package, workflow and Docker dependencies weekly.
