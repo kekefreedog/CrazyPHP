@@ -19,6 +19,7 @@ and Node.js 24 with npm are a suitable local setup.
 ```sh
 composer install
 npm install
+composer analyse
 composer test
 TZ=UTC npm test
 ```
@@ -95,6 +96,22 @@ or database combinations when reviewing image updates.
 | `TZ=UTC npm run test:coverage` | Node.js coverage for TypeScript files loaded by the tests under `src/Front/`. Unloaded files are omitted. Writes `.cache/coverage/front.info`. |
 | `composer audit --locked`      | Known advisories for the local Composer lockfile.                                                                                              |
 | `npm audit`                    | Known advisories for the local npm dependency tree.                                                                                            |
+
+### Static analysis
+
+Run `composer analyse` from the framework root. The [PHPStan configuration](phpstan.neon)
+checks `src/` and the seven CLI entrypoints at level 3 for PHP 8.3 through 8.5.
+The [baseline](phpstan-baseline.neon) records existing diagnostics by file,
+message, identifier and count. Fix new findings before merging. When a fix
+removes a recorded finding, reduce its count or delete its entry and rerun
+the command. Review baseline changes separately from the code they cover.
+
+The [CodeQL workflow](.github/workflows/codeql.yml) analyzes JavaScript and
+TypeScript together and GitHub Actions separately. Review the pull request
+checks and [code scanning alerts](https://github.com/kekefreedog/CrazyPHP/security/code-scanning).
+Both CodeQL and PHPStan run on pull requests, pushes to `main` and weekly.
+
+### Coverage and other scans
 
 The [Testing workflow](.github/workflows/testing.yml) uploads the two coverage
 reports as separate artifacts. The [Security workflow](.github/workflows/security.yml)

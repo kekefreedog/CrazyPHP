@@ -1,7 +1,7 @@
 # #
 # Security Checks
 #
-# Audit dependencies and scan framework sources.
+# Audit dependencies and analyze the framework and project templates.
 #
 # @package    kzarshenas/crazyphp
 # @author     kekefreedog <kevin.zarshenas@gmail.com>
@@ -45,6 +45,23 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm audit
+
+  phpstan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: "8.5"
+          tools: composer
+          coverage: none
+      - name: Install development dependencies
+        run: composer install --no-interaction --no-progress --no-plugins --no-scripts
+      - name: Analyze PHP sources and CLI entrypoints
+        run: composer analyse -- --no-progress --error-format=github
 
   semgrep:
     runs-on: ubuntu-latest

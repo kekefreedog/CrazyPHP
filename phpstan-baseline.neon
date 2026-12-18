@@ -1,0 +1,873 @@
+# #
+# PHPStan Baseline
+#
+# Existing level 3 findings recorded when PHPStan was introduced in issue #39.
+#
+# @package    kzarshenas/crazyphp
+# @author     kekefreedog <kevin.zarshenas@gmail.com>
+# @copyright  2026 Kévin Zarshenas
+# #
+
+# Each entry matches a specific message, identifier and file up to its count.
+# When fixing a finding, reduce its count or remove the resolved entry.
+# Run composer analyse to verify the change. Regenerating this file also
+# replaces these comments and may hide new problems, so review every change.
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Call to an undefined method League\\CLImate\\CLImate\:\:backgroundOrange\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Cli/Core.php
+
+		-
+			message: '#^Method CrazyPHP\\Cli\\Form\:\:__construct\(\) with return type void returns \$this\(CrazyPHP\\Cli\\Form\) but should not return anything\.$#'
+			identifier: return.void
+			count: 1
+			path: src/Cli/Form.php
+
+		-
+			message: '#^Variable \$question might not be defined\.$#'
+			identifier: variable.undefined
+			count: 1
+			path: src/Cli/Form.php
+
+		-
+			message: '#^Variable \$splitted in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Cli/Form.php
+
+		-
+			message: '#^Method CrazyPHP\\Core\\Response\:\:pushContent\(\) invoked with 2 parameters, 0 required\.$#'
+			identifier: arguments.count
+			count: 1
+			path: src/Controller/ApiV2All.php
+
+		-
+			message: '#^Method CrazyPHP\\Core\\Response\:\:pushContent\(\) invoked with 2 parameters, 0 required\.$#'
+			identifier: arguments.count
+			count: 1
+			path: src/Controller/ApiV2Count.php
+
+		-
+			message: '#^Variable \$data on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.variable
+			count: 1
+			path: src/Controller/ApiV2Count.php
+
+		-
+			message: '#^Method CrazyPHP\\Core\\Response\:\:pushContent\(\) invoked with 2 parameters, 0 required\.$#'
+			identifier: arguments.count
+			count: 1
+			path: src/Controller/ApiV2Fields.php
+
+		-
+			message: '#^Method CrazyPHP\\Core\\Response\:\:pushContent\(\) invoked with 2 parameters, 0 required\.$#'
+			identifier: arguments.count
+			count: 1
+			path: src/Controller/ApiV2Filter.php
+
+		-
+			message: '#^Method CrazyPHP\\Core\\Response\:\:pushContent\(\) invoked with 2 parameters, 0 required\.$#'
+			identifier: arguments.count
+			count: 1
+			path: src/Controller/ApiV2Id.php
+
+		-
+			message: '#^Method CrazyPHP\\Core\\Response\:\:pushContent\(\) invoked with 2 parameters, 0 required\.$#'
+			identifier: arguments.count
+			count: 1
+			path: src/Controller/ApiV2Last.php
+
+		-
+			message: '#^Method CrazyPHP\\Core\\Response\:\:pushContent\(\) invoked with 2 parameters, 0 required\.$#'
+			identifier: arguments.count
+			count: 1
+			path: src/Controller/ApiV2List.php
+
+		-
+			message: '#^Variable \$keys in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Core/ApiResponse.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Core\\Controller\:\:_catchState\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 1
+			path: src/Core/Controller.php
+
+		-
+			message: '#^Variable \$collectionParsed in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Core/Router.php
+
+		-
+			message: '#^Access to static property \$command on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 4
+			path: src/Core/Timer.php
+
+		-
+			message: '#^Call to static method runAll\(\) on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Core/Timer.php
+
+		-
+			message: '#^Call to static method stopAll\(\) on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Core/Timer.php
+
+		-
+			message: '#^Instantiated class Workerman\\Worker not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Core/Timer.php
+
+		-
+			message: '#^Property CrazyPHP\\Core\\Timer\:\:\$_worker has unknown class Workerman\\Worker as its type\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Core/Timer.php
+
+		-
+			message: '#^Access to property \$count on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Core/Websocket.php
+
+		-
+			message: '#^Access to property \$onClose on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Core/Websocket.php
+
+		-
+			message: '#^Access to property \$onConnect on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Core/Websocket.php
+
+		-
+			message: '#^Access to property \$onMessage on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Core/Websocket.php
+
+		-
+			message: '#^Access to static property \$command on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 4
+			path: src/Core/Websocket.php
+
+		-
+			message: '#^Call to static method runAll\(\) on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Core/Websocket.php
+
+		-
+			message: '#^Call to static method stopAll\(\) on an unknown class Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Core/Websocket.php
+
+		-
+			message: '#^Instantiated class Workerman\\Worker not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Core/Websocket.php
+
+		-
+			message: '#^Property CrazyPHP\\Core\\Websocket\:\:\$_websocketServer has unknown class Workerman\\Worker as its type\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Core/Websocket.php
+
+		-
+			message: '#^Result of method CrazyPHP\\Library\\Model\\Schema\:\:filtersValues\(\) \(void\) is used\.$#'
+			identifier: method.void
+			count: 1
+			path: src/Driver/Model/Config.php
+
+		-
+			message: '#^Variable \$data in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Driver/Model/Config.php
+
+		-
+			message: '#^Parameter &\$input by\-ref type of method CrazyPHP\\Driver\\Model\\Mariadb\:\:_sanityCheck\(\) expects array, array\|null given\.$#'
+			identifier: parameterByRef.type
+			count: 1
+			path: src/Driver/Model/Mariadb.php
+
+		-
+			message: '#^PHPDoc tag @var above a method has no effect\.$#'
+			identifier: varTag.misplaced
+			count: 1
+			path: src/Driver/Model/Mongo.php
+
+		-
+			message: '#^Parameter &\$input by\-ref type of method CrazyPHP\\Driver\\Model\\Sql\:\:_sanityCheck\(\) expects array, array\|null given\.$#'
+			identifier: parameterByRef.type
+			count: 1
+			path: src/Driver/Model/Sql.php
+
+		-
+			message: '#^PHPDoc tag @var above a method has no effect\.$#'
+			identifier: varTag.misplaced
+			count: 1
+			path: src/Interface/CrazyDriverModel.php
+
+		-
+			message: '#^PHPDoc tag @var above a method has no effect\.$#'
+			identifier: varTag.misplaced
+			count: 1
+			path: src/Interface/CrazySingleton.php
+
+		-
+			message: '#^Parameter \$timer of method CrazyPHP\\Interface\\CrazyTimer\:\:__construct\(\) has invalid type Workerman\\Timer\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Interface/CrazyTimer.php
+
+		-
+			message: '#^Parameter \$worker of method CrazyPHP\\Interface\\CrazyTimer\:\:__construct\(\) has invalid type Workerman\\Worker\.$#'
+			identifier: class.notFound
+			count: 2
+			path: src/Interface/CrazyTimer.php
+
+		-
+			message: '#^Variable \$column_key in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Array/Arrays.php
+
+		-
+			message: '#^Variable \$aliasClass in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Array/Module.php
+
+		-
+			message: '#^Unsafe access to private property CrazyPHP\\Library\\Array\\Module\\Map\:\:\$_simpleCache through static\:\:\.$#'
+			identifier: staticClassAccess.privateProperty
+			count: 3
+			path: src/Library/Array/Module/Map.php
+
+		-
+			message: '#^Call to method setHost\(\) on an unknown class Phpfastcache\\Drivers\\Mongodb\\Config\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Cache/Cache.php
+
+		-
+			message: '#^Instantiated class Phpfastcache\\Drivers\\Mongodb\\Config not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Cache/Cache.php
+
+		-
+			message: '#^Variable \$mongodbConfig in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Cache/Cache.php
+
+		-
+			message: '#^Variable \$mongodbConfig might not be defined\.$#'
+			identifier: variable.undefined
+			count: 4
+			path: src/Library/Cache/Cache.php
+
+		-
+			message: '#^Constructor of class CrazyPHP\\Library\\Database\\Database has an unused parameter \$options\.$#'
+			identifier: constructor.unusedParameter
+			count: 1
+			path: src/Library/Database/Database.php
+
+		-
+			message: '#^Call to method listDatabases\(\) on an unknown class MongoDB\\Client\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mangodb.php
+
+		-
+			message: '#^Call to method selectDatabase\(\) on an unknown class MongoDB\\Client\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mangodb.php
+
+		-
+			message: '#^Parameter \$database of method CrazyPHP\\Library\\Database\\Driver\\Mangodb\:\:getAllCollections\(\) has invalid type MongoDB\\Database\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mangodb.php
+
+		-
+			message: '#^Parameter \$database of method CrazyPHP\\Library\\Database\\Driver\\Mangodb\:\:hasCollection\(\) has invalid type MongoDB\\Database\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mangodb.php
+
+		-
+			message: '#^Property CrazyPHP\\Library\\Database\\Driver\\Mangodb\:\:\$client has unknown class MongoDB\\Client as its type\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mangodb.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Library\\Database\\Driver\\Mangodb\:\:_recursiveMongoSchemaConvertor\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 2
+			path: src/Library/Database/Driver/Mangodb.php
+
+		-
+			message: '#^Variable \$value in empty\(\) is never defined\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Database/Driver/Mangodb.php
+
+		-
+			message: '#^Call to method deleteFrom\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Call to method insertInto\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Call to method update\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Instantiated class Envms\\FluentPDO\\Query not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Property CrazyPHP\\Library\\Database\\Driver\\Mariadb\:\:\$manager has unknown class Envms\\FluentPDO\\Query as its type\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Undefined variable\: \$options$#'
+			identifier: variable.undefined
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Variable \$columns in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Variable \$default might not be defined\.$#'
+			identifier: variable.undefined
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Variable \$options in empty\(\) is never defined\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Variable \$required might not be defined\.$#'
+			identifier: variable.undefined
+			count: 1
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Variable \$value in empty\(\) is never defined\.$#'
+			identifier: empty.variable
+			count: 2
+			path: src/Library/Database/Driver/Mariadb.php
+
+		-
+			message: '#^Call to method deleteFrom\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mysql.php
+
+		-
+			message: '#^Call to method insertInto\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mysql.php
+
+		-
+			message: '#^Call to method update\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mysql.php
+
+		-
+			message: '#^Instantiated class Envms\\FluentPDO\\Query not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mysql.php
+
+		-
+			message: '#^Property CrazyPHP\\Library\\Database\\Driver\\Mysql\:\:\$manager has unknown class Envms\\FluentPDO\\Query as its type\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Driver/Mysql.php
+
+		-
+			message: '#^Undefined variable\: \$options$#'
+			identifier: variable.undefined
+			count: 1
+			path: src/Library/Database/Driver/Mysql.php
+
+		-
+			message: '#^Variable \$columns in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Database/Driver/Mysql.php
+
+		-
+			message: '#^Variable \$options in empty\(\) is never defined\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Database/Driver/Mysql.php
+
+		-
+			message: '#^Variable \$value in empty\(\) is never defined\.$#'
+			identifier: empty.variable
+			count: 2
+			path: src/Library/Database/Driver/Mysql.php
+
+		-
+			message: '#^Unsafe access to private property CrazyPHP\\Library\\Database\\Singleton\\MariadbConnection\:\:\$_instances through static\:\:\.$#'
+			identifier: staticClassAccess.privateProperty
+			count: 5
+			path: src/Library/Database/Singleton/MariadbConnection.php
+
+		-
+			message: '#^Call to method getMessage\(\) on an unknown class MongoDB\\Exception\\InvalidArgumentException\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Singleton/MongodbConnection.php
+
+		-
+			message: '#^Call to method getMessage\(\) on an unknown class MongoDB\\Exception\\RuntimeException\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Singleton/MongodbConnection.php
+
+		-
+			message: '#^Caught class MongoDB\\Exception\\InvalidArgumentException not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Singleton/MongodbConnection.php
+
+		-
+			message: '#^Caught class MongoDB\\Exception\\RuntimeException not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Singleton/MongodbConnection.php
+
+		-
+			message: '#^Instantiated class MongoDB\\Client not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Database/Singleton/MongodbConnection.php
+
+		-
+			message: '#^Unsafe access to private property CrazyPHP\\Library\\Database\\Singleton\\MongodbConnection\:\:\$_instances through static\:\:\.$#'
+			identifier: staticClassAccess.privateProperty
+			count: 4
+			path: src/Library/Database/Singleton/MongodbConnection.php
+
+		-
+			message: '#^Unsafe access to private property CrazyPHP\\Library\\Database\\Singleton\\MysqlConnection\:\:\$_instances through static\:\:\.$#'
+			identifier: staticClassAccess.privateProperty
+			count: 4
+			path: src/Library/Database/Singleton/MysqlConnection.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Library\\Exception\\HttpStatusCode\:\:_retrieveCollection\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 3
+			path: src/Library/Exception/HttpStatusCode.php
+
+		-
+			message: '#^Variable \$keys in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 2
+			path: src/Library/File/Composer.php
+
+		-
+			message: '#^Variable \$package in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/File/Composer.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\File\\Config\:\:_getGlobalCache\(\) with return type void returns mixed but should not return anything\.$#'
+			identifier: return.void
+			count: 1
+			path: src/Library/File/Config.php
+
+		-
+			message: '#^Result of static method CrazyPHP\\Library\\File\\Config\:\:_getGlobalCache\(\) \(void\) is used\.$#'
+			identifier: staticMethod.void
+			count: 1
+			path: src/Library/File/Config.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Library\\File\\Config\:\:_setGlobalCache\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 1
+			path: src/Library/File/Config.php
+
+		-
+			message: '#^Variable \$fileMime on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.variable
+			count: 1
+			path: src/Library/File/Config.php
+
+		-
+			message: '#^Variable \$filePath on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.variable
+			count: 4
+			path: src/Library/File/Config.php
+
+		-
+			message: '#^Variable \$keys in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 2
+			path: src/Library/File/Config.php
+
+		-
+			message: '#^Variable \$env in empty\(\) always exists and is always falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/File/File.php
+
+		-
+			message: '#^Variable \$env in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/File/File.php
+
+		-
+			message: '#^Variable \$fileContent in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/File/File.php
+
+		-
+			message: '#^Call to an undefined static method CrazyPHP\\Library\\File\\Header\:\:js\(\)\.$#'
+			identifier: staticMethod.notFound
+			count: 1
+			path: src/Library/File/Header.php
+
+		-
+			message: '#^Static method CrazyPHP\\Library\\File\\Header\:\:json\(\) invoked with 1 parameter, 0 required\.$#'
+			identifier: arguments.count
+			count: 1
+			path: src/Library/File/Header.php
+
+		-
+			message: '#^Variable \$keys in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/File/Package.php
+
+		-
+			message: '#^Function _loop not found\.$#'
+			identifier: function.notFound
+			count: 2
+			path: src/Library/File/Structure.php
+
+		-
+			message: '#^Inner named functions are not supported by PHPStan\. Consider refactoring to an anonymous function, class method, or a top\-level\-defined function\. See issue \#165 \(https\://github\.com/phpstan/phpstan/issues/165\) for more details\.$#'
+			identifier: function.inner
+			count: 1
+			path: src/Library/File/Structure.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Library\\File\\Structure\:\:_loopInsideSchema\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 4
+			path: src/Library/File/Structure.php
+
+		-
+			message: '#^Variable \$folder on left side of \?\? is never defined\.$#'
+			identifier: nullCoalesce.variable
+			count: 1
+			path: src/Library/File/Structure.php
+
+		-
+			message: '#^Variable \$schema in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/File/Structure.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Library\\File\\Trash\:\:_getCurrentDate\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 2
+			path: src/Library/File/Trash.php
+
+		-
+			message: '#^Variable \$matches on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.variable
+			count: 1
+			path: src/Library/Form/Operation.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\Form\\Process\:\:_actionArray\(\) should return array but empty return statement found\.$#'
+			identifier: return.empty
+			count: 1
+			path: src/Library/Form/Process.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\Form\\Process\:\:_actionArray\(\) should return array but return statement is missing\.$#'
+			identifier: return.missing
+			count: 2
+			path: src/Library/Form/Process.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\Form\\Process\:\:_actionBool\(\) should return array but return statement is missing\.$#'
+			identifier: return.missing
+			count: 2
+			path: src/Library/Form/Process.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\Form\\Process\:\:_actionFile\(\) should return array but return statement is missing\.$#'
+			identifier: return.missing
+			count: 2
+			path: src/Library/Form/Process.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Library\\Form\\Process\:\:_recursiveArrayExploration\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 2
+			path: src/Library/Form/Process.php
+
+		-
+			message: '#^Variable \$env in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Form/Process.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\Form\\Validate\:\:_actionArray\(\) should return array but return statement is missing\.$#'
+			identifier: return.missing
+			count: 2
+			path: src/Library/Form/Validate.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\Form\\Validate\:\:_actionBool\(\) should return array but return statement is missing\.$#'
+			identifier: return.missing
+			count: 2
+			path: src/Library/Form/Validate.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\Form\\Validate\:\:_actionFile\(\) should return array but return statement is missing\.$#'
+			identifier: return.missing
+			count: 2
+			path: src/Library/Form/Validate.php
+
+		-
+			message: '#^Variable \$input might not be defined\.$#'
+			identifier: variable.undefined
+			count: 4
+			path: src/Library/Form/Validate.php
+
+		-
+			message: '#^Parameter &\$input by\-ref type of method CrazyPHP\\Library\\Html\\Structure\:\:_setHash\(\) expects string, string\|null given\.$#'
+			identifier: parameterByRef.type
+			count: 1
+			path: src/Library/Html/Structure.php
+
+		-
+			message: '#^Variable \$children in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Html/Structure.php
+
+		-
+			message: '#^Variable \$configFront in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Html/Structure.php
+
+		-
+			message: '#^Call to method getMessage\(\) on an unknown class RequestParseBodyException\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Http/RequestBody.php
+
+		-
+			message: '#^Caught class RequestParseBodyException not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: src/Library/Http/RequestBody.php
+
+		-
+			message: '#^Variable \$env in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Migration/Migration.php
+
+		-
+			message: '#^Variable \$previewResult might not be defined\.$#'
+			identifier: variable.undefined
+			count: 1
+			path: src/Library/Migration/Migration.php
+
+		-
+			message: '#^Access to undefined constant static\(CrazyPHP\\Library\\Model\\CrazyModel\)\:\:STORYLINE\.$#'
+			identifier: classConstant.notFound
+			count: 1
+			path: src/Library/Model/CrazyModel.php
+
+		-
+			message: '#^Undefined variable\: \$option$#'
+			identifier: variable.undefined
+			count: 2
+			path: src/Library/Model/Schema.php
+
+		-
+			message: '#^Variable \$option in empty\(\) is never defined\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/Model/Schema.php
+
+		-
+			message: '#^Variable \$option in isset\(\) is never defined\.$#'
+			identifier: isset.variable
+			count: 1
+			path: src/Library/Model/Schema.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\Router\\Middleware\:\:getAllFromCore\(\) should return array\<ReflectionMethod\> but returns list\<array\<string, string\>\>\.$#'
+			identifier: return.type
+			count: 1
+			path: src/Library/Router/Middleware.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Library\\State\\Components\\Form\:\:_isYmdDate\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 7
+			path: src/Library/State/Components/Form.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Library\\State\\Components\\Form\:\:_parseTodayYesterdayTomorrow\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 5
+			path: src/Library/State/Components/Form.php
+
+		-
+			message: '#^Variable \$form in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Library/State/Components/Form.php
+
+		-
+			message: '#^Call to an undefined method OzdemirBurak\\Iris\\BaseColor\:\:toHexa\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: src/Library/String/Color.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\System\\Logger\:\:_pushFormatters\(\) returns void but does not have any side effects\.$#'
+			identifier: void.pure
+			count: 1
+			path: src/Library/System/Logger.php
+
+		-
+			message: '#^Variable \$first might not be defined\.$#'
+			identifier: variable.undefined
+			count: 2
+			path: src/Library/Template/Handlebars/Helpers.php
+
+		-
+			message: '#^Variable \$second might not be defined\.$#'
+			identifier: variable.undefined
+			count: 1
+			path: src/Library/Template/Handlebars/Helpers.php
+
+		-
+			message: '#^Method CrazyPHP\\Library\\Time\\DateTime\:\:kz\(\) should return static\(CrazyPHP\\Library\\Time\\DateTime\) but returns CrazyPHP\\Library\\Time\\DateTime\.$#'
+			identifier: return.type
+			count: 1
+			path: src/Library/Time/DateTime.php
+
+		-
+			message: '#^Unsafe usage of new static\(\)\.$#'
+			identifier: new.static
+			count: 2
+			path: src/Library/Time/FrozenClock.php
+
+		-
+			message: '#^Unsafe usage of new static\(\)\.$#'
+			identifier: new.static
+			count: 2
+			path: src/Library/Time/SystemClock.php
+
+		-
+			message: '#^Constructor of class CrazyPHP\\Model\\App\\Delete has an unused parameter \$inputs\.$#'
+			identifier: constructor.unusedParameter
+			count: 1
+			path: src/Model/App/Delete.php
+
+		-
+			message: '#^Method CrazyPHP\\Model\\Asset\:\:getPath\(\) should return resource\|false but returns string\.$#'
+			identifier: return.type
+			count: 1
+			path: src/Model/Asset.php
+
+		-
+			message: '#^Unsafe call to private method CrazyPHP\\Model\\Asset\:\:_parseAssetIterator\(\) through static\:\:\.$#'
+			identifier: staticClassAccess.privateMethod
+			count: 2
+			path: src/Model/Asset.php
+
+		-
+			message: '#^Variable \$attributes in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Model/Context.php
+
+		-
+			message: '#^Variable \$keys in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Model/Context.php
+
+		-
+			message: '#^Variable \$name in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 1
+			path: src/Model/Context.php
+
+		-
+			message: '#^Constructor of class CrazyPHP\\Model\\Docker\\Delete has an unused parameter \$inputs\.$#'
+			identifier: constructor.unusedParameter
+			count: 1
+			path: src/Model/Docker/Delete.php
+
+		-
+			message: '#^Variable \$lines in empty\(\) always exists and is not falsy\.$#'
+			identifier: empty.variable
+			count: 2
+			path: src/Model/Partial/Delete.php
