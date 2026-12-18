@@ -6,6 +6,7 @@
     "types": "./src/Front/Types/index.d.ts",
     "files": [
         "CHANGELOG.md",
+        "docs/Media/crazyphp.svg",
         "CONTRIBUTING.md",
         "SECURITY.md",
         "./src/Front/",
