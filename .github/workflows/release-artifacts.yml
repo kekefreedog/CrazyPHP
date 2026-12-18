@@ -1,0 +1,137 @@
+# #
+# Release Artifacts
+#
+# Build source and dependency snapshots. Sign only on publication.
+#
+# @package    kzarshenas/crazyphp
+# @author     kekefreedog <kevin.zarshenas@gmail.com>
+# @copyright  2026 Kévin Zarshenas
+# #
+name: Release artifacts
+on:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types:
+      - published
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build source and CycloneDX reports
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.assets.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: "8.5"
+          tools: composer
+          coverage: none
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build and verify the exact event commit
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash .github/workflows/scripts/build-release.sh "$RUNNER_TEMP/release"
+      - name: Save the validated files
+        id: assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crazyphp-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+
+  # No checkout or package installation in the job with signing and upload permissions.
+  publish:
+    name: Sign, verify and attach release assets
+    if: github.event_name == 'release' && github.event.action == 'published' && startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          merge-multiple: true
+          path: release
+      - name: Check the release tag, asset names and checksums before signing
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
+          assets=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for name in crazyphp-source.tar.gz SHA256SUMS composer.cdx.json npm.cdx.json \
+              provenance.json composer.attestation.json npm.attestation.json; do
+            if grep -Fxq "$name" <<< "$assets"; then
+              echo "::error::Release asset $name already exists. Review it before retrying."
+              exit 1
+            fi
+          done
+          sha256sum crazyphp-source.tar.gz composer.cdx.json npm.cdx.json | cmp - SHA256SUMS
+      - name: Sign provenance for the archive, checksums and reports
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            release/crazyphp-source.tar.gz
+            release/SHA256SUMS
+            release/composer.cdx.json
+            release/npm.cdx.json
+      - name: Save the provenance bundle
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: cp "$BUNDLE" release/provenance.json
+      - name: Attest the Composer SBOM for this archive
+        id: composer
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/crazyphp-source.tar.gz
+          sbom-path: release/composer.cdx.json
+      - name: Save the Composer bundle
+        env:
+          BUNDLE: ${{ steps.composer.outputs.bundle-path }}
+        run: cp "$BUNDLE" release/composer.attestation.json
+      - name: Attest the npm SBOM for this archive
+        id: npm
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/crazyphp-source.tar.gz
+          sbom-path: release/npm.cdx.json
+      - name: Verify all signatures before attaching the seven assets
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.npm.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" npm.attestation.json
+          policy=(--repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-artifacts.yml" --deny-self-hosted-runners)
+          files=(crazyphp-source.tar.gz SHA256SUMS composer.cdx.json npm.cdx.json)
+          for file in "${files[@]}"; do
+            gh attestation verify "$file" "${policy[@]}" --bundle provenance.json
+          done
+          for ecosystem in composer npm; do
+            gh attestation verify crazyphp-source.tar.gz "${policy[@]}" \
+              --predicate-type https://cyclonedx.org/bom --bundle "$ecosystem.attestation.json"
+          done
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            "${files[@]}" provenance.json composer.attestation.json npm.attestation.json

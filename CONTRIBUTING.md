@@ -47,8 +47,9 @@ node --import tsx --test tests/Front/Library/Crazycomponent2.test.ts
 
 ## Prepare a release
 
-Before tagging a release, review the Testing, Security and Secret detection workflow results for
-the exact commit being released. If needed, run Security manually on the release
+Before tagging a release, review the Testing, Security, Secret detection and
+Release artifacts workflow results for the exact commit being released.
+If needed, run Security and Release artifacts manually on the release
 branch. Investigate warnings and resolve confirmed security findings before
 publishing. Keep sensitive details in the [private reporting process](SECURITY.md).
 
@@ -69,6 +70,53 @@ General**. The workflow uses the repository token. If GitHub asks for
 inspect the two manifest changes and choose **Approve workflows to run**.
 Wait for the checks before merging. A retry reuses an open PR or a matching
 branch. Investigate conflicting branch contents before retrying.
+
+The [Release artifacts workflow](.github/workflows/release-artifacts.yml) builds
+unsigned previews on pull requests and manual runs. Publishing a GitHub release
+or prerelease runs the build against the tagged commit. A separate job signs
+the results with [GitHub artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations),
+verifies them and attaches seven files to the release. Check that the job
+succeeds before announcing the release. If an upload is interrupted, review
+any existing assets before retrying. The workflow refuses to overwrite them.
+
+The source archive contains tracked files from the tag. The two CycloneDX
+software bills of materials (SBOMs) describe runtime dependencies resolved
+at build time for Composer and npm. CrazyPHP ships without lockfiles, so an
+application may resolve different versions. The SBOMs use the release version
+even when the version update PR is still pending.
+
+## Verify a release
+
+Use [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) and
+`sha256sum` in Bash. Choose a release with signed assets and set `tag` to its
+exact tag name. The signatures cover `crazyphp-source.tar.gz`, the checksums
+and both reports. GitHub's automatic source downloads and registry packages
+are outside their scope.
+
+```bash
+(
+  set -e
+  repo=kekefreedog/CrazyPHP
+  tag=vX.Y.Z
+  mkdir "crazyphp-$tag"
+  cd "crazyphp-$tag"
+  gh release download "$tag" --repo "$repo" --pattern 'crazyphp-source.tar.gz' \
+    --pattern SHA256SUMS --pattern '*.cdx.json' --pattern provenance.json --pattern '*.attestation.json'
+  commit=$(gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha)
+  policy=(--repo "$repo" --source-ref "refs/tags/$tag" --source-digest "$commit"
+    --signer-workflow "$repo/.github/workflows/release-artifacts.yml" --deny-self-hosted-runners)
+  for file in crazyphp-source.tar.gz SHA256SUMS composer.cdx.json npm.cdx.json; do
+    gh attestation verify "$file" "${policy[@]}" --bundle provenance.json
+  done
+  sha256sum --check SHA256SUMS
+  for ecosystem in composer npm; do
+    gh attestation verify crazyphp-source.tar.gz "${policy[@]}" \
+      --predicate-type https://cyclonedx.org/bom --bundle "$ecosystem.attestation.json"
+  done
+)
+```
+
+Only use the archive if every verification succeeds.
 
 ## Review dependency updates
 
