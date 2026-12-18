@@ -32,6 +32,13 @@ php vendor/bin/phpunit tests/Library/State/PageTest.php
 node --import tsx --test tests/Front/Library/Crazycomponent2.test.ts
 ```
 
+Run `node --import tsx --test tests/Front/Package.test.ts` to check the library's
+browser imports. The test bundles the public TypeScript entry in memory and
+checks the package names against `dependencies`, `optionalDependencies` and
+`peerDependencies`. Keep test and build tools in `devDependencies`. Generated
+apps can keep their frontend build packages in `devDependencies` because
+they serve compiled assets from `public/dist`.
+
 ## Prepare a pull request
 
 1. Keep changes focused. Follow the style of nearby files and the
