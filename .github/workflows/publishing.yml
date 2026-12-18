@@ -1,33 +1,38 @@
 # #
 # Release Versions
 #
-# Propose package version changes in a pull request after publication.
+# Prepare both package versions before creating a release tag.
 #
 # @package    kzarshenas/crazyphp
 # @author     kekefreedog <kevin.zarshenas@gmail.com>
 # @copyright  2026 Kévin Zarshenas
 # #
-name: Release version pull request
+name: Prepare release
 
 on:
-  release:
-    types:
-      - published
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "New tag to prepare on main, for example v1.4.1"
+        required: true
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: release-version-${{ github.event.release.tag_name }}
+  group: release-version-${{ inputs.release_tag }}
   cancel-in-progress: false
 
 jobs:
   update-versions:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
     steps:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,13 +54,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          gh auth setup-git --hostname github.com
+          tags=$(git ls-remote --tags --refs origin "refs/tags/$version" "refs/tags/v$version")
+          if [[ -n "$tags" ]]; then
+            echo "::error::Version $version is already tagged. Choose a new version."
+            exit 1
+          fi
+
           git add -- composer.json package.json
           if git diff --cached --quiet; then
-            echo "Version numbers already match the release."
+            echo "Both manifests already match $RELEASE_TAG on main."
             exit 0
           fi
 
-          branch="automation/release-${RELEASE_TAG#v}"
+          branch="automation/release-$version"
           git check-ref-format --branch "$branch"
           existing=$(gh pr list --base main --head "$branch" --state open --json url --jq '.[0].url // empty')
           if [[ -n "$existing" ]]; then
@@ -63,7 +76,6 @@ jobs:
             exit 0
           fi
 
-          gh auth setup-git --hostname github.com
           ref="refs/heads/$branch"
           if [[ -n "$(git ls-remote --heads origin "$ref")" ]]; then
             # Recover from a previous push whose PR creation failed.
@@ -80,5 +92,5 @@ jobs:
           fi
 
           gh pr create --base main --head "$branch" \
-            --title "Update package versions for $RELEASE_TAG" \
-            --body "Sync composer.json and package.json with the published release $RELEASE_TAG. Approve the workflow runs and review both versions before merging."
+            --title "Prepare package versions for $RELEASE_TAG" \
+            --body "Set composer.json and package.json to $version. Review both changes and approve the checks if prompted. After the checks pass, merge this PR and create $RELEASE_TAG on the merged commit."

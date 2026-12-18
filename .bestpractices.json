@@ -130,7 +130,7 @@
     "osps_ac_04_01_status": "Met",
     "osps_ac_04_01_justification": "GitHub Actions defaults to read-only workflow permissions, verified in the repository settings on 18 December 2026. Workflows set explicit permissions and the release pipeline grants write access only to the publication job. https://github.com/kekefreedog/CrazyPHP/blob/main/.github/workflows/release-artifacts.yml",
     "osps_br_02_01_status": "Met",
-    "osps_br_02_01_justification": "Official GitHub releases have unique version tags such as v1.3.0 and v1.4.0. Use the tag for release identity because source manifest updates can follow publication. https://github.com/kekefreedog/CrazyPHP/releases https://github.com/kekefreedog/CrazyPHP/blob/main/CONTRIBUTING.md#prepare-a-release",
+    "osps_br_02_01_justification": "Official GitHub releases have unique version tags such as v1.3.0 and v1.4.0. The preparation workflow copies the planned version into both manifests before tagging. Release builds check both versions against the tag. https://github.com/kekefreedog/CrazyPHP/releases https://github.com/kekefreedog/CrazyPHP/blob/main/CONTRIBUTING.md#prepare-a-release",
     "osps_br_04_01_status": "Met",
     "osps_br_04_01_justification": "The v1.4.0 release notes identify security and tooling changes. The versioned changelog describes functional changes, security impact and migration steps. https://github.com/kekefreedog/CrazyPHP/releases/tag/v1.4.0 https://github.com/kekefreedog/CrazyPHP/blob/main/CHANGELOG.md",
     "osps_br_05_01_status": "Met",

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The **Prepare release** workflow now copies the planned tag version into
+  both package manifests before tagging. Release builds reject mismatches
+  before signing. See [release preparation](CONTRIBUTING.md#prepare-the-version-before-tagging).
 - The CrazyPHP npm package now installs `localforage` and `object-hash` for
   consumers that bundle the frontend directly. Generated apps already
   include both packages during the build.

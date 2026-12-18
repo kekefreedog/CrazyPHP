@@ -2,7 +2,7 @@
 /**
  * Update Release Versions
  *
- * Change only the top-level version in both package manifests.
+ * Update both package versions or verify them without writing with --check.
  *
  * PHP version 8.3
  *
@@ -15,8 +15,17 @@
  ******************************************************
  */
 
-# Read the published release tag
+# Read the planned or published release tag
 $tag = $argv[1] ?? "";
+
+# Reject unknown arguments before changing either manifest
+if($argc > 3 || ($argc === 3 && $argv[2] !== "--check"))
+
+    # Show the supported invocation
+    throw new InvalidArgumentException("Usage: php update-versions.php TAG [--check]");
+
+# Keep verification read-only
+$check = $argc === 3;
 
 # Require a version before deriving the automation branch name
 if(!preg_match('/\Av?(\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\z/', $tag, $matches))
@@ -52,11 +61,17 @@ foreach([
         # Prevent unexpected changes to an incompatible manifest
         throw new RuntimeException("Missing version in $path.");
 
-    # Skip a package that already matches the published tag
+    # Skip a package that already matches the requested tag
     if($manifest["version"] === $version)
 
         # Continue with the next manifest
         continue;
+
+    # Stop release builds before they can disguise a stale version
+    if($check)
+
+        # Identify the manifest that needs a version change
+        throw new RuntimeException("$path declares ".$manifest["version"]." but $tag requires $version.");
 
     # Preserve whitespace and the final newline
     $updated = preg_replace('/("version"\s*:\s*)"[^"]*"/', '$1"'.$version.'"', $source, 1);
