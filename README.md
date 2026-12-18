@@ -9,6 +9,7 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/kekefreedog/CrazyPHP"><img src="https://api.scorecard.dev/projects/github.com/kekefreedog/CrazyPHP/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/kekefreedog/CrazyPHP/actions/workflows/testing.yml"><img src="https://github.com/kekefreedog/CrazyPHP/actions/workflows/testing.yml/badge.svg?branch=main" alt="Tests on main"></a>
   <a href="https://github.com/kekefreedog/CrazyPHP/actions/workflows/security.yml"><img src="https://github.com/kekefreedog/CrazyPHP/actions/workflows/security.yml/badge.svg?branch=main" alt="Security checks on main"></a>
+  <a href="phpstan.neon"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkekefreedog%2FCrazyPHP%2Fmain%2Fphpstan.neon&amp;query=%24.parameters.level&amp;label=PHPStan&amp;prefix=level%20&amp;color=4F5B93" alt="PHPStan analysis level on main"></a>
 </p>
 
 <p align="center">
