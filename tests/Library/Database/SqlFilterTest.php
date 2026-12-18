@@ -15,6 +15,7 @@ namespace Tests\Library\Database;
 /**
  * Dependances
  */
+use CrazyPHP\Library\Database\Operation\PostgresqlFilter;
 use CrazyPHP\Library\Database\Operation\SqlOperation;
 use CrazyPHP\Library\Database\Operation\SqlFilter;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -31,6 +32,47 @@ class SqlFilterTest extends TestCase {
     /** Public Methods | Tests
      ******************************************************
      */
+
+    /**
+     * Test Sort Accepts Field Lists For Both Dialects
+     *
+     * @return void
+     */
+    public function testSortAcceptsFieldListsForBothDialects():void {
+
+        # Prepare an ordered list
+        $fields = [
+            "name",
+            "-id"
+        ];
+
+        # Verify MySQL and MariaDB quoting
+        $this->assertSame("`name` ASC, `id` DESC", SqlFilter::order($fields));
+
+        # Verify PostgreSQL quoting
+        $this->assertSame('"name" ASC, "id" DESC', PostgresqlFilter::order($fields));
+
+    }
+
+    /**
+     * Test Postgresql Rejects Sort Maps
+     *
+     * @return void
+     */
+    public function testPostgresqlRejectsSortMaps():void {
+
+        # Expect an invalid sort
+        $this->expectException(CrazyException::class);
+
+        # Require a client error
+        $this->expectExceptionCode(400);
+
+        # Reject field maps
+        PostgresqlFilter::order([
+            "name"    =>  "desc"
+        ]);
+
+    }
 
     /**
      * Test Literal Parameters
@@ -270,6 +312,11 @@ class SqlFilterTest extends TestCase {
 
         # Prepare sort expressions that must never become SQL
         $result = [
+            "direction map"      =>  [
+                [
+                    "name"    =>  "desc"
+                ]
+            ],
             "expression"         =>  [
                 [
                     "id, (SELECT SLEEP(1))"

@@ -178,6 +178,12 @@ class SqlFilter {
             $sort
         ] : ($sort ?? []);
 
+        # A field-to-direction map would silently sort by the values alone
+        if(!array_is_list($sort))
+
+            # Reject ambiguous sort directions
+            throw new CrazyException("SQL sort requires a list of field names.", 400);
+
         # Quote the optional alias
         $prefix = $alias === "" ? "" : static::OPERATION::identifier($alias).".";
 

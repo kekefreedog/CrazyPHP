@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Password generation now uses cryptographically secure randomness for both
+  character selection and shuffling. HTTP and HTTPS validators require an
+  absolute URL with the matching scheme and no embedded credentials.
+  `Validate::isClean()` now checks simple labels containing Unicode letters,
+  combining marks, numbers and spaces. Use context-specific escaping for output.
+- Pass plain text to `Structure::setTitle()`. It escapes HTML characters.
+  Use a field name or an ordered list such as `["name", "-id"]` for SQL
+  sorting. Associative sort maps now produce a validation error.
+- File removal helpers reject empty, filesystem and symlink roots. Use a
+  dedicated directory as the removal root.
+- New Docker stacks set stricter [PHP session defaults](docs/Docker/InstallDocker.md#php-sessions).
+  Existing configurations require a manual update.
+
 - PostgreSQL models now work through the model facade and API v2. Enable
   `pdo_pgsql` and follow the [PostgreSQL setup guide](docs/Model/Postgresql.md)
   to configure a connection.

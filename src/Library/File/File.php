@@ -1241,6 +1241,21 @@ class File {
      */
     private static function _pathWithin(string $root = "", string $relative = ""):string|null {
 
+        # Prepare result
+        $result = null;
+
+        # Reject empty roots before resolving any filesystem path
+        if(trim($root) === "" || str_contains($root, "\0"))
+
+            # Require an explicit directory
+            throw new CrazyException(
+                "A removal directory is required.",
+                400,
+                [
+                    "custom_code"    =>  "file-007"
+                ]
+            );
+
         # Check relative path
         if(
             $relative === "" ||
@@ -1259,23 +1274,51 @@ class File {
                 ]
             );
 
-        # Set parts
-        $parts = explode("/", $relative);
+        # Resolve the root separately from the relative path
+        $directory = realpath($root);
 
-        # Set result
-        $result = rtrim($root, "/");
+        # Keep missing directories as a no-op
+        if($directory !== false && is_dir($directory)){
 
-        # Iteration of parts
-        foreach($parts as $index => $part){
+            # Exclude filesystem roots and linked removal directories
+            if(
+                dirname($directory) === $directory ||
+                is_link(rtrim($root, "/\\"))
+            )
 
-            # Append part without resolving symlink
-            $result .= "/$part";
+                # Reject unsafe removal roots
+                throw new CrazyException(
+                    "Invalid removal directory.",
+                    400,
+                    [
+                        "custom_code"    =>  "file-007"
+                    ]
+                );
 
-            # Check parent is link
-            if($index < count($parts) - 1 && is_link($result))
+            # Start at the validated directory
+            $result = $directory;
 
-                # Return null
-                return null;
+            # Split the relative path
+            $parts = explode("/", $relative);
+
+            # Check every parent before descending
+            foreach($parts as $part){
+
+                # Stop at linked parents but allow unlinking the final link itself
+                if(is_link($result)){
+
+                    # Skip this path
+                    $result = null;
+
+                    # Stop checking descendants
+                    break;
+
+                }
+
+                # Append the next component without resolving links
+                $result .= "/$part";
+
+            }
 
         }
 

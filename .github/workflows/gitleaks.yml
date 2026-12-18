@@ -1,0 +1,50 @@
+# #
+# Secret Detection
+#
+# Check Git history without publishing credentials or scan reports.
+#
+# @package    kzarshenas/crazyphp
+# @author     kekefreedog <kevin.zarshenas@gmail.com>
+# @copyright  2026 Kévin Zarshenas
+# #
+name: Secret detection
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "43 4 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: Gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify and install Gitleaks
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: "8.30.1"
+          SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" \
+            --output gitleaks.tar.gz
+          echo "$SHA256  gitleaks.tar.gz" | sha256sum --check
+          tar -xzf gitleaks.tar.gz gitleaks
+
+      - name: Scan all fetched commits and the current checkout
+        run: |
+          "$RUNNER_TEMP/gitleaks" git --log-opts="--all --diff-merges=first-parent HEAD" \
+            --redact=100 --ignore-gitleaks-allow --no-banner --no-color .
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 --ignore-gitleaks-allow --no-banner --no-color .

@@ -72,6 +72,35 @@ final class StructurePartialsTest extends TestCase {
 
     }
 
+    /**
+     * Test Document Title Escaping
+     *
+     * @return void
+     */
+    public function testTitleIsPlainTextInRenderedDocument():void {
+
+        # Configure a production build
+        $this->_build("production", false);
+
+        # Render the complete document
+        $document = (new Structure())
+            ->setTitle("A & B </title> <em>Résumé</em>")
+            ->setBodyTemplate($this->_root."/page.hbs", null, [], "page")
+            ->prepare()
+            ->render()
+        ;
+
+        # Verify the title is encoded exactly once
+        self::assertStringContainsString(
+            "<title>A &amp; B &lt;/title&gt; &lt;em&gt;Résumé&lt;/em&gt;</title>",
+            $document
+        );
+
+        # Require one closing title tag
+        self::assertSame(1, substr_count($document, "</title>"));
+
+    }
+
     /** Cover both non-watching development builds and active watchers. */
     public static function liveModes():array {
 

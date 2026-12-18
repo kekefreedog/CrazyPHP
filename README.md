@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="https://www.bestpractices.dev/projects/18339"><img src="https://www.bestpractices.dev/projects/18339/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/kekefreedog/CrazyPHP"><img src="https://api.scorecard.dev/projects/github.com/kekefreedog/CrazyPHP/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/kekefreedog/CrazyPHP/actions/workflows/testing.yml"><img src="https://github.com/kekefreedog/CrazyPHP/actions/workflows/testing.yml/badge.svg?branch=main" alt="Tests on main"></a>
   <a href="https://github.com/kekefreedog/CrazyPHP/actions/workflows/security.yml"><img src="https://github.com/kekefreedog/CrazyPHP/actions/workflows/security.yml/badge.svg?branch=main" alt="Security checks on main"></a>
 </p>

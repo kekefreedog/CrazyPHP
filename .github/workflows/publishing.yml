@@ -1,37 +1,60 @@
+# #
+# Release Versions
+#
+# Synchronize package versions after publication.
+#
+# @package    kzarshenas/crazyphp
+# @author     kekefreedog <kevin.zarshenas@gmail.com>
+# @copyright  2026 Kévin Zarshenas
+# #
 name: Update Version Workflow
 
 on:
   release:
-    types: [published]
+    types:
+      - published
+
+permissions: {}
 
 jobs:
   update-versions:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v2
-      with:
-        ref: main  # Ensure that we are checking out the main branch
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
 
-    - name: Setup PHP
-      uses: shivammathur/setup-php@v2
-      with:
-        php-version: 8.3  # Adjust as needed
+      - name: Setup PHP
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: "8.3"
+          coverage: none
 
-    - name: Run custom script to update versions
-      run: php ./.github/workflows/scripts/update-versions.php "${{ github.event.release.tag_name }}"
+      - name: Check release tag and update versions
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Expected a version tag such as v1.3.0."
+            exit 1
+          fi
+          php ./.github/workflows/scripts/update-versions.php "$RELEASE_TAG"
 
-    - name: Configure Git
-      run: |
-        git config user.name "GitHub Actions"
-        git config user.email "actions@github.com"
-
-    - name: Commit and push changes
-      run: |
-        git add composer.json package.json
-        if git diff --cached --quiet; then
-          echo "Version numbers already match the release."
-          exit 0
-        fi
-        git commit -m "Update version numbers to ${{ github.event.release.tag_name }}"
-        git push
+      - name: Commit and push version changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add composer.json package.json
+          if git diff --cached --quiet; then
+            echo "Version numbers already match the release."
+            exit 0
+          fi
+          git config user.name "GitHub Actions"
+          git config user.email "actions@github.com"
+          git commit -m "Update version numbers to $RELEASE_TAG"
+          gh auth setup-git --hostname github.com
+          git push origin HEAD:main

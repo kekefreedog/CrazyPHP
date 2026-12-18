@@ -70,6 +70,45 @@ class StringTest extends TestCase{
      */
 
     /**
+     * Test Secure Password Preserves Length And Character Groups
+     *
+     * @return void
+     */
+    public function testSecurePasswordPreservesLengthAndCharacterGroups():void {
+
+        # Verify the default length
+        $this->assertSame(12, strlen(Strings::generateSecurePassword()));
+
+        # Exercise minimum and longer passwords
+        foreach([
+            4,
+            12,
+            64
+        ] as $length){
+
+            # Generate a password
+            $password = Strings::generateSecurePassword($length);
+
+            # Verify the requested length
+            $this->assertSame($length, strlen($password));
+
+            # Require an uppercase letter
+            $this->assertMatchesRegularExpression("/[A-Z]/", $password);
+
+            # Require a lowercase letter
+            $this->assertMatchesRegularExpression("/[a-z]/", $password);
+
+            # Require a digit
+            $this->assertMatchesRegularExpression("/[0-9]/", $password);
+
+            # Require a special character
+            $this->assertMatchesRegularExpression("/[^A-Za-z0-9]/", $password);
+
+        }
+
+    }
+
+    /**
      * Test Is Valid Method
      * 
      * @return void

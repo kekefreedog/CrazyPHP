@@ -31,3 +31,18 @@ fix or mitigation and upgrade instructions in the
 
 If you have not received a reply within 14 days, please follow up on the same
 email thread. For ordinary bugs, use the [contribution guide](CONTRIBUTING.md).
+
+## If a credential is exposed
+
+1. Revoke the exposed credential immediately at its provider. Replace it in
+   the affected applications and CI secrets. Verify that the old value no
+   longer works.
+2. Notify the maintainer privately with the affected commit, file path,
+   credential type and time of exposure. Omit the credential itself.
+3. Check access logs for unexpected use. Remove the value from code, logs
+   and artifacts. Coordinate any history cleanup with the maintainer and
+   contributors before rewriting shared branches.
+4. Run [Gitleaks](.github/workflows/gitleaks.yml) again. The scanner includes
+   history, so a deletion commit alone can leave a finding. Review historical
+   matches privately and document any confirmed false positive without
+   copying its value.

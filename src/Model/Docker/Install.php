@@ -198,11 +198,15 @@ class Install extends CrazyModel implements CrazyCommand {
                 # Accept direct options for automation and tests
                 $options[$key] = $value;
 
-        # Reject legacy TLS choices rather than silently choosing HTTP
+        # Reject legacy options before generating files or running commands
         if(isset($options["configuration"]))
 
-            # Explain the replacement contract
-            throw new CrazyException("Use type, security and proxy options; the legacy configuration choices have been removed.", 400);
+            # Direct older installers to the current HTTPS options
+            throw new CrazyException(
+                "The Docker configuration option was removed. Use security=http for HTTP or security=https with ".
+                "proxy=no for Caddy or proxy=yes for an existing HTTPS proxy.",
+                400
+            );
 
         # Validate choices before generating any files
         foreach([
@@ -1133,8 +1137,21 @@ class Install extends CrazyModel implements CrazyCommand {
                 : "",
         ]);
 
-        # Provide the PHP overrides shared by all official image variants
-        $this->_write("docker/php/php.ini", "date.timezone=UTC\nupload_max_filesize=500M\npost_max_size=512M\n");
+        # Use the browser-facing scheme even when a reverse proxy terminates TLS
+        $settings = [
+            "date.timezone=UTC",
+            "upload_max_filesize=500M",
+            "post_max_size=512M",
+            "expose_php=0",
+            "session.use_strict_mode=1",
+            "session.use_only_cookies=1",
+            "session.cookie_httponly=1",
+            "session.cookie_samesite=Lax",
+            "session.cookie_secure=".($this->_options["security"] === "https" ? "1" : "0"),
+        ];
+
+        # Provide the PHP overrides shared by all server variants
+        $this->_write("docker/php/php.ini", implode("\n", $settings)."\n");
 
         # Render Nginx's front-controller configuration
         if($this->_options["type"] === "nginx")

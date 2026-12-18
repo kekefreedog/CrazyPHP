@@ -31,7 +31,7 @@ use CrazyPHP\Model\Env;
  * @copyright  2022-2024 Kévin Zarshenas
  */
 class FileTest extends TestCase {
-    
+
     /** Variables
      ******************************************************
      */
@@ -94,6 +94,82 @@ class FileTest extends TestCase {
     /** Public method | Tests
      ******************************************************
      */
+
+    /**
+     * Test Removal Requires An Explicit Root
+     *
+     * @return void
+     */
+    public function testRemovalRequiresAnExplicitRoot():void {
+
+        # Expect an invalid removal root
+        $this->expectException(CrazyException::class);
+
+        # Require a client error
+        $this->expectExceptionCode(400);
+
+        # Omit the removal root
+        File::removeWithin("", "crazy-missing-".bin2hex(random_bytes(6)));
+
+    }
+
+    /**
+     * Test Removal Rejects Linked Root And Skips Linked Parents
+     *
+     * @return void
+     */
+    public function testRemovalRejectsLinkedRootAndSkipsLinkedParents():void {
+
+        # Choose an isolated directory
+        $root = sys_get_temp_dir()."/crazy-removal-".bin2hex(random_bytes(6));
+
+        # Create the fixture root
+        mkdir($root);
+
+        # Create the link target
+        mkdir($root."/target");
+
+        # Add a file inside the target
+        file_put_contents($root."/target/keep.txt", "keep");
+
+        # Exercise both uses of the same link
+        try{
+
+            # Check symlink support
+            if(!@symlink($root."/target", $root."/link"))
+
+                # Skip platforms without symlink support
+                $this->markTestSkipped("Symlinks are unavailable.");
+
+            # Attempt removal through a linked parent
+            File::removeWithin($root, "link/keep.txt");
+
+            # Preserve the target file
+            $this->assertFileExists($root."/target/keep.txt");
+
+            # Expect rejection of a linked root
+            $this->expectException(CrazyException::class);
+
+            # Require a client error
+            $this->expectExceptionCode(400);
+
+            # Use the link itself as the root
+            File::removeWithin($root."/link/", "keep.txt");
+
+        }finally{
+
+            # Check for the test link
+            if(is_link($root."/link"))
+
+                # Remove only the link
+                unlink($root."/link");
+
+            # Remove the test fixture
+            File::removeWithin(dirname($root), basename($root));
+
+        }
+
+    }
 
     /**
      * test Symlink

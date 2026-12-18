@@ -15,6 +15,7 @@ namespace Tests\Library\File;
 /**
  * Dependances
  */
+use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Form\Validate;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
@@ -29,7 +30,7 @@ use CrazyPHP\Model\Env;
  * @copyright  2022-2024 Kévin Zarshenas
  */
 class ValidateTest extends TestCase{
-    
+
     /** Public constants
      ******************************************************
      */
@@ -96,6 +97,103 @@ class ValidateTest extends TestCase{
     /** Public method | Tests
      ******************************************************
      */
+
+    /**
+     * Test Simple Text Validation
+     *
+     * @return void
+     */
+    public function testSimpleTextValidation():void {
+
+        # Preserve international labels and digits
+        $this->assertTrue(Validate::isClean("Café 東京 42"));
+
+        # Accept decomposed accents
+        $this->assertTrue(Validate::isClean("Cafe\u{0301}"));
+
+        # Require a letter or number
+        $this->assertFalse(Validate::isClean("   "));
+
+        # Reject markup
+        $this->assertFalse(Validate::isClean("<em>Title</em>"));
+
+        # Reject line breaks
+        $this->assertFalse(Validate::isClean("A\nB"));
+
+        # Reject invalid UTF-8
+        $this->assertFalse(Validate::isClean("\xFF"));
+
+    }
+
+    /**
+     * Test Web Urls Require The Requested Scheme And Host
+     *
+     * @return void
+     */
+    public function testWebUrlsRequireTheRequestedSchemeAndHost():void {
+
+        # Prepare an HTTP URL with a port
+        $http = "http://localhost:8080/path?q=1";
+
+        # Prepare a mixed-case HTTPS URL
+        $https = "HTTPS://example.org/path#fragment";
+
+        # Accept a valid HTTP URL
+        $this->assertTrue(Validate::isHttp($http));
+
+        # Reject HTTP for HTTPS fields
+        $this->assertFalse(Validate::isHttps($http));
+
+        # Accept mixed-case HTTPS
+        $this->assertTrue(Validate::isHttps($https));
+
+        # Reject HTTPS for HTTP fields
+        $this->assertFalse(Validate::isHttp($https));
+
+        # Exercise invalid web URLs
+        foreach([
+            "",
+            "/path",
+            "//example.org",
+            "ftp://example.org",
+            "http://",
+            "https://a b",
+            "http://user@example.org",
+            "https://example.org\\path"
+        ] as $url){
+
+            # Reject invalid HTTP URLs
+            $this->assertFalse(Validate::isHttp($url));
+
+            # Reject invalid HTTPS URLs
+            $this->assertFalse(Validate::isHttps($url));
+
+        }
+
+    }
+
+    /**
+     * Test Generic Url Validator Handles Missing Values
+     *
+     * @return void
+     */
+    public function testGenericUrlValidatorHandlesMissingValues():void {
+
+        # Preserve non-web URL support
+        $this->assertTrue(Validate::isValidUrl([
+            "value"    =>  "ftp://example.org"
+        ]));
+
+        # Expect a validation error
+        $this->expectException(CrazyException::class);
+
+        # Require a client error
+        $this->expectExceptionCode(400);
+
+        # Validate a missing value
+        Validate::isValidUrl([]);
+
+    }
 
     /**
      * Test Is Mobile Phone

@@ -11,7 +11,7 @@
 namespace Tests\Model;
 
 /**
- * Dependencies
+ * Dependances
  */
 use PHPUnit\Framework\Attributes\DataProvider;
 use CrazyPHP\Exception\CrazyException;
@@ -165,6 +165,27 @@ class DockerInstallTest extends TestCase {
         # Inspect the persisted Compose document rather than implementation arrays
         $compose = Yaml::open("@app_root/docker-compose.yml");
 
+        # Check PHP session defaults for direct and proxied deployments
+        $ini = parse_ini_file($this->_root."/docker/php/php.ini", false, INI_SCANNER_RAW);
+
+        # Hide the PHP version
+        $this->assertSame("0", $ini["expose_php"]);
+
+        # Reject uninitialized session identifiers
+        $this->assertSame("1", $ini["session.use_strict_mode"]);
+
+        # Require cookie-based session identifiers
+        $this->assertSame("1", $ini["session.use_only_cookies"]);
+
+        # Restrict script access to session cookies
+        $this->assertSame("1", $ini["session.cookie_httponly"]);
+
+        # Set the cross-site policy
+        $this->assertSame("Lax", $ini["session.cookie_samesite"]);
+
+        # Match the browser-facing scheme
+        $this->assertSame($security === "https" ? "1" : "0", $ini["session.cookie_secure"]);
+
         # Identify which component owns TLS
         $managed = $security === "https" && $proxy === "no";
 
@@ -263,6 +284,11 @@ class DockerInstallTest extends TestCase {
 
         # Keep FrankenPHP's single HTTP process unprivileged, including its certificate storage
         $dockerfile = file_get_contents($this->_root."/docker/php/Dockerfile");
+
+        # Keep local certificate tools out of all generated PHP images
+        $this->assertStringNotContainsStringIgnoringCase("mkcert", $dockerfile);
+
+        # Run the integrated server as the web user
         $this->assertSame($type === "frankenphp", str_contains($dockerfile, "USER www-data"));
 
         # Preparation errors must prevent the PHP runtime from starting
@@ -830,6 +856,46 @@ class DockerInstallTest extends TestCase {
 
         # Generate the chosen integrated server
         $this->assertFileExists($this->_root."/docker/apache/apache.conf");
+
+    }
+
+    /**
+     * Test Legacy Local HTTPS Selection
+     *
+     * Reject the old certificate installer before touching the host.
+     *
+     * @return void
+     */
+    public function testLegacyLocalHttpsSelectionIsRejected():void {
+
+        # Expect an invalid configuration
+        $this->expectException(CrazyException::class);
+
+        # Require a client error
+        $this->expectExceptionCode(400);
+
+        # Point callers to managed HTTPS
+        $this->expectExceptionMessage("security=https with proxy=no for Caddy");
+
+        # Reproduce the previous multi-select form value
+        try{
+
+            # Submit the retired local certificate option
+            new Install([
+                "configuration"    =>  [
+                    "https-local"
+                ]
+            ], $this->_runtime);
+
+        }finally{
+
+            # Leave host tools untouched
+            $this->assertSame([], $this->_runtime->commands);
+
+            # Avoid creating a partial Docker environment
+            $this->assertDirectoryDoesNotExist($this->_root."/docker");
+
+        }
 
     }
 

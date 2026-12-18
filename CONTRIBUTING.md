@@ -45,7 +45,7 @@ node --import tsx --test tests/Front/Library/Crazycomponent2.test.ts
 
 ## Prepare a release
 
-Before tagging a release, review the Testing and Security workflow results for
+Before tagging a release, review the Testing, Security and Secret detection workflow results for
 the exact commit being released. If needed, run Security manually on the release
 branch. Investigate warnings and resolve confirmed security findings before
 publishing. Keep sensitive details in the [private reporting process](SECURITY.md).
@@ -74,3 +74,38 @@ findings. Run the same scan locally with Semgrep installed.
 ```sh
 semgrep scan --config p/ci --metrics=off --disable-version-check --severity ERROR --error src bin resources
 ```
+
+### Secret detection
+
+The [Gitleaks workflow](.github/workflows/gitleaks.yml) scans the checkout and
+all fetched commits, including merge changes, on pushes, pull requests and
+weekly runs. Findings fail the job. With [Gitleaks](https://github.com/gitleaks/gitleaks)
+installed, run the history check from a full clone and check staged changes
+before committing.
+
+```sh
+gitleaks git --log-opts="--all --diff-merges=first-parent HEAD" --redact=100 --ignore-gitleaks-allow .
+gitleaks git --staged --redact=100 --ignore-gitleaks-allow .
+```
+
+If a credential was committed, follow the [rotation procedure](SECURITY.md#if-a-credential-is-exposed).
+
+### Repository protections
+
+The [Scorecard workflow](.github/workflows/scorecard.yml) publishes the
+[latest assessment](https://scorecard.dev/viewer/?uri=github.com/kekefreedog/CrazyPHP)
+on pushes to `main`, branch protection changes and weekly runs. Review each
+finding against the linked commit. Update action pins using the full commit
+SHA of the reviewed release and keep its version comment in sync.
+
+Maintainers can configure a [branch ruleset](https://github.com/kekefreedog/CrazyPHP/settings/rules)
+for `main` after the checks have run.
+
+- Block force pushes and branch deletion. Keep default workflow permissions
+  read-only and review who has write access.
+- The [release workflow](.github/workflows/publishing.yml) pushes version
+  changes directly to `main`. Move version updates into a reviewed pull
+  request before requiring pull requests and status checks on every change.
+- Require the successful `Gitleaks`, `dependencies`, `semgrep`, `phpunit` and
+  both `front` matrix checks using their names from a pull request.
+  Scorecard runs on the default branch, so leave it out of PR requirements.

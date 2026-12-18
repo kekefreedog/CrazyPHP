@@ -486,21 +486,27 @@ class Structure {
      * 
      * Set Title Page
      * 
-     * @param ?string $title Content to put in body
+     * @param ?string $title Plain text for the document title
      * @return self
      */
     public function setTitle(?string $title = ""):self {
 
+        # Prepare result
+        $result = $this;
+
         # Check content
         if($title !== null){
 
-            # Set element
-            $this->setElement("html.head.title", $title, null);
+            # Escape text before the shell renders the raw HTML slot
+            $text = htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, "UTF-8");
+
+            # Append the title to the document head
+            $this->setElement("html.head.title", $text, null);
 
         }
 
-        # Return current instance
-        return $this;
+        # Return result
+        return $result;
 
     }
 

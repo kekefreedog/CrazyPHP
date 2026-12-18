@@ -791,70 +791,87 @@ class Validate {
     }
 
     /**
-     * Is Http
-     * 
-     * Check string is url
-     * 
-     * @param string $input
+     * Validate HTTP URL
+     *
+     * @param string $input Absolute URL without embedded credentials
      * @return bool
      */
     public static function isHttp(string $input = ""):bool {
 
-        return true;
+        # Check the URL and its scheme
+        $result = self::_webUrl($input, "http");
+
+        # Return result
+        return $result;
 
     }
 
     /**
-     * Is Https
-     * 
-     * Check string is url
-     * 
-     * @param string $input
+     * Validate HTTPS URL
+     *
+     * @param string $input Absolute URL without embedded credentials
      * @return bool
      */
-    public static function isHttps(string $input = ""):bool{
+    public static function isHttps(string $input = ""):bool {
 
-        return true;
+        # Check the URL and its scheme
+        $result = self::_webUrl($input, "https");
+
+        # Return result
+        return $result;
 
     }
 
     /**
-     * Is valid url
-     * 
-     * Check string is valid url
-     * 
-     * @param array $input
+     * Validate URL
+     *
+     * @param array $input Form field with a URL value
      * @return bool
      */
-    public static function isValidUrl(array $input = []):bool{
+    public static function isValidUrl(array $input = []):bool {
 
-        // Check value
-        if(!filter_var($input['value'], FILTER_VALIDATE_URL))
+        # Prepare result
+        $result = false;
 
-            # New Exception
+        # Read the optional field value
+        $value = $input["value"] ?? null;
+
+        # Preserve support for non-web schemes
+        $result = is_string($value) && filter_var($value, FILTER_VALIDATE_URL) !== false;
+
+        # Check the submitted value
+        if(!$result)
+
+            # Avoid disclosing submitted URLs in exceptions
             throw new CrazyException(
-                "\”".$input["value"]."\” isn't a valid url...",
-                500,
+                "Expected a valid URL.",
+                400,
                 [
                     "custom_code"    =>  "validate-070",
                 ]
             );
 
-        return true;
+        # Return result
+        return $result;
 
     }
 
     /**
-     * Is clean string
-     * 
-     * Check string is clean (no sepecials characters...)
-     * 
-     * @param string $input
+     * Check Simple Text
+     *
+     * Accept Unicode letters, combining marks, numbers and ordinary spaces.
+     * Escape the value separately for its output context.
+     *
+     * @param string $input Text to check
      * @return bool
      */
-    public static function isClean(string $input = ""):bool{
+    public static function isClean(string $input = ""):bool {
 
-        return true;
+        # Require at least one letter or number and reject invalid UTF-8
+        $result = preg_match('/\A *[\p{L}\p{N}][\p{L}\p{M}\p{N} ]*\z/u', $input) === 1;
+
+        # Return result
+        return $result;
 
     }
 
@@ -1082,6 +1099,31 @@ class Validate {
             }
 
         }
+
+        # Return result
+        return $result;
+
+    }
+
+    /** Private Static Methods
+     ******************************************************
+     */
+
+    /**
+     * Check Web URL
+     *
+     * @param string $input Submitted URL
+     * @param string $scheme Required lowercase scheme
+     * @return bool
+     */
+    private static function _webUrl(string $input, string $scheme):bool {
+
+        # Check absolute URLs and exclude ambiguous authority syntax
+        $result = str_starts_with(strtolower($input), $scheme."://")
+            && !str_contains($input, "\\")
+            && filter_var($input, FILTER_VALIDATE_URL) !== false
+            && parse_url($input, PHP_URL_USER) === null
+        ;
 
         # Return result
         return $result;

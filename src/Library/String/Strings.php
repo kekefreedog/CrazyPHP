@@ -13,7 +13,13 @@
 namespace CrazyPHP\Library\String;
 
 /**
- * Form
+ * Dependances
+ */
+use Random\Engine\Secure;
+use Random\Randomizer;
+
+/**
+ * Strings
  *
  * Methods for manipulate strings
  *
@@ -86,36 +92,51 @@ class Strings {
     /**
      * Generate Secure Password
      * 
-     * @param int $length
+     * @param int $length Requested length with a minimum of four characters
      * @return string
      */
     public static function generateSecurePassword($length = 12):string {
 
-        # Define character pools
-        $uppercase = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-        $lowercase = 'abcdefghijklmnopqrstuvwxyz';
-        $digits = '0123456789';
-        $specialChars = '!@#$%^&*()-_=+<>?';
-    
-        # Ensure at least one character from each category
+        # Prepare result
+        $result = "";
+
+        # Define uppercase letters
+        $uppercase = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+        # Define lowercase letters
+        $lowercase = "abcdefghijklmnopqrstuvwxyz";
+
+        # Define digits
+        $digits = "0123456789";
+
+        # Define special characters
+        $specialChars = "!@#$%^&*()-_=+<>?";
+
+        # Pick one character from each group
         $password = [
             $uppercase[random_int(0, strlen($uppercase) - 1)],
             $lowercase[random_int(0, strlen($lowercase) - 1)],
             $digits[random_int(0, strlen($digits) - 1)],
             $specialChars[random_int(0, strlen($specialChars) - 1)]
         ];
-    
+
         # Merge all character sets
-        $allCharacters = $uppercase . $lowercase . $digits . $specialChars;
-    
-        # Generate the remaining characters
-        for($i = 4; $i < $length; $i++) $password[] = $allCharacters[random_int(0, strlen($allCharacters) - 1)];
-    
-        # Shuffle the password to ensure randomness
-        shuffle($password);
-    
-        # Convert array to string and return
-        return implode('', $password);
+        $allCharacters = $uppercase.$lowercase.$digits.$specialChars;
+
+        # Fill the remaining positions
+        for($i = 4; $i < $length; $i++)
+
+            # Pick a character from the full alphabet
+            $password[] = $allCharacters[random_int(0, strlen($allCharacters) - 1)];
+
+        # Keep the shuffle on a cryptographically secure generator
+        $randomizer = new Randomizer(new Secure());
+
+        # Join the shuffled characters
+        $result = implode("", $randomizer->shuffleArray($password));
+
+        # Return result
+        return $result;
 
     }
 

@@ -63,6 +63,21 @@ The real application path and any external framework checkout are mounted at mat
 
 The PHP image maps `www-data` to `CRAZY_UID` and `CRAZY_GID` at build time so HTTP workers can write caches created by local commands. FrankenPHP also runs its main process as that user, with writable certificate storage. After changing either ID in `.env`, rebuild with `docker compose build` and recreate the services with `docker compose up -d`. Existing generated Dockerfiles and Compose files need the corresponding template changes before rebuilding.
 
+## PHP sessions
+
+The generated `docker/php/php.ini` includes the following settings for HTTPS, including HTTPS terminated by an existing reverse proxy. For local HTTP, the generator sets `session.cookie_secure=0` so browsers can send the session cookie.
+
+```ini
+expose_php=0
+session.use_strict_mode=1
+session.use_only_cookies=1
+session.cookie_httponly=1
+session.cookie_samesite=Lax
+session.cookie_secure=1
+```
+
+These settings apply when the application starts a PHP session. Generating the stack does not create a session or set a cookie. For an existing installation, merge the settings into its PHP configuration and restart `php-fpm` for Nginx or `webserver` for Apache and FrankenPHP. Test sign-in and cross-site callbacks before deploying.
+
 ## HTTPS
 
 With no existing proxy, Caddy owns ports 80 and 443 and persists its state in `caddy_data` and `caddy_config`. Public certificates require a hostname resolving to the server and reachable challenge ports. Certificate issuance happens when the containers start, not during `new`.
@@ -80,7 +95,9 @@ Import that certificate into the relevant operating system/browser trust store. 
 
 With an existing HTTPS proxy, the generated backend defaults to `127.0.0.1:8080`. Keep certificates and HTTP-to-HTTPS redirection on that proxy. The generated README includes Caddy and Nginx examples forwarding the host and protocol. For a proxy in another container, attach it to the application's network and use `webserver:80`; its own `127.0.0.1` does not address this backend.
 
-Mkcert and the previous Certbot branch have been removed. Existing installations of those tools and host trust stores are not modified.
+### Migrating from legacy HTTPS options
+
+The old `https-local` (mkcert) and `https-online` (Certbot) installation options have been removed. Delete the legacy `configuration` entry from automation and choose `security=https` with `proxy=no` for Caddy or `proxy=yes` for an existing HTTPS proxy. For local HTTPS, follow the Caddy trust instructions above. The installer leaves existing host tools, certificates and trust stores untouched.
 
 ## Databases
 
