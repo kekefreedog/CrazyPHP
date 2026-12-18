@@ -153,7 +153,39 @@ export default class stateStore {
     }
 
     /**
-     * Update A Validated Path
+     * Check State Path Segments
+     *
+     * @param keys Path segments
+     * @returns {boolean}
+     */
+    public static validPath(keys:string[]):boolean {
+
+        // Require at least one segment
+        let result = keys.length > 0;
+
+        // Inspect every segment, including sparse slots
+        for(const key of keys){
+
+            // Reject invalid fields before traversing the state
+            if(typeof key !== "string" || !key || key === "__proto__" || key === "constructor" || key === "prototype"){
+
+                // Reject the complete path
+                result = false;
+
+                // Stop checking segments
+                break;
+
+            }
+
+        }
+
+        // Return result
+        return result;
+
+    }
+
+    /**
+     * Update A State Path
      *
      * @param keys Nonempty path
      * @param value Incoming value
@@ -161,6 +193,27 @@ export default class stateStore {
      * @returns {void}
      */
     public update(keys:string[], value:unknown, remove:boolean):void {
+
+        // Retain a stable path throughout the update
+        const path = Array.from(keys);
+
+        // Validate direct store calls before touching a draft
+        if(stateStore.validPath(path))
+
+            // Apply the validated operation
+            this._update(path, value, remove);
+
+    }
+
+    /**
+     * Apply A Validated Update
+     *
+     * @param keys Validated path segments
+     * @param value Incoming value
+     * @param remove Delete the target
+     * @returns {void}
+     */
+    private _update(keys:string[], value:unknown, remove:boolean):void {
 
         // Locate the parent before allocating any copies
         let parent:any = this.current();
