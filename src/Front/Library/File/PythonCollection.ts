@@ -167,32 +167,86 @@ export default class PythonCollection {
         // Check if python collection
         if(PythonCollection.check(input)){
 
-            // Placeholder for \\'
-            let modifiedInput = input.replace(/\\'/g, '@@@@@@@@');
+            // Track the active quote independently of the output format
+            let quote = "";
 
-            // Escape double quotes inside single-quoted values
-            modifiedInput = modifiedInput.replace(/'[^']*\"[^']*'/g, (match) => {
-                return match.replace(/"/g, '\\"');
-            });
+            // Build JSON without rewriting text inside strings
+            let json = "";
 
-            // Convert Python-like collection string to JSON-compatible string
-            let jsonString = modifiedInput
-                .replace(/([{,]\s*)'([^']+)':\s*'([^']*)'/g, '$1"$2": "$3"') // Handles key-value pairs
-                .replace(/([{,]\s*)'([^']+)':\s*([^'{][^,]*)/g, '$1"$2": $3') // Handles other key-value pairs
-                .replace(/'/g, '"') // Replaces single quotes with double quotes
-                .replace(/\\\\/g, '\\\\'); // Escapes backslashes
+            // Read each input character once
+            for(let index = 0; index < input.length; index++){
 
-            // Replace placeholder by '
-            jsonString = jsonString.replace(/@@@@@@@@/g, "'");
+                // Read the next character
+                const character = input[index];
 
-            // Handle Python None, True, and False values
-            jsonString = jsonString
-                .replace(/None/g, 'null')
-                .replace(/True/g, 'true')
-                .replace(/False/g, 'false');
+                // Handle quoted content
+                if(quote){
 
-            // Step 3: Parse the string to JSON
-            result = JSON.parse(jsonString);
+                    // Consume an escape together with its following character
+                    if(character === "\\"){
+
+                        // Read the escaped character
+                        const escaped = input[++index];
+
+                        // Keep JSON escapes and decode Python apostrophes
+                        json += escaped === "'" ? "'" : "\\" + escaped;
+
+                    }else if(character === quote){
+
+                        // End the JSON string
+                        json += '"';
+
+                        // Resume reading collection tokens
+                        quote = "";
+
+                    }else{
+
+                        // Escape embedded double quotes
+                        json += character === '"' ? '\\"' : character;
+
+                    }
+
+                }else if(character === "'" || character === '"'){
+
+                    // Remember the opening delimiter
+                    quote = character;
+
+                    // Start a JSON string
+                    json += '"';
+
+                }else if(input.startsWith("True", index) || input.startsWith("None", index)){
+
+                    // Translate bare four-character literals
+                    json += character === "T" ? "true" : "null";
+
+                    // Skip the rest of the literal
+                    index += 3;
+
+                }else if(input.startsWith("False", index)){
+
+                    // Translate a bare false literal
+                    json += "false";
+
+                    // Skip the rest of the literal
+                    index += 4;
+
+                }else{
+
+                    // Preserve JSON numbers, punctuation and whitespace
+                    json += character;
+
+                }
+
+            }
+
+            // Reject incomplete strings
+            if(quote)
+
+                // Signal malformed collection syntax
+                throw new SyntaxError("Unterminated collection string");
+
+            // Validate and decode the converted collection
+            result = JSON.parse(json);
 
         }
 
