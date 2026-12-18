@@ -1,7 +1,6 @@
 const path = require('path');
 const fs = require('fs');
 const Handlebars = require('handlebars');
-const CopyWebpackPlugin = require('copy-webpack-plugin');
 
 class HandlebarsToJSPlugin {
   constructor(options) {
