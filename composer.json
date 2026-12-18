@@ -59,12 +59,14 @@
             "php -f ./vendor/phpunit/phpunit/phpunit"
         ],
         "test:coverage": "@php vendor/bin/phpunit --testsuite \"Crazy PHP | Library tests\" --coverage-text --coverage-clover .cache/coverage/php/clover.xml",
+        "test:owasp": "@php vendor/bin/phpunit --fail-on-empty-test-suite --fail-on-skipped --fail-on-warning --fail-on-risky --testdox tests/Security",
         "test:e2e": [
             "Composer\\Config::disableProcessTimeout",
             "CRAZY_E2E=1 php -f ./vendor/phpunit/phpunit/phpunit -- --testsuite \"Crazy PHP | Project Creation (E2E)\""
         ],
         "test:all": [
             "@test",
+            "@test:owasp",
             "@test:e2e"
         ]
     }
