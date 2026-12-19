@@ -89,7 +89,7 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
           assets=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
           for name in crazyphp-source.tar.gz SHA256SUMS composer.cdx.json npm.cdx.json \
-              provenance.json composer.attestation.json npm.attestation.json; do
+              provenance.json composer.attestation.json npm.attestation.json crazyphp-source.tar.gz.intoto.jsonl; do
             if grep -Fxq "$name" <<< "$assets"; then
               echo "::error::Release asset $name already exists. Review it before retrying."
               exit 1
@@ -125,7 +125,7 @@ jobs:
         with:
           subject-path: release/crazyphp-source.tar.gz
           sbom-path: release/npm.cdx.json
-      - name: Verify all signatures before attaching the seven assets
+      - name: Verify signatures and attach the release assets
         working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -142,5 +142,14 @@ jobs:
             gh attestation verify crazyphp-source.tar.gz "${policy[@]}" \
               --predicate-type https://cyclonedx.org/bom --bundle "$ecosystem.attestation.json"
           done
+          # Export the verified DSSE envelope as one in-toto JSON Lines record.
+          # Keep the full Sigstore bundle for certificate and identity verification.
+          jq -ces '
+            select(length == 1) | .[0].dsseEnvelope
+            | select(.payloadType == "application/vnd.in-toto+json")
+            | select(.signatures | type == "array" and any(.[]; .sig | type == "string" and length > 0))
+            | select(.payload | @base64d | fromjson | .predicateType == "https://slsa.dev/provenance/v1")
+          ' provenance.json > crazyphp-source.tar.gz.intoto.jsonl
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            "${files[@]}" provenance.json composer.attestation.json npm.attestation.json
+            "${files[@]}" provenance.json composer.attestation.json npm.attestation.json \
+            crazyphp-source.tar.gz.intoto.jsonl

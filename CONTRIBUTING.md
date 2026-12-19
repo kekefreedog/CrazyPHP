@@ -149,7 +149,7 @@ The [Release artifacts workflow](.github/workflows/release-artifacts.yml) builds
 unsigned previews on pull requests and manual runs. Publishing a GitHub release
 or prerelease runs the build against the tagged commit. A separate job signs
 the results with [GitHub artifact attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations),
-verifies them and attaches seven files to the release. Check that the job
+verifies them and attaches the files to the release. Check that the job
 succeeds before announcing the release. If an upload is interrupted, review
 any existing assets before retrying. The workflow refuses to overwrite them.
 
@@ -192,6 +192,25 @@ are outside their scope.
 ```
 
 Only use the archive if every verification succeeds.
+
+### Verify the in-toto export
+
+Releases that include `crazyphp-source.tar.gz.intoto.jsonl` also provide the
+signed SLSA provenance as a single [in-toto JSON Lines record](https://github.com/in-toto/attestation/blob/main/spec/v1/bundle.md).
+The full `provenance.json` bundle contains the certificate and transparency
+log evidence used by GitHub CLI. Verify that bundle first using the commands
+above. In the directory containing the verified files, download the export
+for the same tag and compare it with the signed envelope using `jq`.
+
+```bash
+tag=vX.Y.Z
+file=crazyphp-source.tar.gz.intoto.jsonl
+gh release download "$tag" --repo kekefreedog/CrazyPHP --pattern "$file" &&
+  jq -es --slurpfile signed provenance.json '. == [$signed[0].dsseEnvelope]' "$file"
+```
+
+The comparison must print `true` and exit successfully. Earlier releases such
+as v1.4.2 include the full bundle and can be verified without this export.
 
 ## Select and track dependencies
 

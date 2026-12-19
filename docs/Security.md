@@ -82,7 +82,7 @@ confirmation prompts. Treat the working directory as part of the input.
 | [CrazyFront](NewProject.md) and [CrazyAsset](Cli/CrazyAsset.md) | Build, development or watch scripts compile browser assets and update build metadata. Asset registration updates the application asset configuration. |
 | [CrazyMigration](Core/Migration.md) | `check` reports pending file changes. `run` applies migration rules to the application. |
 | [CrazyWebsocket and CrazyWorkers](../src/Cli/Core.php) | Process commands control the optional listener and background worker lifecycle using application configuration. |
-| [Release workflow](../.github/workflows/release-artifacts.yml) | A GitHub release event supplies the tag and commit. Git, Composer and npm produce a source archive, checksums and two runtime dependency reports. The publication job verifies and uploads these with three attestation bundles. |
+| [Release workflow](../.github/workflows/release-artifacts.yml) | A GitHub release event supplies the tag and commit. Git, Composer and npm produce a source archive, checksums and two runtime dependency reports. The publication job verifies three attestation bundles and publishes them with the assets and an [in-toto export of the signed provenance](../CONTRIBUTING.md#verify-the-in-toto-export). |
 
 ## Security assessment
 
