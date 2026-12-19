@@ -150,16 +150,20 @@ describe("Front/Library/Utility/Strings", () => {
 
         });
 
-        // NOTE: Strings.isJson currently sets `result = true` unconditionally
-        // right after its try/catch, overwriting the `false` set inside the
-        // catch block - so it actually returns true for any non-empty input,
-        // valid JSON or not. This assertion intentionally pins that current
-        // (buggy) behavior - see conversation with the maintainer. Flip this
-        // back to `false` once Strings.isJson is fixed.
-        it("currently (incorrectly) returns true for an invalid json string, see note above", () => {
+        // Reject nonempty malformed configuration
+        it("rejects malformed or incomplete JSON", () => {
 
-            // Check result
-            assert.equal(Strings.isJson("{foo:bar}"), true);
+            // Reject invalid property names
+            assert.equal(Strings.isJson("{foo:bar}"), false);
+
+            // Reject incomplete arrays
+            assert.equal(Strings.isJson("["), false);
+
+            // Reject an absent configuration
+            assert.equal(Strings.isJson(""), false);
+
+            // Accept valid falsy JSON
+            assert.equal(Strings.isJson("false"), true);
 
         });
 
@@ -305,5 +309,40 @@ describe("Front/Library/Utility/Strings", () => {
         }
 
     });
+
+});
+
+// Normalizes field names, labels and suffixes without losing separators
+it("normalizes field names, labels and suffixes without losing separators", async() => {
+
+    // Collapse repeated underscores
+    assert.equal(Strings.snakeToCamel2("FIRST__task title"), "fIRSTTaskTitle");
+
+    // Use PascalCase when requested
+    assert.equal(Strings.snakeToCamel2("first_task", true), "FirstTask");
+
+    // Handle an empty field name
+    assert.equal(Strings.snakeToCamel2(), "");
+
+    // Normalize accents and punctuation
+    assert.equal(Strings.clean("Été – (Ça) va"), "ete_ca_va");
+
+    // Trim repeated literal metacharacters
+    assert.equal(Strings.trim(".*.*value.*", ".*"), "value");
+
+    // Trim ordinary whitespace
+    assert.equal(Strings.trim("  text "), "text");
+
+    // Wrap long hyphenated words without collapsing spaces
+    assert.equal(Strings.breakLongHyphenWords("a-b  first-last", 4), "a-b  first-\nlast");
+
+    // Advance a letter
+    assert.equal(Strings.incrementCharacter("d"), "e");
+
+    // Keep an empty input empty
+    assert.equal(Strings.incrementCharacter(""), "");
+
+    // Carry across repeated letters like spreadsheet column names
+    assert.equal(Strings.incrementCharacterMd("ZZ"), "AAA");
 
 });

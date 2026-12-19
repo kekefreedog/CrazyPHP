@@ -53,8 +53,8 @@ export default class History {
             type: typeof value
         };
 
-        // Push into previous array
-        this._previous.push(item);
+        // Keep the most recent value first when applying the history limit
+        this._previous.unshift(item);
 
         // Check Limit
         this._checkLimit();
@@ -62,28 +62,19 @@ export default class History {
 
     }
 
+    /**
+     * Get
+     *
+     * @param key One-based position from the most recent entry
+     * @returns {any} Previous value or undefined for a missing entry
+     */
     public get = (key:number = 1):any => {
 
-        // Let result
-        let result:any = undefined;
-
-        // Check key
-        if(key <= 0)
-
-            // Update key
-            key = 1;
-
-        // Deincrement key to match with array wich start at 0 <=> 1
-        key = key--;
-
-        // Check key exists in array
-        if(key in this._previous.keys())
-
-            // Set result
-            result = this._previous[key];
+        // Map the first position to the newest entry
+        const result = this._previous[Math.max(1, key) - 1]?.value;
 
         // Return result
-        return key;
+        return result;
 
     }
 

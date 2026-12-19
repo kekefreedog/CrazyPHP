@@ -1180,6 +1180,49 @@ describe("Field values and filters", () => {
 
     });
 
+    // Round-trips both checkbox states as explicit boolean strings
+    it("round-trips both checkbox states as explicit boolean strings", async() => {
+
+        // Import the browser field implementation
+        const Checkbox = (await import("../../../../src/Front/Library/Utility/Form/Checkbox")).default;
+
+        // Create the controller
+        const field = new Checkbox();
+
+        // Provide a comparison operator
+        const form = document.createElement("form");
+
+        // Match a boolean filter rendered by the server
+        form.innerHTML = '<select data-operator-name="active"><option value="!=">Different</option></select><input name="active" type="checkbox">';
+
+        // Locate the checkbox
+        const input = form.querySelector("input")!;
+
+        // Initialize the native control
+        await field.init(input, form, helpers);
+
+        // Check both states
+        for(const active of [true, false]){
+
+            // Apply the persisted string
+            field.filterSet(input, String(active), null, form);
+
+            // Restore the checked state
+            assert.equal(input.checked, active);
+
+            // Submit the exact state even when unchecked
+            assert.deepEqual(field.getMultiple(input), [["active", String(active)]]);
+
+            // Apply the operator on single selection
+            assert.deepEqual(field.filterGet(input, form), ["active", "!=" + active]);
+
+            // Apply the same operator on multiple selection
+            assert.deepEqual(field.filterGetMultiple(input, form), [["active", "!=" + active]]);
+
+        }
+
+    });
+
     // Test the same submission and filter methods used by dynamic forms
     it("preserves values, identifiers and comparison operators on scalar controls", async() => {
 
@@ -1189,10 +1232,22 @@ describe("Field values and filters", () => {
         // Include hidden IDs alongside visible fields
         const Hidden = (await import("../../../../src/Front/Library/Utility/Form/Hidden")).default;
 
-        // Exercise both field implementations with the same operator
+        // Check the plain password field independently of its toggle
+        const Password = (await import("../../../../src/Front/Library/Utility/Form/Password")).default;
+
+        // Preserve the serialized hexadecimal color
+        const Color = (await import("../../../../src/Front/Library/Utility/Form/Color")).default;
+
+        // Cover ordinary numbers without range widgets
+        const Numeric = (await import("../../../../src/Front/Library/Utility/Form/Number")).default;
+
+        // Exercise the scalar implementations with the same operator
         for(const [type, field, value] of [
             ["email", new Email(), "demo@example.test"],
             ["hidden", new Hidden(), "42"],
+            ["password", new Password(), "example"],
+            ["color", new Color(), "#112233"],
+            ["number", new Numeric(), "12"],
         ] as const){
 
             // Keep each control in its own form
@@ -2653,5 +2708,238 @@ describe("Remote form choices", () => {
         assert.equal(calls, 2);
 
     });
+
+});
+
+// Keeps local choices available when the remote configuration is malformed
+it("keeps local choices available when the remote configuration is malformed", async(context) => {
+
+    // Prevent any external request
+    const send = context.mock.method(globalThis, "fetch", async() => Response.json({results: []}));
+
+    // Supply a valid fallback option
+    const {element, instance} = create('<select name="team" data-type="select" data-select-remote="{broken"><option value="local" selected>Local</option></select>');
+
+    // Wait for the local widget
+    await instance.ready;
+
+    // Keep the selected value
+    assert.equal(element.querySelector("select")!.value, "local");
+
+    // Avoid a request with an invalid URL
+    assert.equal(send.mock.callCount(), 0);
+
+});
+
+// Resets form identifiers and restores zero and false defaults
+it("resets form identifiers and restores zero and false defaults", async() => {
+
+    // Mount a form with native and enhanced field defaults
+    const {element, instance} = create(`
+        <input type="number" name="score" value="12" default="0">
+        <input type="checkbox" name="active" checked default="false">
+        <input type="date" name="start" value="2026-03-07" default="2026-03-01">
+        <select name="mode" data-type="select">
+            <option value="draft" default>Draft</option>
+            <option value="active" selected>Active</option>
+        </select>
+        <select name="tags[]" data-type="select" multiple>
+            <option value="A" default>A</option>
+            <option value="B" default>B</option>
+            <option value="C" selected>C</option>
+        </select>
+    `);
+
+    // Wait for the form widgets
+    await instance.ready;
+
+    // Mark the form as editing an existing record
+    element.setAttribute("value_id", "17");
+
+    // Apply the server defaults
+    instance.resetValue();
+
+    // Restore the correct day
+    assert.equal(element.querySelector<HTMLInputElement>("[name=start]")!.value, "2026-03-01");
+
+    // Restore the single selection
+    assert.equal(element.querySelector("select")!.value, "draft");
+
+    // Restore both default tags
+    assert.deepEqual(Array.from(element.querySelectorAll("select[multiple] option:checked"), option => (option as HTMLOptionElement).value), ["A", "B"]);
+
+    // Preserve zero as a valid numeric default
+    assert.equal(element.querySelector<HTMLInputElement>("[name=score]")!.value, "0");
+
+    // Restore an explicit false checkbox
+    assert.equal(element.querySelector<HTMLInputElement>("[name=active]")!.checked, false);
+
+    // Avoid updating the previously edited record
+    assert.equal(element.hasAttribute("value_id"), false);
+
+    // Clear all selected tags
+    instance.resetValue(true);
+
+    // Keep the selection empty when clearing defaults
+    assert.equal(element.querySelectorAll("select[multiple] option:checked").length, 0);
+
+});
+
+// Scans only mounted forms and releases submit hooks on destruction
+it("scans only mounted forms and releases submit hooks on destruction", async(context) => {
+
+    // Create an isolated root
+    const root = document.createElement("main");
+
+    // Select the framework root
+    root.id = "crazy-root";
+
+    // Mount the test content
+    document.body.append(root);
+
+    // Remove the temporary root after this test
+    context.after(() => root.remove());
+
+    // Capture local completions
+    const done = context.mock.fn();
+
+    // Use the local submission mode
+    const {element, instance} = create('<input name="name" value="Draft">', {onSubmitDone: done});
+
+    // Wait for listeners
+    await instance.ready;
+
+    // Mark the editor for scanning
+    element.className = "crazy-form";
+
+    // Move it into the mounted root
+    root.append(element, document.createElement("form"));
+
+    // Ignore plain forms
+    assert.equal(instance.scan(), 1);
+
+    // Submit once after scanning
+    element.dispatchEvent(new Event("submit", {cancelable: true}));
+
+    // Avoid duplicate listeners
+    assert.equal(done.mock.callCount(), 1);
+
+    // Detach all callbacks
+    instance.destroy();
+
+    // Submit after teardown
+    element.dispatchEvent(new Event("submit", {cancelable: true}));
+
+    // Leave the count unchanged
+    assert.equal(done.mock.callCount(), 1);
+
+});
+
+// Shows inline validation errors and releases required field listeners
+it("shows inline validation errors and releases required field listeners", async() => {
+
+    // Mount the suffix and help text rendered by the form template
+    const {element, instance} = create(`
+        <div class="input-field">
+            <input class="validate" name="title" required data-error="Title required">
+            <div class="suffix">Hint</div>
+            <span class="supporting-text">Your title</span>
+        </div>
+    `);
+
+    // Wait for validation handlers
+    await instance.ready;
+
+    // Locate the required field
+    const input = element.querySelector("input")!;
+
+    // Trigger native validation
+    assert.equal(input.checkValidity(), false);
+
+    // Indicate which field failed
+    assert.ok(element.querySelector(".input-field.error"));
+
+    // Replace the hint with the configured message
+    assert.equal(element.querySelector(".supporting-text")?.textContent, "Title required");
+
+    // Use the error icon
+    assert.equal(element.querySelector(".suffix i")?.textContent, "error");
+
+    // Start the required input delay
+    input.dispatchEvent(new Event("keyup"));
+
+    // Supersede the pending check
+    input.dispatchEvent(new Event("keyup"));
+
+    // Release the timer and listeners
+    instance.destroy();
+
+    // Leave native validity checks alone after cleanup
+    assert.equal(input.dispatchEvent(new Event("invalid", {cancelable: true})), true);
+
+});
+
+// Updates managed masks and restores the default after a native reset
+it("updates managed masks and restores the default after a native reset", async(context) => {
+
+    // Mount a one-time code input
+    const form = document.createElement("form");
+
+    // Specify both the initial and reset codes
+    form.innerHTML = '<input name="code" data-otp value="123456" default="654321">';
+
+    // Attach the form
+    document.body.append(form);
+
+    // Remove it after the test
+    context.after(() => form.remove());
+
+    // Locate the code control
+    const input = form.querySelector("input")!;
+
+    // Create an isolated adapter
+    const adapter = new Kmaterialize();
+
+    // Release observers
+    context.after(() => adapter.destroy());
+
+    // Isolate the adapter from the optional Maskito peer
+    const {OtpInput} = require("kmaterialize");
+
+    // Observe the values sent to the widget
+    const setValue = context.mock.fn();
+
+    // Record cleanup
+    const destroy = context.mock.fn();
+
+    // Supply just the widget lifecycle used by the adapter
+    context.mock.method(OtpInput, "init", () => ({setValue, destroy}));
+
+    // Ensure the mask is active
+    assert.equal(await adapter.initialize(input, form), true);
+
+    // Apply a programmatic update
+    input.setAttribute("value", "456789");
+
+    // Wait for the observer
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Avoid emitting a second change event
+    assert.deepEqual(setValue.mock.calls.at(-1)?.arguments, ["456789", false]);
+
+    // Start a native reset
+    form.reset();
+
+    // Allow the adapter's reset microtask to finish
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Verify the reset value
+    assert.deepEqual(setValue.mock.calls.at(-1)?.arguments, ["654321", false]);
+
+    // Release the mask
+    adapter.destroy();
+
+    // Release the managed widget only once
+    assert.equal(destroy.mock.callCount(), 1);
 
 });
