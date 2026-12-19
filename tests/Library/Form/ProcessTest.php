@@ -137,4 +137,70 @@ class ProcessTest extends TestCase{
 
     }
 
+    /**
+     * Test Optional Integer Values
+     *
+     * @return void
+     */
+    public function testOptionalIntegerValues():void {
+
+        # Prepare omitted, malformed and valid model fields
+        $result = (new Process([
+            [
+                "name"    =>  "id",
+                "type"    =>  "INT"
+            ],
+            [
+                "name"     =>  "score",
+                "type"     =>  "INT",
+                "value"    =>  "unknown"
+            ],
+            [
+                "name"     =>  "count",
+                "type"     =>  "INT",
+                "value"    =>  0
+            ],
+            [
+                "name"       =>  "position",
+                "type"       =>  "INT",
+                "value"      =>  "17",
+                "process"    =>  [
+                    "intval"
+                ]
+            ]
+        ]))->getResult();
+
+        # Treat a missing generated ID as an optional value
+        $this->assertNull($result[0]["value"]);
+
+        # Discard an invalid optional integer
+        $this->assertNull($result[1]["value"]);
+
+        # Keep valid values when preparing the document
+        $values = Process::compilate($result);
+
+        # Keep zero and run the conversion callback
+        $this->assertSame([
+            "count"       =>  0,
+            "position"    =>  17
+        ], $values);
+
+        # Apply the schema order while preserving undeclared fields
+        $ordered = Process::sortByConditions($values, [
+            [
+                "name"    =>  "position"
+            ],
+            [
+                "name"    =>  "group_child"
+            ]
+        ]);
+
+        # Verify the serialized field order
+        $this->assertSame([
+            "position",
+            "count"
+        ], array_keys($ordered));
+
+    }
+
 }

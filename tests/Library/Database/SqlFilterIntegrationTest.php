@@ -16,6 +16,9 @@ namespace Tests\Library\Database;
  * Dependances
  */
 use CrazyPHP\Library\Database\Singleton\MariadbConnection;
+use CrazyPHP\Library\Database\Singleton\MysqlConnection;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use CrazyPHP\Driver\Model\Mariadb as MariadbModel;
 use PHPUnit\Framework\Attributes\DataProvider;
 use CrazyPHP\Library\Database\Driver\Mariadb;
@@ -24,7 +27,11 @@ use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Driver\Model\Sql as SqlModel;
 use Envms\FluentPDO\Query as FluentQuery;
 use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Library\File\Config;
 use CrazyPHP\Library\Form\Query;
+use CrazyPHP\Library\File\File;
+use CrazyPHP\Model\Context;
+use CrazyPHP\Core\Model;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
 use ReflectionClass;
@@ -1417,6 +1424,200 @@ class SqlFilterIntegrationTest extends TestCase {
 
         # Return result
         return $result;
+
+    }
+
+    /**
+     * Test Configured Model Lifecycle
+     *
+     * @param string $name Application model driver
+     * @return void
+     */
+    #[TestWith([
+        "Mariadb"
+    ])]
+    #[TestWith([
+        "Sql"
+    ])]
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testConfiguredModelLifecycle(string $name):void {
+
+        # Resolve the disposable server connection supplied by this suite
+        $dsn = preg_replace('/^mysql:/', '', getenv("CRAZY_SQL_TEST_DSN"));
+
+        # Extract the fixture host and port
+        parse_str(str_replace(";", "&", $dsn), $server);
+
+        # Keep cache files under a unique application path
+        $root = sys_get_temp_dir()."/crazy-sql-model-".bin2hex(random_bytes(6));
+
+        # Create private storage
+        mkdir($root."/config", 0700, true);
+
+        # Release all database handles and files even after a failed assertion
+        try{
+
+            # Keep connection settings out of the shared PHPUnit cache
+            Env::remove("phpunit_test");
+
+            # Use only the temporary application
+            Env::set([
+                "app_root"           =>  $root,
+                "config_location"    =>  "@app_root/config",
+                "cache_driver"       =>  "Files"
+            ]);
+
+            # Provide a modification time for the connection factory
+            file_put_contents($root."/config/Database.yml", "Database: {}\n");
+
+            # Supply the ephemeral server settings in memory
+            $settings = [
+                "host"        =>  $server["host"],
+                "port"        =>  $server["port"] ?? 3306,
+                "database"    =>  [
+                    $this->_database
+                ],
+                "users"       =>  [
+                    [
+                        "login"       =>  getenv("CRAZY_SQL_TEST_USER") ?: "root",
+                        "password"    =>  getenv("CRAZY_SQL_TEST_PASSWORD") ?: ""
+                    ]
+                ]
+            ];
+
+            # Exercise both PDO connection factories against the same schema
+            $GLOBALS[Config::PREFIX]["Database"] = [
+                "Database"    =>  [
+                    "collection"    =>  [
+                        "mysql"      =>  $settings,
+                        "mariadb"    =>  $settings
+                    ]
+                ]
+            ];
+
+            # Register a minimal application model
+            $GLOBALS[Config::PREFIX]["Model"] = [
+                "Model"    =>  [
+                    [
+                        "name"          =>  "Task",
+                        "driver"        =>  [
+                            "name"         =>  $name,
+                            "arguments"    =>  [
+                                "table"    =>  "Task"
+                            ]
+                        ],
+                        "attributes"    =>  [
+                            [
+                                "name"    =>  "id",
+                                "type"    =>  "INT"
+                            ],
+                            [
+                                "name"        =>  "name",
+                                "type"        =>  "VARCHAR",
+                                "required"    =>  true
+                            ]
+                        ]
+                    ]
+                ]
+            ];
+
+            # Use a case-insensitive route parameter
+            Context::set([
+                "entity"    =>  "task"
+            ], "routes.current.parameters");
+
+            # Verify model discovery
+            $this->assertTrue(Model::exists("Task"));
+
+            # Reject an undeclared model
+            $this->assertFalse(Model::exists("Missing"));
+
+            # Create an entity through its normal controller entry point
+            $created = Model::checkEntityInContext()->create([
+                "name"    =>  "Draft"
+            ]);
+
+            # Use its generated key
+            $id = (int) $created[0];
+
+            # Change the entity through a fresh model
+            $this->assertSame(1, (new Model("Task"))->updateById($id, [
+                "name"    =>  "Published"
+            ])[0]);
+
+            # Verify the committed row using the second connection factory
+            $mysql = MysqlConnection::getInstance();
+
+            # Validate the selected schema
+            $this->assertSame($this->_database, $mysql->query("SELECT DATABASE()")->fetchColumn());
+
+            # Read back the stored name
+            $this->assertSame("Published", $mysql->query("SELECT name FROM Task")->fetchColumn());
+
+            # Confirm per-user reuse
+            $this->assertSame($mysql, MysqlConnection::getInstance());
+
+            # Release the secondary connection
+            MysqlConnection::disconnect();
+
+            # Reconnect using cached settings
+            $this->assertNotSame($mysql, MysqlConnection::getInstance());
+
+            # Read through the application model
+            $this->assertSame("Published", (new Model("Task"))->readById($id)[0]["name"]);
+
+            # Resolve repeated references through the selected model
+            $class = $name === "Sql" ? SqlModel::class : MariadbModel::class;
+
+            # Use two references to the same entity and a missing record
+            $references = (new $class(table: "Task"))->_loadReferenceProcess([
+                [
+                    "task_id"    =>  $id
+                ],
+                [
+                    "task_id"    =>  $id
+                ],
+                [
+                    "task_id"    =>  $id + 1
+                ]
+            ]);
+
+            # Expand the first reference
+            $this->assertSame("Published", $references[0]["Task_name"]);
+
+            # Reuse the resolved reference
+            $this->assertSame($references[0], $references[1]);
+
+            # Keep unresolved keys
+            $this->assertSame($id + 1, $references[2]["task_id"]);
+
+            # Delete only the selected record
+            $this->assertSame(1, (new Model("Task"))->deleteById($id)[0]);
+
+            # Check that the deletion is visible through the original connection
+            $this->assertSame(0, (int) $this->_client->query("SELECT COUNT(*) FROM Task")->fetchColumn());
+
+            # Reject an unknown user before opening a connection
+            $this->expectException(CrazyException::class);
+
+            # Request an undeclared account
+            MysqlConnection::getInstance([
+                "user"    =>  "missing"
+            ]);
+
+        }finally{
+
+            # Release MySQL
+            MysqlConnection::disconnect();
+
+            # Release MariaDB
+            MariadbConnection::disconnect();
+
+            # Remove the disposable configuration and cache
+            File::removeWithin(dirname($root), basename($root));
+
+        }
 
     }
 
