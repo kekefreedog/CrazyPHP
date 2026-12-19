@@ -3562,6 +3562,68 @@ it("restores an inequality embedded in each remote filter choice", async(context
 
 });
 
+// Exercise native and enhanced multiple selectors as dependency parents
+for(const enhanced of [false, true]){
+
+    // Keep dependent fields in sync with all selection changes
+    it("locks a dependent field when the " + (enhanced ? "enhanced" : "native") + " multiple select is empty", async() => {
+
+        // Supply real values including the string representation of zero
+        const options = '<option value="0">Zero</option><option value="A">Alpha</option>';
+
+        // Keep the native control unenhanced
+        const {element, instance} = create(
+            '<select multiple name="teams"' + (enhanced ? ' data-type="select"' : "") + '>' + options + '</select>' +
+            '<input name="details" data-depends="teams">',
+            {initializeInput: async input => !enhanced && input instanceof HTMLSelectElement}
+        );
+
+        // Wait for the initial dependency check
+        await instance.ready;
+
+        // Access the parent and optional widget
+        const parent = element.querySelector("select") as HTMLSelectElement & {tomselect?:TomSelect};
+
+        // Locate the dependent field
+        const child = element.querySelector<HTMLInputElement>("input[name=details]")!;
+
+        // Check the expected initialization path
+        assert.equal(Boolean(parent.tomselect), enhanced);
+
+        // Start locked
+        assert.equal(child.disabled, true);
+
+        // Add, replace and clear the parent selection
+        for(const values of [["0"], ["0", "A"], ["A"], []]){
+
+            // Use the active control's event mechanism
+            if(parent.tomselect){
+
+                // Notify the form through the widget
+                parent.tomselect.setValue(values);
+
+            }else{
+
+                // Select all requested options
+                for(const option of parent.options)
+
+                    // Match by submitted value
+                    option.selected = values.includes(option.value);
+
+                // Notify listeners of the changed selection
+                parent.dispatchEvent(new Event("change", {bubbles: true}));
+
+            }
+
+            // Lock only when no selection remains
+            assert.equal(child.disabled, values.length === 0);
+
+        }
+
+    });
+
+}
+
 // Exercise the public API through the same selectors and DOM events as an application
 describe("Form bindings", () => {
 

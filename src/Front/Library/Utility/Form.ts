@@ -3001,67 +3001,42 @@ export default class Form {
             // Check inputType
             if(inputType){
 
-                // Get dependencyCollections
-                let dependencyCollections:{
+                // Keep registered handlers paired with their parent controls
+                const dependencyCollections:{
                     el:HTMLInputElement|HTMLSelectElement,
                     type:string,
-                    method:any
+                    method:FormInputType["getMultiple"]
                 }[] = [];
 
-                // Iteration of dependencies
-                for(let dependency of dependencies){
+                // Collect named controls once without interpolating field names into CSS
+                const controls = Array.from(this._formEl.querySelectorAll<HTMLInputElement|HTMLSelectElement>("input[name], select[name]"));
 
-                    // Search el
-                    let dependencyEl:HTMLInputElement|HTMLSelectElement|null = !dependency
-                        ? null
-                        : this._formEl.querySelector(`input[name="${dependency}"], select[name="${dependency}"`)
-                    ;
+                // Resolve each parent by its exact field name
+                for(const dependency of dependencies){
 
-                    // Check dependency
+                    // Skip unnamed dependencies
+                    const dependencyEl = dependency && controls.find(field => field.name === dependency);
+
+                    // Ignore missing parents
                     if(dependencyEl){
 
-                        // Get type of input el
-                        let dependencyType = dependencyEl.dataset.type
-                            ? dependencyEl.dataset.type
-                            : dependencyEl.type
-                        ;
+                        // Native multiple selects expose "select-multiple" instead of the registered type
+                        const dependencyType = dependencyEl.dataset.type || (
+                            dependencyEl.type === "select-multiple" ? "select" : dependencyEl.type
+                        );
 
-                        // Check if multiple
-                        if(dependencyEl.multiple){
+                        // Resolve the handler for the declared input type
+                        const handler = this._typeRegistry[dependencyType];
 
-                            // Check if method to retrieve value is set
-                            if(dependencyType && this._typeRegistry[dependencyType]){
+                        // Read the same list of name/value pairs for single and multiple fields
+                        if(handler)
 
-                                // Set result
-                                let retrieveMethold = this._typeRegistry[dependencyType].get;
-
-                                // Fill dependencyCollections
-                                dependencyCollections.push({
-                                    el: dependencyEl,
-                                    type: dependencyType,
-                                    method: retrieveMethold
-                                });
-
-                            }
-
-                        }else{
-
-                            // Check if method to retrieve value is set
-                            if(dependencyType && this._typeRegistry[dependencyType]){
-
-                                // Set result
-                                let retrieveMethold = this._typeRegistry[dependencyType].getMultiple;
-
-                                // Fill dependencyCollections
-                                dependencyCollections.push({
-                                    el: dependencyEl,
-                                    type: dependencyType,
-                                    method: retrieveMethold
-                                });
-
-                            }
-
-                        }
+                            // Track the parent for the initial check and subsequent changes
+                            dependencyCollections.push({
+                                el: dependencyEl,
+                                type: dependencyType,
+                                method: handler.getMultiple
+                            });
 
                     }
 
@@ -3080,12 +3055,12 @@ export default class Form {
                         if(dependencyCollections.length) for(let dependency of dependencyCollections){
 
                             // Retrieve value
-                            let result = dependency.method(dependency.el, this._options);
+                            const result = dependency.method(dependency.el, this._options);
 
                             // Read the dependency value used to enable this field
                             let dependencyValue = dependency.type === "select"
-                                ? (result[0][1][0] ?? "")
-                                : result[0][1]
+                                ? (result?.[0]?.[1]?.[0] ?? "")
+                                : result?.[0]?.[1]
                             ;
 
                             // Treat a fixed parent ID as resolved while its backend label loads
