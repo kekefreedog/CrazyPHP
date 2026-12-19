@@ -32,6 +32,7 @@
         "@types/node": "^20.19.43",
         "@types/object-hash": "^3.0.6",
         "esbuild": "0.28.2",
+        "fast-check": "^4.11.1",
         "handlebars": "^4.7.10",
         "jsdom": "^29.1.1",
         "kmaterialize": "*",
