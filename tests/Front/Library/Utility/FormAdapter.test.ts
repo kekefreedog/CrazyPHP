@@ -1561,7 +1561,7 @@ describe("Field values and filters", () => {
         const form = document.createElement("form");
 
         // Install the upload control
-        form.innerHTML = '<input type="file" id="report_photos" name="photos" class="filepond" multiple data-max-files="3" accept="image/png,application/json">';
+        form.innerHTML = '<input type="file" id="report_photos" name="photos" class="filepond" data-file-locale="fr-fr" multiple data-max-files="3" accept="image/png,application/json">';
 
         // Attach the fixture before mounting
         document.body.append(form);
@@ -2284,7 +2284,39 @@ describe("Linked editors", () => {
     });
 
     // Keep the named field in sync with its visible editor
-    it("synchronizes textarea changes, locking and cleanup", async() => {
+    it("synchronizes textarea changes, locking and cleanup", async(context) => {
+
+        // Preserve the shared observer implementation
+        const descriptor = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver")!;
+
+        // Restore the observer after this fixture
+        context.after(() => Object.defineProperty(globalThis, "ResizeObserver", descriptor));
+
+        // Collect layout notifications for the editor
+        let notify!:() => void;
+
+        // Replace the layout API missing from jsdom
+        const observe = context.mock.fn(function(callback:() => void){
+
+            // Provide the native observer contract used by the adapter
+            const result = {observe: context.mock.fn(), disconnect: context.mock.fn()};
+
+            // Capture the observer for controlled resize events
+            notify = callback;
+
+            // Return the observer
+            return result;
+
+        });
+
+        // Install the controlled observer
+        Object.defineProperty(globalThis, "ResizeObserver", {configurable: true, value: observe});
+
+        // Resolve the widget resizing helper
+        const {Forms} = require("kmaterialize");
+
+        // Track the actual resize calls
+        const resize = context.mock.method(Forms, "textareaAutoResize");
 
         // Supply a plain editor and its submitted field
         const {element, instance} = create(
@@ -2303,6 +2335,21 @@ describe("Linked editors", () => {
 
         // Show the saved value
         assert.equal(editor.value, "Draft");
+
+        // Model a visible editor of a known width
+        context.mock.method(editor, "getBoundingClientRect", () => ({width: 350}));
+
+        // Measure the initial layout calls
+        const initial = resize.mock.callCount();
+
+        // Resize the editor
+        notify();
+
+        // Repeat the same measurement
+        notify();
+
+        // Skip redundant layout work
+        assert.equal(resize.mock.callCount(), initial + 1);
 
         // Track the target of the forwarded change
         const targets:EventTarget[] = [];
@@ -2331,6 +2378,18 @@ describe("Linked editors", () => {
         // Mirror the lock
         assert.ok(editor.readOnly);
 
+        // Provide the value used by a native reset
+        input.setAttribute("default", "Initial");
+
+        // Reset the hidden input and visible editor together
+        element.reset();
+
+        // Allow the post-reset callback to run
+        await Promise.resolve();
+
+        // Restore the authored default
+        assert.equal(editor.value, "Initial");
+
         // Release all bindings
         instance.destroy();
 
@@ -2341,7 +2400,7 @@ describe("Linked editors", () => {
         editor.dispatchEvent(new Event("input", {bubbles: true}));
 
         // Keep the original result
-        assert.equal(input.value, "Final");
+        assert.equal(input.value, "Initial");
 
     });
 
@@ -2402,6 +2461,33 @@ describe("Linked editors", () => {
 
         // Clear the required warning
         assert.ok(select.control_input.checkValidity());
+
+        // Mirror disabled state in the visible selector
+        input.disabled = true;
+
+        // Allow the observer to run
+        await Promise.resolve();
+
+        // Prevent changes while disabled
+        assert.ok(select.isDisabled);
+
+        // Re-enable editing
+        input.disabled = false;
+
+        // Synchronize the interactive control
+        await Promise.resolve();
+
+        // Reopen the selector
+        assert.equal(select.isDisabled, false);
+
+        // Reset to the saved tag list
+        element.reset();
+
+        // Wait for reset synchronization
+        await Promise.resolve();
+
+        // Restore the original order
+        assert.deepEqual(select.items, ["a", "b"]);
 
     });
 
@@ -2645,6 +2731,77 @@ describe("Form submission", () => {
         assert.equal(element.querySelector("button")!.disabled, false);
 
     });
+
+    // Pass nonfatal server messages to the application's alert driver
+    for(const mode of ["create", "update", "post"]){
+
+        // Preserve the server result even when a warning accompanies it
+        it("forwards warnings and unlocks after " + mode, async(context) => {
+
+            // Capture the current alert driver
+            const descriptor = Object.getOwnPropertyDescriptor(window.Crazyobject, "alert");
+
+            // Restore the application environment
+            context.after(() => {
+
+                // Retain a previously registered driver
+                if(descriptor)
+
+                    // Restore its original settings
+                    Object.defineProperty(window.Crazyobject, "alert", descriptor);
+
+                else
+
+                    // Remove the test driver
+                    Reflect.deleteProperty(window.Crazyobject, "alert");
+
+            });
+
+            // Observe server messages
+            const parseErrors = context.mock.fn();
+
+            // Supply a local alert implementation
+            Object.defineProperty(window.Crazyobject, "alert", {configurable: true, value: {parseErrors}});
+
+            // Prepare a nonfatal warning
+            const errors = [{code: 200, type: "warning", detail: "Draft saved"}];
+
+            // Return both the server message and a valid result
+            context.mock.method(globalThis, "fetch", async() => Response.json({errors, results: []}));
+
+            // Create the editor
+            const {element, instance} = create('<input name="name" value="Draft"><button>Submit</button>');
+
+            // Wait for event registration
+            await instance.ready;
+
+            // Choose the route
+            element.setAttribute(mode === "post" ? "post" : "entity", mode === "post" ? "/save" : "draft");
+
+            // Bind an existing record for updates
+            if(mode === "update")
+
+                // Set the record id
+                element.setAttribute("value_id", "1");
+
+            // Submit through the public listener
+            element.dispatchEvent(new Event("submit", {cancelable: true}));
+
+            // Drain the mocked request chain
+            await new Promise(resolve => setImmediate(resolve));
+
+            // Forward a single message bundle
+            assert.equal(parseErrors.mock.callCount(), 1);
+
+            // Preserve all warning details
+            assert.deepEqual(parseErrors.mock.calls[0].arguments[0], errors);
+
+            // Release the form after the response
+            assert.equal(element.querySelector("button")!.disabled, false);
+
+        });
+
+    }
 
     // Verify each public submission mode
     for(const [operation, method, path] of [
@@ -3402,5 +3559,747 @@ it("restores an inequality embedded in each remote filter choice", async(context
 
     // Check both selected values
     assert.deepEqual(Array.from(element.querySelectorAll<HTMLOptionElement>("[name=team] option:checked"), option => option.value), ["a", "b"]);
+
+});
+
+// Exercise the public API through the same selectors and DOM events as an application
+describe("Form bindings", () => {
+
+    // Keep selector lookup scoped to the application root
+    it("reports invalid selectors and observes input only on the mounted form", async(context) => {
+
+        // Mount the application and a form with grouped alternatives
+        document.body.innerHTML = '<div id="crazy-root"><form id="edit"><input name="title" required><input type="radio" name="mode" value="a"><input type="radio" name="mode" value="b" checked></form></div>';
+
+        // Distinguish an empty selector from a missing element
+        await assert.rejects(new Form("").ready, /not valid/);
+
+        // Report a missing form through the ready promise
+        await assert.rejects(new Form("form.missing").ready, /can't be found/);
+
+        // Bind by selector with persistence explicitly disabled
+        const instance = new Form("#edit", {persistence: false});
+
+        // Release all form listeners
+        context.after(() => instance.destroy());
+
+        // Wait for event registration
+        await instance.ready;
+
+        // Record changes as submitted values
+        const observed:unknown[] = [];
+
+        // Subscribe to input events only
+        instance.setOnChange(event => observed.push([
+            event.type, event.valid, event.itemEl, event.formData.get("title"), event.formData.getAll("mode")
+        ]), {eventType: "input"});
+
+        // Locate the required text field
+        const input = document.querySelector("input")!;
+
+        // Provide a valid title
+        input.value = "News";
+
+        // Ignore the other event type
+        input.dispatchEvent(new Event("change", {bubbles: true}));
+
+        // Capture the current form data
+        input.dispatchEvent(new Event("input", {bubbles: true}));
+
+        // Include only the selected alternative once
+        assert.deepEqual(observed, [["input", true, input, "News", ["b"]]]);
+
+        // Simulate a temporary lock issued by a loader
+        input.setAttribute("disabled", "loading");
+
+        // Release the lock
+        instance.unlock();
+
+        // Allow editing again
+        assert.equal(input.disabled, false);
+
+        // Wait for the required field debounce to settle
+        const key = new Event("keyup", {cancelable: true});
+
+        // Trigger the delayed validation callback
+        input.dispatchEvent(key);
+
+        // Wait beyond the validation window
+        await new Promise(resolve => setTimeout(resolve, 550));
+
+        // Confirm that the event was consumed
+        assert.equal(key.defaultPrevented, true);
+
+    });
+
+    // Restore opted-in values before exposing the initialized form
+    it("signals restoration only for opted-in persistence", async(context) => {
+
+        // Keep the storage key separate from other cases
+        const {element, instance} = create(
+            '<template data-form-persist-name="title"></template><input name="title" value="Draft"><input name="ignored">',
+            {persistence: {key: "test-draft"}}
+        );
+
+        // Observe initialization before the first awaited stage completes
+        const restored = context.mock.fn();
+
+        // Capture the event on the form
+        element.addEventListener("crazyform:restored", restored);
+
+        // Wait for restoration
+        await instance.ready;
+
+        // Signal exactly one restore
+        assert.equal(restored.mock.callCount(), 1);
+
+        // Allow only the named input to persist
+        assert.deepEqual(Array.from(element.querySelectorAll("input"), input => input.dataset.persist), ["true", "false"]);
+
+    });
+
+    // Keep controls usable when persistence cannot initialize
+    it("falls back to the authored values when storage setup fails", async() => {
+
+        // Simulate a settings provider that throws on access
+        const {element, instance} = create('<input name="title" value="Local">', {
+            persistence: {
+                get key():never {
+
+                    // Reject access to saved settings
+                    throw new Error("Storage unavailable");
+
+                }
+            }
+        });
+
+        // Continue initializing the form
+        await instance.ready;
+
+        // Preserve the local fallback
+        assert.equal(instance.getFormData(element).get("title"), "Local");
+
+    });
+
+    // Reset native controls without a widget adapter
+    it("restores a native filter selection and clears it on request", async(context) => {
+
+        // Preserve unrelated navigation state
+        const previous = window.location.href;
+
+        // Reset the URL after the filter writes its parameters
+        context.after(() => window.history.replaceState({}, "", previous));
+
+        // Leave the native multiple select under browser control
+        const {element, instance} = create(
+            '<select name="group" multiple default="blue"><option value="red" selected>Red</option><option value="blue">Blue</option></select>',
+            {filter: true, initializeInput: async() => true}
+        );
+
+        // Wait for filter initialization
+        await instance.ready;
+
+        // Read the browser selection
+        const select = element.querySelector("select")!;
+
+        // Restore the authored default
+        instance.resetValue();
+
+        // Deselect the previous option
+        assert.deepEqual(Array.from(select.selectedOptions, option => option.value), ["blue"]);
+
+        // Clear all options
+        instance.resetValue(true);
+
+        // Leave no stale selected values
+        assert.equal(select.selectedIndex, -1);
+
+    });
+
+    // Keep text and date identifiers in the form for subsequent updates
+    it("accepts named and document identifiers on plain text and date fields", async() => {
+
+        // Load both legacy field implementations
+        const TextField = (await import("../../../../src/Front/Library/Utility/Form/Text")).default;
+
+        // Load the native date handler
+        const DateField = (await import("../../../../src/Front/Library/Utility/Form/Date")).default;
+
+        // Create the editor
+        const form = document.createElement("form");
+
+        // Keep the date input free of datepicker attributes
+        form.innerHTML = '<input name="title"><input name="day" type="date">';
+
+        // Read the native fields
+        const [title, day] = Array.from(form.querySelectorAll("input"));
+
+        // Initialize the handler
+        const text = new TextField();
+
+        // Prefer a field-specific identifier
+        text.set(title, "First", {title: "one"}, form);
+
+        // Keep the field identity
+        assert.equal(title.getAttribute("value_id"), "one");
+
+        // Accept a document identifier
+        text.set(title, "Next", {$oid: "two"}, form);
+
+        // Update the field identity
+        assert.equal(title.getAttribute("value_id"), "two");
+
+        // Use the ordinary date setter for a native date filter
+        new DateField().filterSet(day, "2026-02-14", "three", form);
+
+        // Preserve the ISO calendar date
+        assert.equal(day.value, "2026-02-14");
+
+    });
+
+});
+
+// Exercise the widget integration with controllable asynchronous lifecycles
+describe("Form widget synchronization", () => {
+
+    // Inspect the options passed to Pickr for translated forms
+    it("prefers an existing color and generates a padded default for a fresh record", async(context) => {
+
+        // Import the existing color control
+        const Color = (await import("../../../../src/Front/Library/Utility/Form/Color")).default;
+
+        // Capture the widget constructor
+        const Pickr = (await import("@simonwep/pickr")).default;
+
+        // Keep the test independent of the canvas implementation
+        const picker = context.mock.method(Pickr, "create", () => ({on: context.mock.fn()}));
+
+        // Prepare an existing record and a fresh field
+        const form = document.createElement("form");
+
+        // Select French labels for the saved color
+        form.innerHTML = '<input name="saved" value="#abcdef" default="randomHex()" data-color-picker="pickr" data-color-locale="fr-fr"><input name="fresh" value="" default="randomHex()" data-color-picker="pickr">';
+
+        // Exercise both initialization paths
+        for(const input of form.querySelectorAll("input")){
+
+            // Initialize the picker using the authored configuration
+            await new Color().init(input, form, {processQueryParams: query => query});
+
+        }
+
+        // Preserve the saved value
+        assert.equal(picker.mock.calls[0].arguments[0].default, "#abcdef");
+
+        // Translate the action button
+        assert.equal(picker.mock.calls[0].arguments[0].i18n["btn:save"], "Enregistrer");
+
+        // Ensure generated colors include all six hex digits
+        assert.match(picker.mock.calls[1].arguments[0].default, /^#[0-9a-f]{6}$/i);
+
+    });
+
+    // Keep the visible picker consistent with form state
+    it("locks a managed color picker and restores its color after reset", async(context) => {
+
+        // Isolate the external picker implementation
+        const {ColorInput} = require("kmaterialize");
+
+        // Record calls made by the adapter
+        const pickr = {enable: context.mock.fn(), disable: context.mock.fn(), setColor: context.mock.fn()};
+
+        // Substitute only the external widget
+        context.mock.method(ColorInput, "init", () => ({pickr, destroy: context.mock.fn()}));
+
+        // Use the adapter directly so the browser handles the reset
+        const element = document.createElement("form");
+
+        // Provide a native default value
+        element.innerHTML = '<input name="accent" value="#abcdef" data-color-picker="pickr">';
+
+        // Locate the underlying field
+        const input = element.querySelector("input")!;
+
+        // Bind the managed color picker
+        const adapter = new Kmaterialize();
+
+        // Release the state observer
+        context.after(() => adapter.destroy());
+
+        // Wait for the widget
+        await adapter.initialize(input, element);
+
+        // Start with an editable color
+        assert.ok(pickr.enable.mock.callCount());
+
+        // Simulate a user edit
+        input.value = "#123456";
+
+        // Lock the input
+        input.readOnly = true;
+
+        // Allow observation of the attribute
+        await Promise.resolve();
+
+        // Prevent further edits
+        assert.ok(pickr.disable.mock.callCount());
+
+        // Reset the native control
+        element.reset();
+
+        // Wait until the default is restored
+        await Promise.resolve();
+
+        // Synchronize silently
+        assert.deepEqual(pickr.setColor.mock.calls.at(-1)?.arguments, ["#abcdef", true]);
+
+    });
+
+    // Mirror FilePond identity across replacement input nodes
+    it("tags uploaded file controls and releases the file listener", async(context) => {
+
+        // Obtain the external file widget constructor
+        const {FileInput} = require("kmaterialize");
+
+        // Mount the control inside its required wrapper
+        const form = document.createElement("form");
+
+        // Include an unwrapped input for the native fallback
+        form.innerHTML = '<input type="file" class="filepond"><div class="file-field"><input type="file" class="filepond" data-file-locale="fr_FR"></div>';
+
+        // Capture the controls
+        const [plain, input] = Array.from(form.querySelectorAll("input"));
+
+        // Provide a separate container owned by the widget
+        const element = document.createElement("div");
+
+        // Expose an input named by FilePond
+        element.innerHTML = '<input name="attachment">';
+
+        // Record the integration points
+        const pond = {element, id: "upload", setOptions: context.mock.fn(), on: context.mock.fn(), off: context.mock.fn()};
+
+        // Observe widget teardown
+        const destroy = context.mock.fn();
+
+        // Stub the external component
+        context.mock.method(FileInput, "init", () => ({pond, destroy}));
+
+        // Use the real framework adapter
+        const adapter = new Kmaterialize();
+
+        // Always release the observer
+        context.after(() => adapter.destroy());
+
+        // Delegate a standalone input to the legacy handler
+        assert.equal(await adapter.initialize(plain, form), false);
+
+        // Manage the wrapped control
+        assert.equal(await adapter.initialize(input, form), true);
+
+        // Forward the French language configuration
+        assert.equal(pond.setOptions.mock.callCount(), 1);
+
+        // Preserve the link to the current pond
+        assert.equal(element.querySelector("input")!.dataset.pondId, "upload");
+
+        // Simulate replacement by the external library
+        element.innerHTML = '<input name="replacement">';
+
+        // Read the event binding
+        const [event, sync] = pond.on.mock.calls[0].arguments;
+
+        // Check the FilePond event name
+        assert.equal(event, "updatefiles");
+
+        // Simulate an upload finishing
+        sync();
+
+        // Route the replacement through the file handler
+        assert.equal(element.querySelector("input")!.dataset.type, "file");
+
+        // Release the adapter
+        adapter.destroy();
+
+        // Unsubscribe the original listener
+        assert.deepEqual(pond.off.mock.calls[0].arguments, [event, sync]);
+
+        // Destroy the widget exactly once
+        assert.equal(destroy.mock.callCount(), 1);
+
+    });
+
+    // Surface initialization failures and release the partially constructed widget
+    it("destroys rejected masks and ignores later initialization after disposal", async(context) => {
+
+        // Access the mask constructor
+        const {MaskitoInput} = require("kmaterialize");
+
+        // Record teardown
+        const destroy = context.mock.fn();
+
+        // Fail when the mask starts loading
+        const init = context.mock.method(MaskitoInput, "init", () => ({
+            ready: Promise.reject(new Error("Missing mask")),
+            destroy,
+        }));
+
+        // Create the adapter
+        const adapter = new Kmaterialize();
+
+        // Prepare incomplete, reserved and masked inputs
+        const form = document.createElement("form");
+
+        // Use a range without its companion editor
+        form.innerHTML = '<input data-filter-range-interval><input class="filter-operator"><input data-maskito>';
+
+        // Read each fixture
+        const [range, operator, mask] = Array.from(form.querySelectorAll("input"));
+
+        // Let the legacy handler handle the missing host
+        assert.equal(await adapter.initialize(range, form), false);
+
+        // Leave operators for their own initializer
+        assert.equal(await adapter.initialize(operator, form), true);
+
+        // Propagate the original failure
+        await assert.rejects(adapter.initialize(mask, form), /Missing mask/);
+
+        // Detach the adapter
+        adapter.destroy();
+
+        // Release the failed widget only once
+        assert.equal(destroy.mock.callCount(), 1);
+
+        // Ignore calls after disposal
+        assert.equal(await adapter.initialize(mask, form), true);
+
+        // Do not recreate the widget
+        assert.equal(init.mock.callCount(), 1);
+
+    });
+
+});
+
+// Resolve deferred widgets after the user has left the page
+for(const [component, markup] of [
+    ["RangeInterval", '<input data-filter-range-interval><div class="range-interval"></div>'],
+    ["TomSelectField", '<select name="item"></select>'],
+    ["ColorInput", '<input data-color-picker="pickr">'],
+    ["AirDatepickerField", '<input data-date-picker="airdatepicker">'],
+    ["FileInput", '<div class="file-field"><input type="file" class="filepond"></div>'],
+]){
+
+    // Avoid reattaching listeners after asynchronous teardown
+    it("releases a late " + component + " exactly once", async(context) => {
+
+        // Access the dependency through the same module as the adapter
+        const widget = require("kmaterialize")[component];
+
+        // Count releases
+        const destroy = context.mock.fn();
+
+        // Defer widget readiness until the next microtask
+        context.mock.method(widget, "init", () => ({ready: Promise.resolve(), destroy}));
+
+        // Prepare the native field
+        const form = document.createElement("form");
+
+        // Insert the component markup
+        form.innerHTML = markup;
+
+        // Bind the field
+        const adapter = new Kmaterialize();
+
+        // Keep initialization pending
+        const pending = adapter.initialize(form.querySelector<HTMLInputElement|HTMLSelectElement>("input, select")!, form);
+
+        // Simulate navigation before the widget finishes loading
+        adapter.destroy();
+
+        // Prevent the caller from mounting a second handler
+        assert.equal(await pending, true);
+
+        // Release the late widget
+        assert.equal(destroy.mock.callCount(), 1);
+
+    });
+
+}
+
+// Ensure a failed search cannot leave a permanent spinner
+it("settles blocked and failed remote choices and retries with the selected identity", async(context) => {
+
+    // Load the legacy remote select implementation
+    const Select = (await import("../../../../src/Front/Library/Utility/Form/Select")).default;
+
+    // Create a remote field with the progress element used by the template
+    const form = document.createElement("form");
+
+    // Provide the identifier required by the progress element
+    form.innerHTML = '<select id="search" name="project" data-select-clear="Clear project"></select><div class="progress" data-select-id="search"></div>';
+
+    // Mount the control for Tom Select
+    document.body.append(form);
+
+    // Locate the select
+    const input = form.querySelector("select") as HTMLSelectElement & {tomselect:TomSelect};
+
+    // Keep requests within the fixture
+    input.dataset.selectRemote = JSON.stringify({url: "/projects", label: "name", value: "id", search: ["name"]});
+
+    // Return a known project
+    const send = context.mock.method(globalThis, "fetch", async() => Response.json({results: [{id: "7", name: "Library"}]}));
+
+    // Release the widget
+    context.after(() => input.tomselect?.destroy());
+
+    // Enable the clear button
+    const field = new Select({filter: true});
+
+    // Wait for the initial choices
+    await field.init(input, form, {processQueryParams: query => query});
+
+    // Retain the actual loader registered on the widget
+    const search = () => new Promise(resolve => input.tomselect.settings.load!.call(input.tomselect, "Lib", options => {
+
+        // Populate Tom Select before the handler restores any queued value
+        if(options?.length)
+
+            // Register the choices normally supplied by the widget loader
+            input.tomselect.addOptions(options.map(option => ({...option})));
+
+        // Report the rows provided by the handler
+        resolve(options);
+
+    }));
+
+    // Record the initial number of calls
+    const count = send.mock.callCount();
+
+    // Block the search until a parent becomes available
+    input.setAttribute("disabled", "depends");
+
+    // Finish without remote results
+    assert.equal(await search(), undefined);
+
+    // Avoid contacting the server
+    assert.equal(send.mock.callCount(), count);
+
+    // Unblock the field
+    input.disabled = false;
+
+    // Simulate a transient failure
+    send.mock.mockImplementationOnce(async() => Promise.reject(new Error("Offline")));
+
+    // Return an empty list to the widget
+    assert.deepEqual(await search(), []);
+
+    // Queue a saved selection before the next response
+    input.dataset.selectValueToSet = JSON.stringify({value: "7", valuesID: "saved"});
+
+    // Retry the same search
+    assert.deepEqual(await search(), [{id: "7", name: "Library"}]);
+
+    // Wait until request cleanup completes
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Consume the pending selection
+    assert.equal(input.dataset.selectValueToSet, undefined);
+
+    // Expose the submitted identifier
+    assert.equal(input.value, "7");
+
+    // Apply another record while the progress indicator is idle
+    field.set(input, "7", "next", form);
+
+    // Keep the new record identity
+    assert.equal(input.getAttribute("value_id"), "next");
+
+    // Hide the progress indicator
+    assert.ok(form.querySelector(".progress")!.hasAttribute("disabled"));
+
+});
+
+// Restore a page-scoped filter through the form lifecycle
+it("restores page filters and publishes subsequent edits to page state", async(context) => {
+
+    // Access the state facade used by the form
+    const State = (await import("../../../../src/Front/Library/State")).default;
+
+    // Preserve the URL
+    const previous = window.location.href;
+
+    // Restore location after filter serialization
+    context.after(() => window.history.replaceState({}, "", previous));
+
+    // Clear conflicting query parameters
+    window.history.replaceState({}, "", "/");
+
+    // Supply the active page
+    context.mock.method(window.Crazyobject.currentPage, "get", () => ({name: "Board"}));
+
+    // Provide saved filter values
+    context.mock.method(State, "get", () => ({page: () => ({title: "Stored"})}));
+
+    // Capture page writes
+    const page = context.mock.fn();
+
+    // Supply the page state writer
+    context.mock.method(State, "set", () => ({page}));
+
+    // Mount a named filter
+    const element = document.createElement("form");
+
+    // Scope the saved state
+    element.id = "tickets";
+
+    // Match the filter template
+    element.innerHTML = '<input name="title" data-type="text">';
+
+    // Attach the fixture
+    document.body.append(element);
+
+    // Initialize the page filter
+    const instance = new Form(element, {filter: true});
+
+    // Release the listeners
+    context.after(() => instance.destroy());
+
+    // Wait for restoration
+    await instance.ready;
+
+    // Locate the restored field
+    const input = element.querySelector("input")!;
+
+    // Restore the page-specific search
+    assert.equal(input.value, "Stored");
+
+    // Change the query
+    input.value = "Edited";
+
+    // Notify the form
+    input.dispatchEvent(new Event("change", {bubbles: true}));
+
+    // Use the active page and the mounted form id
+    assert.equal(page.mock.calls.at(-1)?.arguments[0], "Board._ui.partials.forms.tickets.values");
+
+    // Persist the updated value
+    assert.equal(page.mock.calls.at(-1)?.arguments[1].title, "Edited");
+
+});
+
+// Validate a legacy operator after edits and a reset
+it("switches the wildcard operator on a checkbox and restores it on reset", async(context) => {
+
+    // Keep history isolated from the remaining tests
+    const previous = window.location.href;
+
+    // Restore the original URL
+    context.after(() => window.history.replaceState({}, "", previous));
+
+    // Capture the legacy Materialize initialization
+    const {FormSelect} = require("@materializecss/materialize");
+
+    // Observe the operator without inserting additional widget controls
+    const init = context.mock.method(FormSelect, "init", () => undefined);
+
+    // Keep the checkbox initially unfiltered
+    const {element, instance} = create(
+        '<select class="filter-operator" data-operator-name="active"><option value="*" selected>Any</option></select><input name="active" type="checkbox">',
+        {filter: true}
+    );
+
+    // Wait for the operator and input
+    await instance.ready;
+
+    // Locate the checkbox
+    const input = element.querySelector("input")!;
+
+    // Locate the dropdown
+    const operator = element.querySelector("select")!;
+
+    // Choose a value
+    input.checked = true;
+
+    // Request an exact filter
+    input.dispatchEvent(new Event("change", {bubbles: true}));
+
+    // Insert the equality option automatically
+    assert.equal(operator.value, "=");
+
+    // Reset the filters
+    instance.resetValue();
+
+    // Restore the original operator
+    assert.equal(operator.value, "*");
+
+    // Reinitialize the dropdown after both changes
+    assert.ok(init.mock.callCount() >= 3);
+
+});
+
+// Verify the original date picker callback without depending on animation delays
+it("notifies date listeners only for a complete range and closes on an outside click", async(context) => {
+
+    // Use the calendar supplied by the existing field
+    const AirDatepicker = (await import("air-datepicker")).default;
+
+    // Load the framework handler
+    const DateField = (await import("../../../../src/Front/Library/Utility/Form/Date")).default;
+
+    // Observe selection of the initial range
+    const select = context.mock.method(AirDatepicker.prototype, "selectDate");
+
+    // Provide a range with two known dates
+    const form = document.createElement("form");
+
+    // Configure the calendar using the same attributes as the frontend
+    form.innerHTML = '<input name="period[]" multiple data-date-picker="airdatepicker" value="2026-03-01 - 2026-03-02">';
+
+    // Attach the fixture
+    document.body.append(form);
+
+    // Locate the calendar field
+    const input = form.querySelector("input")!;
+
+    // Initialize the range silently
+    await new DateField().init(input, form, {processQueryParams: query => query});
+
+    // Obtain the initialized picker from the real method call
+    const picker = select.mock.calls[0].this;
+
+    // Dispose the calendar
+    context.after(() => picker.destroy());
+
+    // Collect the ordered events
+    const events:string[] = [];
+
+    // Observe bubbling input events
+    form.addEventListener("input", event => events.push(event.type));
+
+    // Observe bubbling change events
+    form.addEventListener("change", event => events.push(event.type));
+
+    // Start the range
+    picker.opts.onSelect({date: [new Date(2026, 2, 1)], datepicker: picker});
+
+    // Wait until both endpoints are known
+    assert.deepEqual(events, []);
+
+    // Complete the selection
+    picker.opts.onSelect({date: picker.selectedDates, datepicker: picker});
+
+    // Notify once in native event order
+    assert.deepEqual(events, ["input", "change"]);
+
+    // Display the associated calendar
+    picker.show();
+
+    // Dismiss by clicking outside the widget
+    document.body.click();
+
+    // Do not leave an overlay active
+    assert.equal(picker.visible, false);
 
 });

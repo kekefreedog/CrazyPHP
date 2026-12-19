@@ -64,4 +64,21 @@ This is a paragraph.";
 
     }
 
+    /**
+     * Test Whole Document Text
+     *
+     * Preserve head text when body-only extraction is disabled.
+     *
+     * @return void
+     */
+    public function testWholeDocumentText():void {
+
+        # Prepare markup containing a title
+        $html = "<html><head><title>Title</title></head><body>Body</body></html>";
+
+        # Read all document text
+        $this->assertSame("TitleBody", Dom::getPlainText($html, false));
+
+    }
+
 }

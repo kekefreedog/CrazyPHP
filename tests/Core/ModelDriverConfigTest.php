@@ -416,4 +416,120 @@ class ModelDriverConfigTest extends TestCase {
 
     }
 
+    /**
+     * Test Router Model Filter
+     *
+     * @return void
+     */
+    public function testRouterModelFilter():void {
+
+        # Resolve the application router
+        $model = $this->prepareModelRouter();
+
+        # Exercise the common table initialization contract
+        $model->createTable();
+
+        # Select a single configured route
+        $result = $model->readWithFilters([
+            "name"    =>  "Home"
+        ]);
+
+        # Exclude the other configured routes
+        $this->assertSame([
+            "Home"
+        ], array_column($result, "name"));
+
+    }
+
+    /**
+     * Test Read Only Configuration
+     *
+     * @return void
+     */
+    public function testReadOnlyConfiguration():void {
+
+        # Load the router directly through its configuration driver
+        $driver = new ConfigDriver(
+            name: "Router",
+            root: "Router.app",
+            attributes: [
+                [
+                    "name"    =>  "name",
+                    "type"    =>  "VARCHAR"
+                ]
+            ]
+        );
+
+        # Capture the original rows
+        $before = $driver->run();
+
+        # Exercise the read-only compatibility operations
+        $after = $driver
+            ->createCollection()
+            ->parseSql("SELECT name FROM Router")
+            ->ingestData([
+                "name"    =>  "Unregistered"
+            ])
+            ->pushToTrash()
+            ->run()
+        ;
+
+        # Preserve existing router data
+        $this->assertSame($before, $after);
+
+        # Keep page state rows unchanged
+        $this->assertSame($before, $driver->_pageStateProcess($after));
+
+    }
+
+    /**
+     * Test Current Router Origin
+     *
+     * @return void
+     */
+    public function testCurrentRouterOrigin():void {
+
+        # Save request metadata
+        $server = $_SERVER;
+
+        # Preserve the surrounding context
+        $previous = $GLOBALS[Context::PREFIX] ?? null;
+
+        # Install a local request
+        try{
+
+            # Resolve the current route name
+            Context::set("Index", "routes.current.name");
+
+            # Simulate the origin behind a proxy
+            $_SERVER["HTTP_HOST"] = "app.example.test";
+
+            # Select the internal protocol
+            $_SERVER["REQUEST_SCHEME"] = "http";
+
+            # Select the public protocol
+            $_SERVER["HTTP_X_FORWARDED_PROTO"] = "https";
+
+            # Use the public origin for generated route links
+            $this->assertSame("https://app.example.test/", ConfigDriver::getRouterPath());
+
+        }finally{
+
+            # Restore request metadata
+            $_SERVER = $server;
+
+            # Restore the previous route
+            if($previous === null)
+
+                # Remove the temporary context
+                unset($GLOBALS[Context::PREFIX]);
+            else
+
+                # Reinstate the surrounding request
+                $GLOBALS[Context::PREFIX] = $previous;
+
+        }
+
+    }
+
 }

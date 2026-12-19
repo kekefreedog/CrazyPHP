@@ -329,7 +329,90 @@ class RuntimeTest extends TestCase {
 
     }
 
+    /**
+     * Test Command Results
+     *
+     * Check lookup, output lines and a failing exit status without invoking Docker.
+     *
+     * @return void
+     */
+    public function testCommandResults():void {
 
+        # Reject an empty lookup
+        $this->assertFalse(Command::exists());
+
+        # Skip an empty command
+        $this->assertNull(Command::exec());
+
+        # Locate the PHP executable
+        $this->assertTrue(Command::exists("php"));
+
+        # Run a deterministic child process
+        $result = Command::exec(escapeshellarg(PHP_BINARY), "-r ".escapeshellarg('echo "first\nsecond\n"; exit(7);'));
+
+        # Keep both output lines
+        $this->assertSame([
+            "first",
+            "second"
+        ], $result["output"]);
+
+        # Keep the exit status
+        $this->assertSame(7, $result["result_code"]);
+
+    }
+
+    /**
+     * Test Local Tool Validation
+     *
+     * Reject missing commands and unsupported project tools before execution.
+     *
+     * @return void
+     */
+    public function testLocalToolValidation():void {
+
+        # Check the versioned CLI image
+        $this->assertSame("crazyphp-cli:php8.5-node22", Runtime::image("8.5"));
+
+        # Require a known project tool
+        $this->expectExceptionMessage("Unsupported project tool");
+
+        # Request an unavailable tool
+        (new Runtime())->command("unlisted");
+
+    }
+
+    /**
+     * Test Occupied Port
+     *
+     * Distinguish an occupied local TCP port from a free one.
+     *
+     * @return void
+     */
+    public function testOccupiedPort():void {
+
+        # Reserve an ephemeral port
+        $listener = stream_socket_server("tcp://127.0.0.1:0");
+
+        # Check listener allocation
+        $this->assertIsResource($listener);
+
+        # Probe the bound socket
+        try{
+
+            # Get the assigned port
+            $port = (int) explode(":", stream_socket_get_name($listener, false))[1];
+
+            # Verify the live listener is detected
+            $this->assertFalse((new Runtime())->isPortAvailable($port));
+
+        }finally{
+
+            # Release the listener
+            fclose($listener);
+
+        }
+
+    }
 
 }
 
@@ -377,41 +460,6 @@ class ProbedRuntime extends Runtime {
 
         # Return the selected probe result
         return $this->status;
-
-    }
-
-    /**
-     * Command Results
-     *
-     * Check lookup, output lines and a failing exit status without invoking Docker.
-     *
-     * @return void
-     */
-    public function testCommandResults():void {
-
-        # Reject an empty lookup
-        $this->assertFalse(Command::exists());
-
-        # Skip an empty command
-        $this->assertNull(Command::exec());
-
-        # Locate the PHP executable
-        $this->assertTrue(Command::exists("php"));
-
-        # Run a deterministic child process
-        $result = Command::exec(escapeshellarg(PHP_BINARY), "-r ".escapeshellarg('echo "first\nsecond\n"; exit(7);'));
-
-        # Keep both output lines
-        $this->assertSame([
-
-            "first",
-
-            "second"
-
-        ], $result["output"]);
-
-        # Keep the exit status
-        $this->assertSame(7, $result["result_code"]);
 
     }
 

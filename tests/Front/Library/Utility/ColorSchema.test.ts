@@ -288,6 +288,56 @@ describe("Front/Library/Utility/ColorSchema", () => {
 
     });
 
+    // Exercise hue conversion on either side of the red boundary
+    it("preserves green and magenta when no softening is requested", () => {
+
+        // Preserve the dominant green component
+        assert.equal(ColorSchema.rgbSoften(0, 255, 0, 0, 1), "0, 255, 0");
+
+        // Wrap the hue when reconstructing magenta
+        assert.equal(ColorSchema.rgbSoften(255, 0, 255, 0, 1), "255, 0, 255");
+
+    });
+
+    // Delay initial theme application when the document is still loading
+    it("applies the selected theme when the DOM becomes ready", async() => {
+
+        // Supply a new document in the loading state
+        const fresh = new JSDOM("<html></html>");
+
+        // Preserve the suite document
+        const previous = document;
+
+        // Isolate this document and its event listener
+        try{
+
+            // Expose the loading document
+            globalThis.document = fresh.window.document;
+
+            // Register the initializer
+            new ColorSchema();
+
+            // Wait for the DOM
+            assert.equal(document.documentElement.hasAttribute("theme"), false);
+
+            // Wait for jsdom to complete parsing
+            await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, {once: true}));
+
+            // Apply the browser preference
+            assert.equal(document.documentElement.getAttribute("theme"), "light");
+
+        }finally{
+
+            // Restore the original document
+            globalThis.document = previous;
+
+            // Dispose the temporary window
+            fresh.window.close();
+
+        }
+
+    });
+
     /** constructor
      ******************************************************
      */

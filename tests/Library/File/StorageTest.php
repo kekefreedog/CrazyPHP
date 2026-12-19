@@ -15,6 +15,16 @@ namespace Tests\Library\File;
 /**
  * Dependencies
  */
+use Ramsey\Uuid\Exception\InvalidUuidStringException;
+use CrazyPHP\Library\System\Uuid;
+use Nyholm\Psr7\ServerRequest;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use CrazyPHP\Library\File\PythonCollection;
+use CrazyPHP\Library\File\Structure;
+use CrazyPHP\Library\File\Header;
+use CrazyPHP\Library\File\Trash;
+use CrazyPHP\Library\File\Edl;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Library\File\MessagePack;
 use CrazyPHP\Exception\CrazyException;
@@ -734,6 +744,550 @@ class StorageTest extends TestCase {
             $_SERVER = $previous;
 
         }
+
+    }
+
+    /**
+     * Test Missing Files
+     *
+     * Verify the distinct defaults for absent paths and unknown document keys.
+     *
+     * @return void
+     */
+    public function testMissingFiles():void {
+
+        # Select a missing file inside the fixture
+        $path = $this->_root."/absent.json";
+
+        # Skip absent paths during concatenation
+        self::assertSame("", File::read($path));
+
+        # Keep document lookup nullable
+        self::assertNull(File::open($path));
+
+        # Require a real file for extension detection
+        self::assertFalse(File::getFileExtension($path));
+
+        # Require an available handler
+        self::assertFalse(File::hasIntance($path));
+
+        # Report absent keys without opening the document
+        self::assertFalse(File::hasKey($path, "key"));
+
+        # Preserve the key lookup sentinel
+        self::assertFalse(File::getKey($path, "key"));
+
+        # Do not treat missing directories as empty directories
+        self::assertFalse(File::isEmpty($path));
+
+        # Skip missing decision lists
+        self::assertNull(Edl::open($path));
+
+        # Allow repeated removal of absent files
+        self::assertTrue(File::remove($path));
+
+    }
+
+    /**
+     * Test Upload Metadata
+     *
+     * Read the actual media type from a data URI and reject a malformed size.
+     *
+     * @return void
+     */
+    public function testUploadMetadata():void {
+
+        # Prepare a small text payload with a misleading declared type
+        $text = "Plain text file\n";
+
+        # Detect the content of the decoded bytes
+        self::assertSame("text/plain", File::getMimeFromBuffer("data:image/png;base64,".base64_encode($text)));
+
+        # Reject numeric strings when checking native upload metadata
+        self::assertFalse(File::isFileArray([
+            "name"        =>  "text.txt",
+            "type"        =>  "text/plain",
+            "tmp_name"    =>  "text.tmp",
+            "error"       =>  UPLOAD_ERR_OK,
+            "size"        =>  (string) strlen($text)
+        ], true));
+
+    }
+
+    /**
+     * Test Custom Document Handler
+     *
+     * Resolve a project alias and open a document without relying on its extension.
+     *
+     * @return void
+     */
+    public function testCustomDocumentHandler():void {
+
+        # Create a JSON document without an extension
+        $path = $this->_root."/settings";
+
+        # Write the document
+        Json::create($path, [
+            "version"    =>  7
+        ]);
+
+        # Convert the absolute path back to a project alias
+        self::assertSame("@app_root/settings", File::pathReverse($path, "app_root"));
+
+        # Choose the JSON reader explicitly
+        self::assertSame(7, File::open("@app_root/settings", Json::class)["version"]);
+
+        # Create a link to the original document
+        self::assertTrue(File::symlink($path, $path.".link"));
+
+        # Require collision protection when replacement is disabled
+        $this->expectException(CrazyException::class);
+
+        # Verify the collision reason
+        $this->expectExceptionMessage("Symlink already exists");
+
+        # Attempt to overwrite the link
+        File::symlink($path, $path.".link", false);
+
+    }
+
+    /**
+     * Test Unsafe Removal
+     *
+     * @return void
+     */
+    public function testUnsafeRemoval():void {
+
+        # Reject traversal before touching any filesystem entry
+        $this->expectException(CrazyException::class);
+
+        # Check the relative path requirement
+        $this->expectExceptionMessage("must be relative to root");
+
+        # Pass an invalid relative path within the fixture
+        File::removeWithin($this->_root, "dir/../settings");
+
+    }
+
+    /**
+     * Test Empty Trash
+     *
+     * Keep an application-specific directory and its contents isolated.
+     *
+     * @return void
+     */
+    public function testEmptyTrash():void {
+
+        # Configure a dedicated project-relative folder
+        Env::set([
+            "trash_path"    =>  "@app_root/trash"
+        ]);
+
+        # Resolve the selected path
+        self::assertSame($this->_root."/trash", Trash::getPath(true));
+
+        # Create the empty directory
+        mkdir(Trash::getPath(true));
+
+        # Check the initial state
+        self::assertTrue(Trash::isEmpty());
+
+        # Store a temporary item
+        File::create(Trash::getPath()."/entry", "sample");
+
+        # Ignore an empty cleanup target
+        File::removeAll("");
+
+        # Confirm the existing item remains
+        self::assertFalse(Trash::isEmpty());
+
+    }
+
+    /**
+     * Test Request Hints
+     *
+     * Verify navigation, referrer, cookie and query fallbacks independently.
+     *
+     * @return void
+     */
+    public function testRequestHints():void {
+
+        # Save the request arrays
+        $previous = [
+            $_SERVER,
+            $_COOKIE,
+            $_GET
+        ];
+
+        try{
+
+            # Start a cross-site navigation without a destination
+            $_SERVER = [
+                "HTTP_SEC_FETCH_MODE"    =>  "navigate",
+                "HTTP_SEC_FETCH_SITE"    =>  "cross-site",
+                "HTTP_HOST"              =>  "local.test",
+                "HTTP_REFERER"           =>  "https://local.test/"
+            ];
+
+            # Remove inherited flags
+            unset($_COOKIE["iframe"], $_GET["iframe"]);
+
+            # Recognize the navigation hint
+            self::assertTrue(Server::isIframe());
+
+            # Keep only the navigation mode
+            unset($_SERVER["HTTP_SEC_FETCH_SITE"]);
+
+            # Check ordinary same-origin navigation
+            self::assertFalse(Server::isIframe());
+
+            # Supply a foreign referrer
+            $_SERVER["HTTP_REFERER"] = "https://remote.test/";
+
+            # Recognize the host mismatch
+            self::assertTrue(Server::isIframe());
+
+            # Return to the local page
+            $_SERVER["HTTP_REFERER"] = "https://local.test/";
+
+            # Set the cookie hint
+            $_COOKIE["iframe"] = "1";
+
+            # Recognize the cookie
+            self::assertTrue(Server::isIframe());
+
+            # Clear the cookie hint
+            unset($_COOKIE["iframe"]);
+
+            # Set the query hint
+            $_GET["iframe"] = "1";
+
+            # Recognize the explicit query value
+            self::assertTrue(Server::isIframe());
+
+        }finally{
+
+            # Restore all request arrays
+            [$_SERVER, $_COOKIE, $_GET] = $previous;
+
+        }
+
+    }
+
+    /**
+     * Test Message Pack Replacement
+     *
+     * Verify full replacement removes obsolete values and rejects invalid input.
+     *
+     * @return void
+     */
+    public function testMessagePackReplacement():void {
+
+        # Create a document with one stale key
+        $path = $this->_root."/data.msgpack";
+
+        # Persist an initial document
+        MessagePack::create($path, [
+            "old"    =>  true
+        ]);
+
+        # Prepare a complete replacement
+        $replacement = [
+            "current"    =>  true
+        ];
+
+        # Bypass merging
+        MessagePack::set($path, $replacement, false, false);
+
+        # Check the persisted data
+        self::assertSame($replacement, MessagePack::open($path));
+
+        # Reject non-binary input
+        self::assertFalse(MessagePack::check([]));
+
+    }
+
+    /**
+     * Test Read-Only Storage
+     *
+     * Exercise write failures independently of the current user's privileges.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testReadOnlyStorage():void {
+
+        # Deny writes at the filesystem boundary
+        require __DIR__."/fixtures/ReadOnly.php";
+
+        # Select a fixture path
+        $target = $this->_root."/settings";
+
+        # Check each document writer
+        foreach([
+            Json::class,
+            Yaml::class
+        ] as $handler){
+
+            try{
+
+                # Attempt a document write
+                $handler::create($target);
+
+                # Require the write failure to surface
+                self::fail("A read-only target must fail");
+
+            }catch(CrazyException $exception){
+
+                # Identify the target in the error
+                self::assertStringContainsString('file "settings"', $exception->getMessage());
+
+            }
+
+        }
+
+        # Binary documents report failed persistence as null
+        self::assertNull(MessagePack::create($target));
+
+        # Check that none of the writers created an empty file
+        self::assertFileDoesNotExist($target);
+
+        # Keep download diagnostics for the caller
+        $errors = [];
+
+        # Read the test file locally without a network request
+        $temp = File::downloadToTmp(__FILE__, "test", $errors);
+
+        try{
+
+            # Identify the failed temporary write
+            self::assertSame("Could not write to the temporary file: ".$temp, $errors[0][0]);
+
+        }finally{
+
+            # Remove the empty file created by tempnam
+            unlink($temp);
+
+        }
+
+        # Reject the root before reading project templates
+        $this->expectException(CrazyException::class);
+
+        # Verify the permission error
+        $this->expectExceptionMessage("isn't writable");
+
+        # Initialize structure creation on a read-only mount
+        new Structure($this->_root);
+
+    }
+
+    /**
+     * Test Removal Failures
+     *
+     * Preserve the target when the underlying filesystem rejects deletion.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testRemovalFailures():void {
+
+        # Prepare a file and an empty directory under the same root
+        $directory = $this->_root."/locked";
+
+        # Prepare a protected directory
+        mkdir($directory);
+
+        # Prepare the file
+        $path = $this->_root."/locked.txt";
+
+        # Write the protected contents
+        file_put_contents($path, "original");
+
+        # Deny removal of the two targets only
+        require __DIR__."/fixtures/ReadOnly.php";
+
+        try{
+
+            # Recursive removal must stop at a failed unlink
+            self::assertFalse(File::remove($this->_root));
+
+            # Test the protected deletion variants
+            foreach([
+                "locked.txt"    =>  fn() => File::removeWithin($this->_root, "locked.txt"),
+                "locked"        =>  fn() => File::removeWithin($this->_root, "locked"),
+                "structure"     =>  fn() => File::removeStructure($this->_root, [
+                    "folders"    =>  [
+                        "locked"    =>  []
+                    ]
+                ])
+            ] as $operation => $remove){
+
+                try{
+
+                    # Attempt the selected operation
+                    $remove();
+
+                    # Require an explicit error
+                    self::fail("Unexpected removal by ".$operation);
+
+                }catch(CrazyException $exception){
+
+                    # Identify the failed target
+                    self::assertStringContainsString("Could not remove", $exception->getMessage());
+
+                }
+
+            }
+
+            # Keep the original file
+            self::assertSame("original", file_get_contents($path));
+
+            # Keep the original directory
+            self::assertDirectoryExists($directory);
+
+        }finally{
+
+            # Remove the protected fixture via native functions
+            unlink($path);
+
+            # Release the directory
+            rmdir($directory);
+
+        }
+
+    }
+
+    /**
+     * Test Comment-Free Formats
+     *
+     * Leave unrecognized or JSON documents free of generated comments.
+     *
+     * @return void
+     */
+    public function testCommentFreeFormats():void {
+
+        # An absent extension has no comment format
+        self::assertSame("", Header::get());
+
+        # JSON must remain parseable
+        self::assertSame("", Header::get("json"));
+
+        # An arbitrary scalar is not a Python collection
+        self::assertNull(PythonCollection::decode("example"));
+
+    }
+
+    /**
+     * Test Portable Message Pack
+     *
+     * Validate the Composer codec against a known byte sequence without gzip.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testPortableMessagePack():void {
+
+        # Simulate the absence of both optional native codecs
+        require __DIR__."/fixtures/PortableCodec.php";
+
+        # Prepare a map with a single integer
+        $data = [
+            "id"    =>  7
+        ];
+
+        # Use the MessagePack map, fixed string and positive integer encodings
+        $encoded = "\x81\xa2id\x07";
+
+        # Confirm interoperability with the expected binary form
+        self::assertSame($encoded, MessagePack::encode($data));
+
+        # Recognize the complete payload
+        self::assertTrue(MessagePack::check($encoded));
+
+        # Reject the truncated map
+        self::assertFalse(MessagePack::check(substr($encoded, 0, -1)));
+
+        # Decode the entire map
+        self::assertSame($data, MessagePack::decode($encoded));
+
+        # Refuse to persist unsupported callbacks
+        self::assertNull(MessagePack::create($this->_root."/callback.msgpack", [
+            "callback"    =>  static fn() => true
+        ]));
+
+        # Keep an encoding failure from leaving a partial file
+        self::assertFileDoesNotExist($this->_root."/callback.msgpack");
+
+        # Reject requests for unavailable decompression
+        self::assertFalse(MessagePack::check($encoded, true));
+
+        # Keep the error explicit on a direct decode
+        $this->expectException(CrazyException::class);
+
+        # Identify the missing function
+        $this->expectExceptionMessage("gzdecode");
+
+        # Attempt to read a compressed document
+        MessagePack::decode($encoded, false, true);
+
+    }
+
+    /**
+     * Test Web Request Path
+     *
+     * Preserve the original query and omit host and fragment in an HTTP runtime.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testWebRequestPath():void {
+
+        # Select a web runtime in the isolated server namespace
+        define("CrazyPHP\\Library\\System\\PHP_SAPI", "fpm-fcgi");
+
+        # Simulate a proxy supplying an absolute URI
+        $_SERVER["REQUEST_URI"] = "https://app.test/form?a=1&b=two%20words#tab";
+
+        # Keep only the route and encoded query
+        self::assertSame("/form?a=1&b=two%20words", Server::getWebRequest());
+
+        # Remove the optional URI
+        unset($_SERVER["REQUEST_URI"]);
+
+        # Default to the site root
+        self::assertSame("/", Server::getWebRequest());
+
+    }
+
+    /**
+     * Test Existing Request ID
+     *
+     * Preserve correlation when a request already has a valid identifier.
+     *
+     * @return void
+     */
+    public function testExistingRequestId():void {
+
+        # Create a unique identifier for this request
+        $id = Uuid::create();
+
+        # Prepare the incoming request
+        $request = new ServerRequest("GET", "/", [
+            Uuid::HEADER    =>  $id
+        ]);
+
+        # Avoid replacing a known request ID
+        self::assertSame($id, Uuid::append($request)->getHeaderLine(Uuid::HEADER));
+
+        # Reject malformed identifiers
+        $this->expectException(InvalidUuidStringException::class);
+
+        # Exercise the strict parser
+        Uuid::isValid("not-a-uuid");
 
     }
 

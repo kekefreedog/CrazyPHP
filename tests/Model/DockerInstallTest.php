@@ -1019,6 +1019,107 @@ class DockerInstallTest extends TestCase {
 
     }
 
+    /**
+     * Test Invalid Public Directory
+     *
+     * Block paths outside the temporary project.
+     *
+     * @return void
+     */
+    public function testInvalidPublicDirectory():void {
+
+        # Choose an invalid document root
+        Config::setValue("App.public", "../web");
+
+        # Check the validation error
+        $this->expectExceptionMessage("App.public must be a relative directory");
+
+        # Check the Docker project
+        (new Install([], $this->_runtime))->runCheck();
+
+    }
+
+    /**
+     * Test Missing Project
+     *
+     * Require application configuration before generating Docker files.
+     *
+     * @return void
+     */
+    public function testMissingProject():void {
+
+        # Remove the project marker
+        unlink($this->_root."/config/App.yml");
+
+        # Check the validation error
+        $this->expectExceptionMessage("Create the project before");
+
+        # Check the Docker project
+        (new Install([], $this->_runtime))->runCheck();
+
+    }
+
+    /**
+     * Test Database Requirements
+     *
+     * Reject unsupported engines and incomplete database settings before creating services.
+     *
+     * @return void
+     */
+    public function testDatabaseRequirements():void {
+
+        # Try invalid database declarations after a disabled engine
+        foreach([
+            "unknown: {host: localhost}"       =>  "Unsupported Docker database",
+            "mysql: {host: localhost}"         =>  "administrator password",
+            "postgresql: {database: [app]}"    =>  "database and default user"
+        ] as $entry => $message){
+
+            # Prepare incomplete service settings
+            file_put_contents(
+                $this->_root."/config/Database.yml",
+                "Database:\n  collection:\n    mongodb: false\n    $entry\n"
+            );
+
+            # Check project validation
+            try{
+
+                # Check the Docker project
+                (new Install([], $this->_runtime))->runCheck();
+
+                # Reject silent acceptance
+                $this->fail("Accepted incomplete service $entry");
+
+            }catch(CrazyException $exception){
+
+                # Check the specific cause
+                $this->assertStringContainsString($message, $exception->getMessage());
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Test Unknown Server
+     *
+     * Reject unsupported server choices before executing Docker.
+     *
+     * @return void
+     */
+    public function testUnknownServer():void {
+
+        # Check the validation error
+        $this->expectExceptionMessage("Invalid Docker type");
+
+        # Select an unknown server
+        new Install([
+            "type"    =>  "unknown"
+        ], $this->_runtime);
+
+    }
+
 }
 
 /**

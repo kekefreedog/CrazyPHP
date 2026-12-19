@@ -1620,3 +1620,112 @@ it("uploads form data and keeps the browser-generated boundary", async() => {
     assert.equal((await request.formData()).get("count"), "0");
 
 });
+
+// Use server-supplied state and reject ambiguous routes before navigation
+it("retains route state and rejects a missing page", async() => {
+
+    // Keep navigation local
+    const send = mock.method(globalThis, "fetch", async() => Response.json({results: []}));
+
+    // Include the state in the resolution response
+    send.mock.mockImplementationOnce(async() => Response.json({
+        results: [{path: "/jobs", state: {jobs: [17]}}],
+    }));
+
+    // Resolve the page URL
+    const route = await Page.loadUrl({name: "Jobs"});
+
+    // Keep state from the route
+    assert.deepEqual(route.state, {jobs: [17]});
+
+    // Prevent redundant state loading
+    assert.equal(route.status?.hasState, true);
+
+    // Report the requested name for missing pages
+    await assert.rejects(Page.loadUrl({name: "Absent"}), /No page corresponding to "Absent"/);
+
+});
+
+// Propagate errors thrown while the browser is inserting a script
+it("rejects a script when the browser refuses insertion", async() => {
+
+    // Load the standalone script utility
+    const Script = (await import("../../../../src/Front/Library/Loader/Script")).default;
+
+    // Supply the active build
+    Object.assign(window.Crazyobject, {getHash: () => "rev"});
+
+    // Simulate the failure before a load event can fire
+    mock.method(document.body, "appendChild", () => {
+
+        // Report the same error to either script implementation
+        throw new window.DOMException("Insertion failed", "HierarchyRequestError");
+
+    });
+
+    // Surface the original error to component callers
+    await assert.rejects(Script.load("/widget.js"), /Insertion failed/);
+
+    // Surface the original error to page callers
+    await assert.rejects(Crazypage.loadAction("Jobs"), /Insertion failed/);
+
+});
+
+// Keep post-render work pending while the document is still loading
+it("starts the page hooks in order when the DOM becomes ready", async() => {
+
+    // Override the read-only browser state during the fixture
+    Object.defineProperty(document, "readyState", {configurable: true, value: "loading"});
+
+    // Stub the stages unrelated to document readiness
+    for(const stage of [
+        "loadPageDetail", "loadPreAction", "loadPageCacheManager", "loadScript", "loadUrl", "openNewTab",
+        "loadPageState", "updateUrl", "updateTitle", "cleanPotentialExisitingPartials", "loadStyle",
+        "loadContent", "registerInHistory",
+    ] as const)
+
+        // Preserve the current navigation options
+        mock.method(Page, stage, async(options:LoaderPageOptions) => options);
+
+    // Record the order of post-render actions
+    const observed:string[] = [];
+
+    // Specify the expected initialization sequence
+    const stages = ["applyColorSchema", "scanPartials", "loadOnReadyScript", "loadPostAction", "setCurrentPage"] as const;
+
+    // Observe the real promise chain
+    for(const stage of stages)
+
+        // Track the current step
+        mock.method(Page, stage, async(options:LoaderPageOptions) => {
+
+            // Carry forward the page options
+            const result = options;
+
+            // Record the stage
+            observed.push(stage);
+
+            // Return the same page
+            return result;
+
+        });
+
+    // Begin loading
+    new Page({name: "Jobs"});
+
+    // Let the pre-render queue drain
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Do not mount against an incomplete DOM
+    assert.deepEqual(observed, []);
+
+    // Complete parsing
+    document.dispatchEvent(new window.Event("DOMContentLoaded"));
+
+    // Flush the remaining stages
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Preserve hook order
+    assert.deepEqual(observed, stages);
+
+});

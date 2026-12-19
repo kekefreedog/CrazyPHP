@@ -261,3 +261,23 @@ describe("Front/Library/stateStore", () => {
     });
 
 });
+
+// Compare dates by instant across independent state snapshots
+it("distinguishes timestamps from plain state objects", async() => {
+
+    // Load the same equality operation used by the store
+    const {equal} = await import("../../../src/Front/Library/stateValues");
+
+    // Use a fixed UTC instant
+    const instant = new Date("2026-03-01T10:00:00Z");
+
+    // Recognize an equal instant with a different offset
+    assert.ok(equal(instant, new Date("2026-03-01T11:00:00+01:00")));
+
+    // Preserve a one millisecond difference
+    assert.equal(equal(instant, new Date(instant.getTime() + 1)), false);
+
+    // Do not consider an empty object a date
+    assert.equal(equal({}, instant), false);
+
+});

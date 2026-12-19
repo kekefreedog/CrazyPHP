@@ -552,4 +552,72 @@ class HandlebarsTest extends TestCase {
 
     }
 
+    /**
+     * Test Helper Preset Fallback
+     *
+     * Combine framework and application helpers when using the default preset.
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testHelperPresetFallback():void {
+
+        # Register an application helper collection
+        $this->assertTrue(class_alias(self::class, Handlebars::APP_HELPERS));
+
+        # Use the default preset through an empty override
+        $templates = new Handlebars([
+            "template"    =>  []
+        ]);
+
+        # Check the legacy flag interface
+        $this->assertNull($templates->getFlags());
+
+        # Check empty template validation
+        $this->assertFalse(Handlebars::isValid(""));
+
+        # Prepare a temporary template
+        $path = tempnam(sys_get_temp_dir(), "crazy-template-");
+
+        # Compile using both helper collections
+        try{
+
+            # Write a template invoking both helpers
+            file_put_contents($path, "{{fixture name}} {{uppercase name}}");
+
+            # Load the template
+            $templates->load($path);
+
+            # Verify both calls
+            $this->assertSame("5 ALPHA", $templates->render([
+                "name"    =>  "alpha"
+            ]));
+
+        }finally{
+
+            # Remove the temporary template
+            unlink($path);
+
+        }
+
+    }
+
+    /**
+     * List Application Helpers
+     *
+     * @return array Template name mapped to the fixture callback
+     */
+    public static function listArray():array {
+
+        # Provide a deterministic local helper
+        $result = [
+            "fixture"    =>  Helpers::class."::length"
+        ];
+
+        # Return result
+        return $result;
+
+    }
+
 }

@@ -254,3 +254,34 @@ describe("Form persistence", () => {
     });
 
 });
+
+// Preserve current values when browser storage becomes unavailable
+it("allows edits when a saved draft cannot be read", async(context) => {
+
+    // Prepare the named controls
+    const current = form();
+
+    // Keep an unsaved edit
+    field(current, "name").value = "Local draft";
+
+    // Model an unavailable local storage backend
+    const read = context.mock.method(dom.window.Storage.prototype, "getItem", () => {
+
+        // Report the browser error
+        throw new dom.window.DOMException("Storage denied", "SecurityError");
+
+    });
+
+    // Open the scoped draft
+    const persistence = new Persistence(current, {scope: "unavailable"});
+
+    // Continue when the cache rejects the read
+    await persistence.restore(new dom.window.AbortController().signal);
+
+    // Check that the backend was consulted
+    assert.ok(read.mock.callCount());
+
+    // Keep the edit intact
+    assert.equal(field(current, "name").value, "Local draft");
+
+});

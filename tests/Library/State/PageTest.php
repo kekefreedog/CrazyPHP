@@ -613,4 +613,77 @@ class PageTest extends TestCase{
 
     }
 
+    /**
+     * Test Default Error State
+     *
+     * Load default status details when no custom error payload is supplied.
+     *
+     * @return void
+     */
+    public function testDefaultErrorState():void {
+
+        # Prepare a plain page
+        $page = new Page();
+
+        # Use the default error definition
+        $data = $page->setStatusCode(404)->render();
+
+        # Check status propagation
+        $this->assertSame(404, $data["errors"][0]["code"]);
+
+    }
+
+    /**
+     * Test Config Selection
+     *
+     * Support boolean and explicit configuration selection in rendered state.
+     *
+     * @return void
+     */
+    public function testConfigSelection():void {
+
+        # Resolve the default page selection
+        $page = new Page([
+            "config"    =>  true
+        ]);
+
+        # Resolve the default API selection
+        $api = new Api([
+            "config"    =>  true
+        ]);
+
+        # Compare default selections
+        $this->assertSame($page->render()["_config"], $api->render()["_config"]);
+
+        # Select a single section by list
+        $specific = new Api([
+            "config"    =>  [
+                "Middleware"
+            ]
+        ]);
+
+        # Check only the requested section
+        $this->assertSame(Config::get(static::INPUT["config"]), $specific->render()["_config"]);
+
+    }
+
+    /**
+     * Test Named And Anonymous Results
+     *
+     * Read a result map without specifying an entity.
+     *
+     * @return void
+     */
+    public function testNamedAndAnonymousResults():void {
+
+        # Supply an anonymous result
+        $page = (new Page())->pushResults([
+            "total"    =>  7
+        ]);
+
+        # Read the named value
+        $this->assertSame(7, $page->getResults("total"));
+
+    }
+
 }

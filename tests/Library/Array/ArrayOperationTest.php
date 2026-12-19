@@ -662,4 +662,31 @@ class ArrayOperationTest extends TestCase {
 
     }
 
+    /**
+     * Test Exclusive Range
+     *
+     * Exclude both endpoints and retain the original outer row keys.
+     *
+     * @return void
+     */
+    public function testExclusiveRange():void {
+
+        # Create ordered samples
+        $rows = array_map(static fn(int $id):array => [
+            "id"    =>  $id
+        ], range(1, 4));
+
+        # Filter out the closed interval
+        $filtered = ArrayOperation::filter($rows, [
+            "id"    =>  "![2:3]"
+        ]);
+
+        # Check both retained rows
+        $this->assertSame([
+            0    =>  $rows[0],
+            3    =>  $rows[3]
+        ], $filtered);
+
+    }
+
 }

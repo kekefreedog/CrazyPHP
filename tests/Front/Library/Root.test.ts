@@ -368,3 +368,29 @@ it("retains a selected option across moves and applies a changed implicit defaul
     assert.equal(select.value, "B");
 
 });
+
+// Reconcile inert markup without replacing the mounted template
+it("updates template fragments and preserves the application root", () => {
+
+    // Check the framework root identifier
+    assert.equal(Root.getId(), "crazy-root");
+
+    // Mount a reusable template
+    const root = render('<template id="row"><span>Old</span></template>');
+
+    // Keep a reference to the original template
+    const template = root.querySelector("template")!;
+
+    // Update the text and insert a sibling inside the fragment
+    render('<template id="row"><span>New</span><em>!</em></template>');
+
+    // Reuse the template node
+    assert.equal(Root.getEl().querySelector("template"), template);
+
+    // Check the inert content
+    assert.equal(template.content.textContent, "New!");
+
+    // Keep the template children outside the rendered tree
+    assert.equal(root.querySelector("span"), null);
+
+});
