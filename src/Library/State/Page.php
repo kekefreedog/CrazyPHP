@@ -352,8 +352,8 @@ class Page {
                         # Get value
                         $value = $_GET["filters"][$result["id"]][$name."[]"] ?? $_GET["filters"][$result["id"]][$name] ?? null;
 
-                        # Check value
-                        if($value){
+                        # Keep explicit zero filters when rebuilding the page from the query
+                        if($value || $value === "0" || $value === 0){
 
                             # Set values
                             $result["values"][$name] = $form->processItem($value, $item);
