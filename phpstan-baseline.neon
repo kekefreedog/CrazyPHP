@@ -363,12 +363,6 @@ parameters:
 			path: src/Library/Database/Driver/Mariadb.php
 
 		-
-			message: '#^Variable \$value in empty\(\) is never defined\.$#'
-			identifier: empty.variable
-			count: 2
-			path: src/Library/Database/Driver/Mariadb.php
-
-		-
 			message: '#^Undefined variable\: \$options$#'
 			identifier: variable.undefined
 			count: 1
@@ -384,12 +378,6 @@ parameters:
 			message: '#^Variable \$options in empty\(\) is never defined\.$#'
 			identifier: empty.variable
 			count: 1
-			path: src/Library/Database/Driver/Mysql.php
-
-		-
-			message: '#^Variable \$value in empty\(\) is never defined\.$#'
-			identifier: empty.variable
-			count: 2
 			path: src/Library/Database/Driver/Mysql.php
 
 		-

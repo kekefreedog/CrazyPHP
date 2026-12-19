@@ -15,6 +15,7 @@ namespace Tests\Library\Database;
 /**
  * Dependances
  */
+use CrazyPHP\Library\Database\Singleton\MariadbConnection;
 use CrazyPHP\Driver\Model\Mariadb as MariadbModel;
 use PHPUnit\Framework\Attributes\DataProvider;
 use CrazyPHP\Library\Database\Driver\Mariadb;
@@ -487,6 +488,229 @@ class SqlFilterIntegrationTest extends TestCase {
                 "<>id"    =>  "Router@name) OR 1=1 -- :x"
             ]
         ]);
+
+    }
+
+    /**
+     * Test Single Record Reads
+     *
+     * Verify matching, empty results and descending ID order on real rows.
+     *
+     * @param class-string<Mariadb|Mysql> $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testSingleRecordReads(string $class):void {
+
+        # Use the disposable database
+        $driver = $this->_driver($class);
+
+        # Select one matching ID
+        $row = $driver->findOne("Fixture", $this->_database, [
+            "filters"    =>  [
+                "id"    =>  2
+            ]
+        ]);
+
+        # Verify the actual stored value
+        $this->assertSame("Beta", $row["name"] ?? null);
+
+        # Use the default database and select the greatest qualifying ID
+        $last = $driver->findLastOne("Fixture", "", [
+            "filters"    =>  [
+                "score"    =>  "<30"
+            ]
+        ]);
+
+        # Keep the filter when applying descending order
+        $this->assertSame(2, $last["id"]);
+
+        # Read the newest row without a filter
+        $this->assertSame(3, $driver->findLastOne("Fixture", $this->_database)["id"]);
+
+        # Preserve the nullable return contract for absent records
+        $this->assertNull($driver->findOne("Fixture", "", [
+            "filters"    =>  [
+                "id"    =>  999
+            ]
+        ]));
+
+        # Reject malformed filters instead of returning an unrelated row
+        $this->expectException(CrazyException::class);
+
+        # Send an invalid filter representation
+        $driver->findLastOne("Fixture", "", [
+            "filters"    =>  "bad"
+        ]);
+
+    }
+
+    /**
+     * Test Audit History
+     *
+     * Capture every row transition exactly once even after repeated setup.
+     *
+     * @param class-string<Mariadb|Mysql> $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testAuditHistory(string $class):void {
+
+        # Save the shared connection map before binding the temporary database
+        $instances = (new ReflectionClass(MariadbConnection::class))->getProperty("_instances");
+
+        # Preserve existing connections
+        $saved = $instances->getValue();
+
+        # Use only the temporary connection during the test
+        try{
+
+            # Bind the driver to the same database used by the fixture
+            $instances->setValue(null, [
+                $this->_client
+            ]);
+
+            # Register a single trigger first
+            $class::createAuditTable("Fixture", "name", "INSERT");
+
+            # Add the remaining triggers while keeping the existing one
+            $class::createAuditTable([
+                "Fixture"
+            ], [
+                "name"
+            ]);
+
+            # Insert a row after the triggers are active
+            $this->_client->exec("INSERT INTO Fixture (id, name) VALUES (9, 'Draft')");
+
+            # Record an edit
+            $this->_client->exec("UPDATE Fixture SET name = 'Approved' WHERE id = 9");
+
+            # Remove that one row
+            $this->_client->exec("DELETE FROM Fixture WHERE id = 9");
+
+            # Read the JSON snapshots as text through the database
+            $history = $this->_client
+                ->query("SELECT operation_type, JSON_VALUE(old_data, '$.name'), JSON_VALUE(new_data, '$.name') FROM Audit_log ORDER BY id")
+                ->fetchAll(PDO::FETCH_NUM)
+            ;
+
+            # Require exactly one correctly ordered record per operation
+            $this->assertSame([
+                [
+                    "INSERT",
+                    null,
+                    "Draft"
+                ],
+                [
+                    "UPDATE",
+                    "Draft",
+                    "Approved"
+                ],
+                [
+                    "DELETE",
+                    "Approved",
+                    null
+                ]
+            ], $history);
+
+        }finally{
+
+            # Restore the connection map before dropping the temporary database
+            $instances->setValue(null, $saved);
+
+        }
+
+    }
+
+    /**
+     * Test Failed Statements
+     *
+     * Report duplicate and stale schema errors while keeping the fixture intact.
+     *
+     * @param class-string<Mariadb|Mysql> $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testFailedStatements(string $class):void {
+
+        # Use the same transaction context as the fixture
+        $driver = $this->_driver($class);
+
+        # Keep implicit table creation disabled by default
+        $this->assertNull($driver->insertToTable("Missing", [
+            "id"    =>  1
+        ]));
+
+        # Verify the schema is unchanged
+        $this->assertFalse($driver->hasTable("Missing"));
+
+        # Exercise failures using a duplicate key and absent schema objects
+        $operations = [
+            "insert"    =>  fn() => $driver->insertToTable("Fixture", [
+                "id"      =>  1,
+                "name"    =>  "Duplicate"
+            ]),
+            "update"    =>  fn() => $driver->updateOneToTable("Fixture", [
+                "missing_column"    =>  "Changed"
+            ], 1),
+            "delete"    =>  fn() => $driver->deleteOneToCollection("Missing", 1),
+            "read"      =>  fn() => $driver->findOne("Missing", ""),
+            "create"    =>  fn() => $driver->createTable("Fixture", [
+                [
+                    "name"    =>  "id",
+                    "type"    =>  "INT"
+                ]
+            ], true)
+        ];
+
+        # Require meaningful errors for every operation
+        foreach($operations as $name => $operation){
+
+            # Capture only the driver's public exception
+            try{
+
+                # Execute the invalid statement
+                $operation();
+
+                # Require the database error
+                $this->fail("Expected a failed ".$name." operation");
+
+            }catch(CrazyException $exception){
+
+                # Preserve the database failure as a server error
+                $this->assertSame(500, $exception->getCode(), $name);
+
+                # Include diagnostic information from the driver
+                $this->assertStringContainsString("SQLSTATE", $exception->getMessage(), $name);
+
+            }
+
+        }
+
+        # Check that all original data survived
+        $this->assertSame([
+            "Alpha",
+            "Beta",
+            "Gamma"
+        ], array_column($driver->find("Fixture", "", [
+            "sort"    =>  "asc"
+        ]), "name"));
 
     }
 
