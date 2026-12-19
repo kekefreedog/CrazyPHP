@@ -16,7 +16,8 @@ mkdir "$work/assets" "$project"
 # Keep the release archive independent of ignored files and dependency resolution.
 git -C "$root" archive --format=tar --prefix=crazyphp/ "$commit" > "$work/source.tar"
 test "$(git get-tar-commit-id < "$work/source.tar")" = "$commit"
-tar -xf "$work/source.tar" -C "$project" --strip-components=1 crazyphp/composer.json crazyphp/package.json
+tar -xf "$work/source.tar" -C "$project" --strip-components=1 \
+    crazyphp/composer.json crazyphp/package.json crazyphp/package-lock.json
 
 # Check the archived manifests before resolving dependencies or signing anything.
 # Untagged previews still require identical Composer and npm versions.
@@ -43,11 +44,15 @@ composer global require cyclonedx/cyclonedx-php-composer:7.0.0 \
     composer CycloneDX:make-sbom --no-interaction --no-scripts --omit=dev --validate \
         --spec-version=1.5 --output-format=JSON --output-file="$work/assets/composer.cdx.json"
 
-    # Resolve only the runtime npm graph, including required peers and optional packages.
-    jq 'del(.devDependencies)' package.json > runtime.json
-    mv runtime.json package.json
-    npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-    npm sbom --package-lock-only --sbom-type=library --sbom-format=cyclonedx > "$work/assets/npm.cdx.json"
+    # Keep optional packages for every platform when excluding development tools.
+    mkdir -p "$work/runtime/crazyphp"
+    jq 'del(.devDependencies)' package.json > "$work/runtime/crazyphp/package.json"
+    jq 'del(.packages[""].devDependencies) | .packages |= with_entries(select(.value.dev != true))' \
+        package-lock.json > "$work/runtime/crazyphp/package-lock.json"
+    (
+        cd "$work/runtime/crazyphp"
+        npm sbom --offline --package-lock-only --sbom-type=library --sbom-format=cyclonedx > "$work/assets/npm.cdx.json"
+    )
 
     # Compare every resolved runtime package and version with the generated reports.
     for ecosystem in composer npm; do
