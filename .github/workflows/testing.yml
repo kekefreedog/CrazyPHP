@@ -64,18 +64,25 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  # Keep OIDC access separate from dependency installation and test execution.
-  codecov:
-    name: Publish coverage to Codecov
-    needs:
-      - phpunit
-      - front
+  # Run the existing creation scenario only for commits eligible for Codecov.
+  project-coverage:
     if: >-
       github.repository == 'kekefreedog/CrazyPHP' &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.user.login != 'dependabot[bot]'))
+    uses: ./.github/workflows/e2e.yml
+    with:
+      creation_only: true
+
+  # A skipped or failed project-coverage job also skips this upload.
+  codecov:
+    name: Publish coverage to Codecov
+    needs:
+      - phpunit
+      - front
+      - project-coverage
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -96,15 +103,21 @@ jobs:
         with:
           name: frontend-coverage
           path: .cache/coverage
-      - name: Require both reports before uploading
+      - name: Download the project creation Clover report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-coverage
+          path: .cache/coverage
+      - name: Require all three reports before uploading
         run: |
           test -s .cache/coverage/php/clover.xml
           test -s .cache/coverage/front.info
-      - name: Upload both reports together
+          test -s .cache/coverage/e2e.xml
+      - name: Upload the three reports together
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
-          files: .cache/coverage/php/clover.xml,.cache/coverage/front.info
+          files: .cache/coverage/php/clover.xml,.cache/coverage/front.info,.cache/coverage/e2e.xml
           disable_search: true
           disable_telem: true
           plugins: noop
