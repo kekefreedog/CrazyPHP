@@ -881,3 +881,204 @@ it("edits repeated query parameters while preserving unrelated values", () => {
     assert.equal(window.location.href, "https://toolkit.test/reports");
 
 });
+
+// Render a registered partial in every placeholder and run its hooks once.
+it("mounts repeated placeholders before the partial script and post action", async() => {
+
+    // Track the order as seen by application code
+    const events:string[] = [];
+
+    // Supply two independent targets for the same template
+    document.body.innerHTML = '<div class="slot"></div><div class="slot"></div>';
+
+    // Register the template and its browser script
+    class Summary {
+
+        // Render the state passed to the loader
+        static html = (state:{count:number}) => "<strong>" + state.count + "</strong>";
+
+        // Check the mounted document when the script starts
+        constructor(){
+
+            // Capture the number of replacements visible to the script
+            events.push("mounted " + document.querySelectorAll("strong").length);
+
+        }
+
+    }
+
+    // Resolve only the requested partial
+    Object.assign(window.Crazyobject, {partials: {get: (name:string) => name === "Summary" ? Summary : null}});
+
+    // Keep existing state during the full load
+    const options:LoaderPartialOptions = {
+        name: "Summary",
+        domTarget: ".slot",
+        status: {hasState: true},
+        state: {count: 3},
+        preAction: value => (events.push("before"), value),
+        postAction: value => (events.push("after"), value),
+    };
+
+    // Exercise the full sequence
+    await new Partial(options);
+
+    // Preserve the supplied state in both rendered instances
+    assert.deepEqual(Array.from(document.querySelectorAll("strong"), element => element.textContent), ["3", "3"]);
+
+    // Keep the mounted instance available for cleanup
+    assert.ok(options.scriptRunning instanceof Summary);
+
+    // Skip repeated actions after mounting
+    await Partial.loadPreAction(options);
+
+    // Avoid trying to replace the old slots again
+    await Partial.pushToDomEl(options);
+
+    // Avoid a duplicate completion callback
+    await Partial.loadPostAction(options);
+
+    // Verify the visible lifecycle
+    assert.deepEqual(events, ["before", "mounted 2", "after"]);
+
+});
+
+// Keep the existing document intact when a partial cannot be mounted.
+it("rejects a missing partial destination and ignores an unregistered component", async() => {
+
+    // Attempt to replace a missing slot
+    await assert.rejects(Partial.pushToDomEl({domTarget: ".absent", content: () => "<b>Missing</b>"}), /absent/);
+
+    // Supply an empty registry
+    Object.assign(window.Crazyobject, {partials: {get: () => null}});
+
+    // Load the unregistered entry
+    const options:LoaderPartialOptions = {name: "Absent", domTarget: "#crazy-root"};
+
+    // Complete without running any script
+    await new Partial(options);
+
+    // Preserve the placeholder
+    assert.equal(document.getElementById("crazy-root")?.textContent, "Loading");
+
+    // Report registration and mount status separately from completion
+    assert.equal(options.status?.scriptRegistered, false);
+
+    // No browser script should be started
+    assert.equal(options.scriptRunning, undefined);
+
+});
+
+// Exercise the lifecycle beyond URL resolution and authentication.
+it("applies page metadata, mounts scripts and registers a replayable history entry", async(context) => {
+
+    // Collect application lifecycle notifications
+    const events:string[] = [];
+
+    // Track the old component separately from the incoming one
+    const destroy = mock.fn();
+
+    // Record the mounted page and history snapshot
+    const current = mock.fn();
+
+    // Capture history registrations
+    const register = mock.fn();
+
+    // Provide the application services used during the transition
+    Object.assign(window.Crazyobject, {
+        currentPage: {get: () => ({partials: [{scriptRunning: {onDestroy: destroy}}]}), set: current},
+        partials: {scan: () => ({summary: {callable: class Summary {}}})},
+        historyPage: {register},
+    });
+
+    // Restore global hooks after this navigation
+    context.after(() => {
+
+        // Clear the pre-action
+        Page.setGlobalPreAction(null);
+
+        // Clear the completion hook
+        Page.setGlobalPostAction(null);
+
+    });
+
+    // Observe the application hooks
+    Page.setGlobalPreAction(value => (events.push("global before"), value));
+
+    // Observe completion
+    Page.setGlobalPostAction(value => (events.push("global after"), value));
+
+    // Supply the page title from the store
+    State.set().page("Reports", {_ui: {title: "Annual reports"}});
+
+    // Prepare the page definition
+    const options:LoaderPageOptions = {
+        name: "Reports",
+        url: new URL("https://toolkit.test/reports"),
+        style: ".reports { display: block }",
+        scriptLoaded: class Reports {},
+        preAction: value => (events.push("before"), value),
+        postAction: value => (events.push("after"), value),
+    };
+
+    // Process the outgoing page
+    await Page.loadPreAction(options);
+
+    // Release active components
+    await Page.cleanPotentialExisitingPartials(options);
+
+    // Verify teardown
+    assert.equal(destroy.mock.callCount(), 1);
+
+    // Update the visible page metadata
+    await Page.updateTitle(options);
+
+    // Use the state title
+    assert.equal(document.title, "Annual reports");
+
+    // Apply the page stylesheet
+    await Page.loadStyle(options);
+
+    // Re-entry should not add another stylesheet
+    await Page.loadStyle(options);
+
+    // Keep the stylesheet unique
+    assert.equal(document.querySelectorAll("#style-Reports").length, 1);
+
+    // Discover the partials
+    await Page.scanPartials(options);
+
+    // Start the registered component
+    assert.ok(options.partials?.summary.scriptRunning);
+
+    // Create the page script and mark it as current
+    await Page.loadOnReadyScript(options);
+
+    // Publish the mounted page
+    await Page.setCurrentPage(options);
+
+    // Verify the active instance
+    assert.equal(current.mock.calls[0].arguments[0], options);
+
+    // Complete the transition
+    await Page.loadPostAction(options);
+
+    // Verify global hooks run before page-specific hooks
+    assert.deepEqual(events, ["global before", "before", "global after", "after"]);
+
+    // Record the destination for a future visit
+    await Page.registerInHistory(options);
+
+    // Verify the replay entry
+    const entry = register.mock.calls[0].arguments[0];
+
+    // Preserve the complete address
+    assert.equal(entry.href, "https://toolkit.test/reports");
+
+    // Re-run the script on replay
+    assert.equal(entry.loader.status.onReadyExecuted, false);
+
+    // Keep the original page data
+    assert.deepEqual(entry.state, State.get().page("Reports"));
+
+});
