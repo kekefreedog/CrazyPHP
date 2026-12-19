@@ -312,14 +312,14 @@ class Package{
 
     
     /**
-     * Read value in package.json
+     * Update values in the npm manifest.
      *
-     * @param array $values Values to update on composer.json
-     * @param bool $createIfNotExists create parameter if doesn't exists
-     * @param string $file File composer.json
+     * @param array $values Values to update
+     * @param bool $createIfNotExists Create missing parameters
+     * @param string $file Target manifest
      * @return array
      */
-    public static function update(array $values = [], bool $createIfNotExists = false, string $file = "composer.json"):array{
+    public static function update(array $values = [], bool $createIfNotExists = false, string $file = "package.json"):array{
 
         # Check parameter in path
         if(array_key_exists($file, self::PATH))
@@ -703,14 +703,7 @@ class Package{
             : "dependencies"
         ;
 
-        # Set package in package.json
-        static::update([
-            "devDependencies"    =>  [
-
-            ]
-        ]);
-
-        # Set value in package.json
+        # Create the selected dependency group directly in package.json
         static::setValue("$parent.$key", $value);
 
     }
@@ -757,9 +750,12 @@ class Package{
                         # Continie
                         continue; 
 
-                    # Push into result 
+                    # Strip only installation directories and retain scoped names
+                    $packageName = preg_replace('~^(?:.*/)?node_modules/~', '', $name);
+
+                    # Push into result
                     $dependencies[] = [
-                        'name'           =>  ltrim($name, 'node_modules/'),
+                        'name'           =>  $packageName,
                         'version'        =>  $data['version'] ?? '',
                         'description'    =>  $data['description'] ?? '',
                         'url'            =>  isset($data['funding']['url']) ? str_replace([
