@@ -4365,3 +4365,173 @@ it("notifies date listeners only for a complete range and closes on an outside c
     assert.equal(picker.visible, false);
 
 });
+
+// Apply saved dependent choices at both remote request boundaries
+for(const type of ["Radio", "Select"]){
+
+    // Exercise the real Tom Select instance and local response parsing
+    it("restores dependent " + type + " records on preload and search", async(context) => {
+
+        // Select the public handler
+        const Field = type === "Radio"
+            ? (await import("../../../../src/Front/Library/Utility/Form/Radio")).default
+            : (await import("../../../../src/Front/Library/Utility/Form/Select")).default;
+
+        // Bind the field to a filter
+        const field = new Field({filter: true});
+
+        // Mount the parent and the dependent field
+        const form = document.createElement("form");
+
+        // Supply a parent value for dependency checks
+        form.innerHTML = '<input name="department" value="art"><select id="member" name="member" data-depends="department"></select><div class="progress" data-select-id="member"></div>';
+
+        // Supply an attached control for widget initialization
+        document.body.append(form);
+
+        // Access the field and the registered loader
+        const input = form.querySelector("select") as HTMLSelectElement & {tomselect:TomSelect};
+
+        // Release listeners after each case
+        context.after(() => input.tomselect?.destroy());
+
+        // Include nested response data and query parameters in both loads
+        input.dataset.selectRemote = JSON.stringify({
+            url: "/members?active=true", label: "name", value: "id", dataKey: "list.rows", search: ["name"],
+        });
+
+        // Prepare the saved record
+        input.dataset.dependsValue = JSON.stringify({value: "2", valuesID: "previous"});
+
+        // Prepare two choices
+        const rows = [{id: "1", name: "First"}, {id: "2", name: "Second"}];
+
+        // Simulate the application response locally
+        const send = context.mock.method(globalThis, "fetch", async() => Response.json({results: {list: {rows}}}));
+
+        // Restore the dependent selection from the initial response
+        await field.init(input, form, {processQueryParams: query => query});
+
+        // The select handler resolves before its preload callback
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Read the stored option
+        assert.equal(input.value, "2");
+
+        // Keep the bound record id
+        assert.equal(input.getAttribute("value_id"), "previous");
+
+        // Simulate searching again after the parent has changed
+        const search = async():Promise<void> => {
+
+            // Wait for the widget callback
+            const options = await new Promise(resolve => input.tomselect.settings.load!.call(input.tomselect, "member", resolve));
+
+            // Read only rows from the configured response path
+            assert.deepEqual(options, rows);
+
+            // Allow the selection replay and progress cleanup to settle
+            await new Promise(resolve => setImmediate(resolve));
+
+        };
+
+        // Make room for a different saved value
+        input.tomselect.clear(true);
+
+        // Choose another record
+        input.dataset.dependsValue = JSON.stringify({value: "1", valuesID: "next"});
+
+        // Resolve the dependent record after a search
+        await search();
+
+        // Restore the new selection
+        assert.equal(input.value, "1");
+
+        // Simulate a queued edit before a subsequent response
+        input.dataset.selectValueToSet = JSON.stringify({value: "2", valuesID: "edited"});
+
+        // Replay the queued change
+        await search();
+
+        // Let the pending edit take precedence
+        assert.equal(input.value, "2");
+
+        // Consume the queued value
+        assert.equal(input.dataset.selectValueToSet, undefined);
+
+        // Issue one preload and two searches
+        assert.equal(send.mock.callCount(), 3);
+
+    });
+
+}
+
+// Evaluate dependency state again on each checkbox edit
+it("unlocks a dependent input only after its checkbox is checked", async() => {
+
+    // Prepare the dependent pair
+    const {element, instance} = create('<input type="checkbox" name="enabled"><input name="details" data-depends="enabled">');
+
+    // Await the first dependency check
+    await instance.ready;
+
+    // Locate the controls
+    const [enabled, details] = Array.from(element.querySelectorAll("input"));
+
+    // Block the dependent field
+    assert.equal(details.disabled, true);
+
+    // Check the parent
+    enabled.click();
+
+    // Enable editing
+    assert.equal(details.disabled, false);
+
+    // Clear the parent
+    enabled.click();
+
+    // Block the field again
+    assert.equal(details.disabled, true);
+
+});
+
+// Reset grouped defaults through their mounted selection widgets
+it("restores radio defaults separately for single and repeated field names", async(context) => {
+
+    // Prepare groups that expose scalar and list defaults
+    const {element, instance} = create(
+        '<div data-radio-name="layout"><input type="radio" name="layout" value="grid" default><input type="radio" name="layout" value="list"></div>' +
+        '<div data-radio-name="tags"><input type="radio" name="tags[]" value="news" default><input type="radio" name="tags[]" value="docs" default></div>'
+    );
+
+    // Wait for the controls
+    await instance.ready;
+
+    // Locate the groups
+    const [layout, , first, second] = Array.from(element.querySelectorAll("input"));
+
+    // Record the values passed to the selection widgets
+    const single = context.mock.fn();
+
+    // Observe the list independently
+    const multiple = context.mock.fn();
+
+    // Model the enhanced single selection
+    Object.assign(layout, {tomselect: {setValue: single}});
+
+    // Model the enhanced group
+    for(const input of [first, second])
+
+        // Route each selection to the widget
+        Object.assign(input, {tomselect: {setValue: multiple}});
+
+    // Restore the authored defaults
+    instance.resetValue();
+
+    // Send a scalar to the ordinary control
+    assert.deepEqual(single.mock.calls[0].arguments, ["grid"]);
+
+    // Preserve both values for the repeated field
+    assert.deepEqual(multiple.mock.calls[0].arguments, [["news", "docs"]]);
+
+});

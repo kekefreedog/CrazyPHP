@@ -365,11 +365,15 @@ executed inside containers and JavaScript executed by the generated app.
 
 ### Coverage on Codecov
 
-After the tests pass, a separate job uses GitHub OIDC to send all three
+The full PHP 8.3 suite runs with SQL integration tests. A second job runs
+selected tests on PHP 8.5 without the MongoDB and Redis extensions. It checks
+the optional driver paths, CLI menu labels and native multipart parsing.
+
+After the tests pass, a separate job uses GitHub OIDC to send all four
 reports from the Testing workflow and the corresponding
 commit metadata to [Codecov](https://app.codecov.io/gh/kekefreedog/CrazyPHP/tree/main)
 on pushes to `main` and internal pull requests. Fork and Dependabot pull
-requests retain the library and frontend reports on GitHub and skip both
+requests retain the PHP and frontend reports on GitHub and skip both
 the creation scenario and the upload.
 
 The README badge shows combined coverage on `main`. The TypeScript report

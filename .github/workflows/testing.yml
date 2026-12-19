@@ -74,6 +74,37 @@ jobs:
           path: .cache/coverage/php/clover.xml
           include-hidden-files: true
           if-no-files-found: error
+
+  # Keep the PHP 8.3 SQL suite intact. Exercise the native multipart parser and
+  # optional driver fallbacks on PHP 8.5 without loading MongoDB or Redis.
+  php-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
+        with:
+          php-version: "8.5"
+          extensions: ":mongodb, :redis"
+          coverage: pcov
+          tools: composer
+      - run: composer install --no-interaction --no-progress
+      - name: Check optional drivers, CLI menus and multipart requests
+        run: >-
+          php vendor/bin/phpunit --fail-on-empty-test-suite --fail-on-skipped --fail-on-deprecation
+          --filter '/::(testMongoBootstrap|testMissingRedisExtension|testParsedBodies|testMissingMultipartBoundary|testInteractiveChoices|testTextMenuDefaults)$/'
+          --coverage-clover .cache/coverage/runtime.xml
+          tests/Library/Database/DriverContractTest.php tests/Library/Cache/RedisCacheTest.php
+          tests/Library/Cli/PromptTest.php tests/Security/OwaspHttpTest.php
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runtime-coverage
+          path: .cache/coverage/runtime.xml
+          include-hidden-files: true
+          if-no-files-found: error
+
   front:
     runs-on: ubuntu-latest
     strategy:
@@ -120,6 +151,7 @@ jobs:
     name: Publish coverage to Codecov
     needs:
       - phpunit
+      - php-runtime
       - front
       - project-coverage
     runs-on: ubuntu-latest
@@ -137,6 +169,11 @@ jobs:
         with:
           name: php-coverage
           path: .cache/coverage/php
+      - name: Download the PHP 8.5 Clover report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: runtime-coverage
+          path: .cache/coverage
       - name: Download the frontend LCOV report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -147,16 +184,17 @@ jobs:
         with:
           name: e2e-coverage
           path: .cache/coverage
-      - name: Require all three reports before uploading
+      - name: Require all coverage reports before uploading
         run: |
           test -s .cache/coverage/php/clover.xml
+          test -s .cache/coverage/runtime.xml
           test -s .cache/coverage/front.info
           test -s .cache/coverage/e2e.xml
-      - name: Upload the three reports together
+      - name: Upload the coverage reports together
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           use_oidc: true
-          files: .cache/coverage/php/clover.xml,.cache/coverage/front.info,.cache/coverage/e2e.xml
+          files: .cache/coverage/php/clover.xml,.cache/coverage/runtime.xml,.cache/coverage/front.info,.cache/coverage/e2e.xml
           disable_search: true
           disable_telem: true
           plugins: noop

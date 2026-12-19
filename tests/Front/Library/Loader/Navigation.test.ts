@@ -1729,3 +1729,81 @@ it("starts the page hooks in order when the DOM becomes ready", async() => {
     assert.deepEqual(observed, stages);
 
 });
+
+// Navigate to a fragment in the active tab
+it("handles an explicit same-document redirect without a new tab", async() => {
+
+    // Observe external navigation
+    const open = mock.method(window, "open", () => null);
+
+    // Use the current document
+    new Events({_events: [{type: "redirect", url: "#details"}]});
+
+    // Allow response events to run
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Apply the target to this tab
+    assert.equal(window.location.hash, "#details");
+
+    // Avoid a second browser tab
+    assert.equal(open.mock.callCount(), 0);
+
+});
+
+// Report a failed partial before mounting its content
+it("reports an asynchronous partial error and skips the mount", async() => {
+
+    // Capture the diagnostic
+    const log = mock.method(console, "error", () => undefined);
+
+    // Preserve the original error
+    const error = new Error("Missing partial data");
+
+    // Reject the pre-action before the script stage
+    await new Partial({name: "Summary", preAction: () => Promise.reject(error)});
+
+    // Surface the original exception
+    assert.deepEqual(log.mock.calls[0].arguments, [error]);
+
+    // Leave the previous page intact
+    assert.equal(Root.getEl().textContent, "Loading");
+
+});
+
+// Reapply the theme when the operating system switches appearance
+it("updates the material palette on a matching dark mode event", async() => {
+
+    // Load the theme bridge
+    const Crazycolor = (await import("../../../../src/Front/Library/Crazycolor")).default;
+
+    // Capture the registered media listeners
+    const addEventListener = mock.fn();
+
+    // Start in light mode
+    let matches = false;
+
+    // Simulate the browser preference
+    Object.assign(window, {matchMedia: () => ({matches, addEventListener})});
+
+    // Apply the initial palette
+    new Crazycolor("#123456").applyTheme();
+
+    // Record a primary color
+    const primary = () => document.body.style.getPropertyValue("--md-sys-color-primary");
+
+    // Save the light value
+    const light = primary();
+
+    // Check that styles were applied
+    assert.ok(light);
+
+    // Switch to dark mode
+    matches = true;
+
+    // Notify the listener
+    addEventListener.mock.calls[0].arguments[1]({matches});
+
+    // Reflect the preference without reloading the document
+    assert.notEqual(primary(), light);
+
+});
