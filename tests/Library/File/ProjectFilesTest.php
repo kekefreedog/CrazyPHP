@@ -17,9 +17,13 @@ namespace Tests\Library\File;
  */
 use CrazyPHP\Model\Extension\Create as InstallExtension;
 use CrazyPHP\Model\Extension\Delete as RemoveExtension;
+use CrazyPHP\Model\RouterType\Delete as RemoveRouterType;
+use CrazyPHP\Model\Config as ApplicationConfig;
+use CrazyPHP\Library\Migration\Migration;
 use CrazyPHP\Library\Extension\Extension;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Library\Router\Router;
 use CrazyPHP\Library\File\Structure;
 use CrazyPHP\Library\File\Composer;
 use CrazyPHP\Library\File\Package;
@@ -1061,6 +1065,358 @@ SH
             "Reports.export.format",
             "Reports.draft"
         ]));
+
+    }
+
+    /**
+     * Test Application Dependencies
+     *
+     * @return void
+     */
+    public function testApplicationDependencies():void {
+
+        # Start from an isolated manifest
+        file_put_contents($this->_root."/composer.json", '{"require":{"php":"^8.3"}}');
+
+        # Add an unconstrained package without running Composer
+        Composer::requirePackage("vendor/first", false, false);
+
+        # Add a second package with an explicit range
+        Composer::requirePackageWithSpecificVersion("vendor/second", "^2.1", false, false);
+
+        # Read both constraints
+        $this->assertEquals([
+            "php"              =>  "^8.3",
+            "vendor/first"     =>  "*",
+            "vendor/second"    =>  "^2.1"
+        ], Composer::get("require"));
+
+        # Remove a package while ignoring unknown entries
+        Composer::removePackage([
+            "vendor/first",
+            "vendor/unknown"
+        ], false);
+
+        # Retain unrelated dependencies
+        $this->assertEquals([
+            "php"              =>  "^8.3",
+            "vendor/second"    =>  "^2.1"
+        ], Composer::get("require"));
+
+        # Prepare independent frontend settings
+        file_put_contents($this->_root."/package.json", '{"name":"example","scripts":{"custom":"echo test"}}');
+
+        # Provide configuration for generated script names
+        file_put_contents($this->_root."/config/Front.json", '{"Front":{}}');
+
+        # Track the backend manifest during npm configuration
+        $composer = file_get_contents($this->_root."/composer.json");
+
+        # Use the project directory as the caller would
+        $directory = getcwd();
+
+        # Confine relative paths to the fixture
+        try{
+
+            # Enter the application
+            chdir($this->_root);
+
+            # Update the default npm manifest
+            Package::update([
+                "description"    =>  "Demo project"
+            ]);
+
+            # Add the framework as a build dependency
+            Package::setCrazyphpPackage("^1.4");
+
+        }finally{
+
+            # Restore the original working directory
+            chdir($directory);
+
+        }
+
+        # Do not change the Composer configuration
+        $this->assertSame($composer, file_get_contents($this->_root."/composer.json"));
+
+        # Apply the standard scripts
+        Package::setDefaultScripts();
+
+        # Inspect the saved application manifest
+        $package = json_decode(file_get_contents($this->_root."/package.json"), true, flags: JSON_THROW_ON_ERROR);
+
+        # Keep the update in the frontend manifest
+        $this->assertSame("Demo project", $package["description"]);
+
+        # Keep build dependencies in the development group
+        $this->assertSame("^1.4", $package["devDependencies"]["crazyphp"]);
+
+        # Retain existing project scripts
+        $this->assertSame("echo test", $package["scripts"]["custom"]);
+
+        # Reflect the available scripts in the application configuration
+        $this->assertSame(array_keys(Package::DEFAULT_SCRIPTS), Config::getValue("Front.scripts"));
+
+    }
+
+    /**
+     * Test Invalid Package Commands
+     *
+     * @param string $operation Composer method
+     * @return void
+     */
+    #[TestWith([
+        "requirePackage"
+    ])]
+    #[TestWith([
+        "requirePackageWithSpecificVersion"
+    ])]
+    #[TestWith([
+        "removePackage"
+    ])]
+    #[TestWith([
+        "exec"
+    ])]
+    public function testInvalidPackageCommands(string $operation):void {
+
+        # Require explicit package names and operations
+        $this->expectException(CrazyException::class);
+
+        # Reject empty input before invoking Composer
+        Composer::{$operation}("");
+
+    }
+
+    /**
+     * Test Configuration Creation
+     *
+     * @return void
+     */
+    public function testConfigurationCreation():void {
+
+        # Define the application package
+        file_put_contents($this->_root."/composer.json", '{"name":"example/demo","version":"1.0.0"}');
+
+        # Generate the base settings from Composer metadata
+        ApplicationConfig::setup("App");
+
+        # Read the saved application document
+        $data = File::open($this->_root."/config/App.yml");
+
+        # Keep the application name
+        $this->assertSame("example/demo", $data["App"]["name"]);
+
+        # Use the standard web root
+        $this->assertSame("public", $data["App"]["public"]);
+
+        # Start without an extra configuration
+        $this->assertFalse(ApplicationConfig::exists("Reports"));
+
+        # Create a named configuration
+        $path = ApplicationConfig::create("reports", [
+            "limit"    =>  10
+        ]);
+
+        # Apply the standard file name
+        $this->assertSame($this->_root."/config/Reports.yml", $path);
+
+        # Find it through the public lookup
+        $this->assertTrue(ApplicationConfig::exists("Reports"));
+
+        # Verify the serialized settings
+        $this->assertSame(10, File::open($path)["Reports"]["limit"]);
+
+        # Prevent overwriting a project configuration
+        $this->expectException(CrazyException::class);
+
+        # Confirm which file already exists
+        $this->expectExceptionMessage("already exists");
+
+        # Repeat using the normalized name
+        ApplicationConfig::create("Reports");
+
+    }
+
+    /**
+     * Test Invalid Configuration Target
+     *
+     * @param string $name Configuration name
+     * @param string $folder Destination folder
+     * @param string $format Storage format
+     * @param string $message Error category
+     * @return void
+     */
+    #[TestWith([
+        "Reports",
+        "absent",
+        "yml",
+        "Folder"
+    ])]
+    #[TestWith([
+        "",
+        "config",
+        "yml",
+        "Name"
+    ])]
+    #[TestWith([
+        "Reports",
+        "config",
+        "invalid",
+        "Format"
+    ])]
+    public function testInvalidConfigurationTarget(string $name, string $folder, string $format, string $message):void {
+
+        # Reject unusable destinations before writing a file
+        $this->expectException(CrazyException::class);
+
+        # Verify the failing parameter
+        $this->expectExceptionMessage($message);
+
+        # Apply the requested options
+        ApplicationConfig::create($name, [], $this->_root."/".$folder, $format);
+
+    }
+
+    /**
+     * Test Router Type Removal
+     *
+     * @return void
+     */
+    public function testRouterTypeRemoval():void {
+
+        # Register two independent router types
+        file_put_contents($this->_root."/config/Router.json", '{"Router":{"type":[{"name":"old"},{"name":"active"}]}}');
+
+        # Locate the generated controllers
+        $path = File::path(Router::getRouterTypePath());
+
+        # Create the application folder
+        mkdir($path, 0700, true);
+
+        # Provide a controller to remove
+        file_put_contents($path."/Old.php", "<?php\n");
+
+        # Provide an unrelated controller
+        file_put_contents($path."/Active.php", "<?php\n");
+
+        # Verify both types are available for selection
+        $this->assertSame([
+            "old"       =>  "Old",
+            "active"    =>  "Active"
+        ], Router::getRouterTypeSummary());
+
+        # Remove the obsolete type
+        (new RemoveRouterType([
+            "router"    =>  [
+                [
+                    "value"    =>  [
+                        "old"
+                    ]
+                ]
+            ]
+        ]))->run();
+
+        # Remove its controller
+        $this->assertFileDoesNotExist($path."/Old.php");
+
+        # Keep the other controller
+        $this->assertFileExists($path."/Active.php");
+
+        # Keep only the active configuration
+        $this->assertSame([
+            "active"    =>  "Active"
+        ], Router::getRouterTypeSummary());
+
+    }
+
+    /**
+     * Test Dependency Names
+     *
+     * @return void
+     */
+    public function testDependencyNames():void {
+
+        # Include names starting with characters also found in node_modules
+        $path = $this->_root."/package-lock.json";
+
+        # Include a nested installation and a scoped package
+        file_put_contents($path, json_encode([
+            "packages"    =>  [
+                ""                                           =>  [],
+                "node_modules/lodash"                        =>  [
+                    "license"    =>  "MIT"
+                ],
+                "node_modules/other/node_modules/debug"      =>  [
+                    "license"    =>  "MIT"
+                ],
+                "node_modules/@example/data"                 =>  [
+                    "license"    =>  "GPL-3.0"
+                ]
+            ]
+        ], JSON_THROW_ON_ERROR));
+
+        # Keep the actual names in dependency reports
+        $this->assertSame([
+            "lodash",
+            "debug",
+            "@example/data"
+        ], array_column(Package::getDependencies($path), "name"));
+
+        # Attribute the license finding to the correct package
+        $this->assertSame([
+            "@example/data"
+        ], array_column(Package::detectNonCommercialDependecies($path), "name"));
+
+    }
+
+    /**
+     * Test Migration Preview
+     *
+     * @return void
+     */
+    public function testMigrationPreview():void {
+
+        # Create a configuration with one absolute and one relative path
+        $path = $this->_root."/config/Paths.json";
+
+        # Preserve the input for comparison
+        $original = json_encode([
+            "absolute"    =>  $this->_root."/public",
+            "relative"    =>  "public"
+        ], JSON_THROW_ON_ERROR);
+
+        # Save the file in the project
+        file_put_contents($path, $original);
+
+        # Prepare a migration without executing it
+        $migration = new Migration();
+
+        # Inspect multiple candidate keys
+        $preview = $migration->previewReducePath([
+            $path    =>  [
+                "absolute",
+                "relative",
+                "missing"
+            ]
+        ], "app_root");
+
+        # Match only the absolute path
+        $this->assertCount(1, $preview);
+
+        # Record the correct configuration key
+        $this->assertSame("absolute", $preview[0]["parameters"]["key"]);
+
+        # Retain the application alias
+        $this->assertSame("app_root", $preview[0]["parameters"]["env"]);
+
+        # Preserve the source file
+        $this->assertSame($original, file_get_contents($path));
+
+        # Require a full migration preview before any automatic changes
+        $this->expectException(CrazyException::class);
+
+        # Attempt to run without preparing the migration actions
+        $migration->run();
 
     }
 

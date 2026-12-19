@@ -1037,6 +1037,66 @@ TYPESCRIPT;
 
     }
 
+    /**
+     * Test Frontend Build
+     *
+     * @return void
+     */
+    public function testFrontendBuild():void {
+
+        # Record npm arguments in the existing command recorder
+        copy($this->_root."/tools/docker", $this->_root."/tools/npm");
+
+        # Make the recording program executable
+        chmod($this->_root."/tools/npm", 0700);
+
+        # Satisfy the runtime's local Node availability check
+        symlink(PHP_BINARY, $this->_root."/tools/node");
+
+        # Configure a frontend build
+        mkdir($this->_root."/config");
+
+        # Resolve the location for generated assets
+        file_put_contents($this->_root."/config/App.json", '{"App":{"public":"public"}}');
+
+        # Supply the selected bundler
+        file_put_contents($this->_root."/config/Front.yml", "Front:\n  bundler: webpack\n  lastBuild: {}\n");
+
+        # Provide a script name without executing a real bundler
+        file_put_contents($this->_root."/package.json", '{"scripts":{"build":"webpack"}}');
+
+        # Run the entrypoint with explicit bundler flags
+        [$status, $output, $error] = $this->_run("CrazyFront", [
+            "run",
+            "build",
+            "--yes",
+            "--",
+            "--mode",
+            "production"
+        ]);
+
+        # Verify the command completed
+        $this->assertSame(0, $status, $output.$error);
+
+        # Verify argument boundaries after the option separator
+        $this->assertSame([
+            [
+                "install"
+            ],
+            [
+                "run",
+                "build",
+                "--",
+                "--mode",
+                "production"
+            ]
+        ], $this->_calls());
+
+        # Check the updated build settings
+        $this->assertStringContainsString("production", file_get_contents($this->_root."/config/Front.yml"));
+
+    }
+
     /** Private Methods
      ******************************************************
      */
