@@ -12,6 +12,7 @@ namespace Tests\Library\Html;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\DataProvider;
+use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Html\Structure;
 use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\File\Config;
@@ -412,6 +413,134 @@ final class StructurePartialsTest extends TestCase {
 
         # Return the complete rendered HTML
         return $result;
+
+    }
+
+    /**
+     * Test Page Scripts
+     *
+     * @return void
+     */
+    public function testPageScripts():void {
+
+        # Simulate the output of a development build
+        $this->_build("development", true);
+
+        # Keep all assets under the disposable application
+        $dist = $this->_root."/public/dist";
+
+        # Create the page bundle folder
+        mkdir($dist."/page/app", 0700, true);
+
+        # Include an unrelated file from an older build
+        foreach([
+            "index.rev.js",
+            "runtime.rev.js",
+            "vendors.rev.js",
+            "vendors.old.js",
+            "page/app/fixture.rev.js"
+        ] as $bundle){
+
+            # Provide an empty script for asset discovery
+            touch($dist."/".$bundle);
+
+        }
+
+        # Render the document through the current route
+        $document = (new Structure(false))->setJsScripts()->prepare()->render();
+
+        # Capture script references in their execution order
+        preg_match_all('~src="(/dist/[^"]+)"~', $document, $matches);
+
+        # Keep the runtime before application code and skip unrelated bundles
+        $this->assertSame([
+            "/dist/runtime.rev.js",
+            "/dist/vendors.rev.js",
+            "/dist/index.rev.js",
+            "/dist/page/app/fixture.rev.js"
+        ], $matches[1]);
+
+        # Remove route metadata to exercise a direct bundle request
+        Context::set([], "routes.current");
+
+        # Simulate the asset URL
+        $_SERVER["REQUEST_URI"] = "/dist/page/app/fixture.rev.js";
+
+        # Resolve the current page from the URL
+        $fallback = (new Structure(false))->setJsScripts()->prepare()->render();
+
+        # Keep the same page script
+        $this->assertStringContainsString("/dist/page/app/fixture.rev.js", $fallback);
+
+        # Reject a page absent from the current build
+        $this->expectException(CrazyException::class);
+
+        # Include the missing page in the diagnostic
+        $this->expectExceptionMessage("missing");
+
+        # Select a missing page explicitly
+        (new Structure(false))->setJsScripts("missing");
+
+    }
+
+    /**
+     * Test HTML Metadata
+     *
+     * @return void
+     */
+    public function testHtmlMetadata():void {
+
+        # Use the production renderer
+        $this->_build("production", false);
+
+        # Configure a default color for the document
+        $GLOBALS[Config::PREFIX]["Style"] = [
+            "Style"    =>  [
+                "materialDynamicColors"    =>  [
+                    "source"    =>  "#112233"
+                ]
+            ]
+        ];
+
+        # Supply a language from the route
+        Context::set([
+            "lang"    =>  "fr"
+        ], "routes.current.parameters");
+
+        # Render a document with a nested section
+        $document = (new Structure(false))
+            ->setDoctype()
+            ->setLanguage()
+            ->setBodyColorSchema("#336699")
+            ->setElement("html/body/main", "Résumé", null)
+            ->setElement("html.body.absent", "Ignored", null, null, false)
+            ->prepare()
+            ->render()
+        ;
+
+        # Use the HTML5 doctype
+        $this->assertStringContainsString("<!DOCTYPE html>", $document);
+
+        # Use the language from the current route
+        $this->assertStringContainsString('lang="fr"', $document);
+
+        # Keep the default color available for future transitions
+        $this->assertStringContainsString('data-default-color="#112233"', $document);
+
+        # Render the page color
+        $this->assertStringContainsString('data-crazy-color="#336699"', $document);
+
+        # Render the nested content
+        $this->assertStringContainsString("Résumé", $document);
+
+        # Skip a missing parent when creation was disabled
+        $this->assertStringNotContainsString("Ignored", $document);
+
+        # Refuse unknown document types
+        $this->expectException(CrazyException::class);
+
+        # Try an unsupported version
+        (new Structure(false))->setDoctype("unknown");
 
     }
 

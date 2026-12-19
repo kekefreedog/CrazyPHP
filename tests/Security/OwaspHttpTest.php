@@ -15,8 +15,10 @@ namespace Tests\Security;
 /**
  * Dependances
  */
+use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Library\File\MessagePack;
+use PHPUnit\Runner\CodeCoverage;
 use Symfony\Component\Yaml\Yaml;
 use PHPUnit\Framework\TestCase;
 
@@ -166,9 +168,43 @@ final class OwaspHttpTest extends TestCase {
         # Prepare result
         $result = [];
 
+        # Keep the server environment separate from application settings
+        $environment = [];
+
+        # Start with the same PHP binary as the parent
+        $command = [
+            PHP_BINARY
+        ];
+
+        # Determine whether the suite is collecting PCOV data
+        $runner = CodeCoverage::instance();
+
+        # Include the PHP request handler in coverage runs
+        if($runner->isActive() && $runner->codeCoverage()->driverIsPcov()){
+
+            # Use a private report removed automatically when the stream closes
+            $report = tmpfile();
+
+            # Fail before launching the server if allocation failed
+            self::assertIsResource($report);
+
+            # Share the report path with this request only
+            $environment["CRAZY_CLI_REPORT"] = stream_get_meta_data($report)["uri"];
+
+            # Load the same extension configuration as PHPUnit
+            if(getenv("PHP_INI_SCAN_DIR") !== false)
+
+                # Preserve the local PCOV setup
+                $environment["PHP_INI_SCAN_DIR"] = getenv("PHP_INI_SCAN_DIR");
+
+            # Measure framework code outside the fixture directory
+            array_push($command, "-d", "pcov.directory=".dirname(__DIR__, 2)."/src");
+
+        }
+
         # Bind exclusively to loopback without inheriting application environment variables
         $server = proc_open([
-            PHP_BINARY,
+            ...$command,
             "-S",
             "127.0.0.1:0",
             "router.php"
@@ -177,7 +213,7 @@ final class OwaspHttpTest extends TestCase {
                 "pipe",
                 "w"
             ]
-        ], $pipes, __DIR__."/fixture", []);
+        ], $pipes, __DIR__."/fixture", $environment);
 
         # Fail if the server could not start
         self::assertIsResource($server);
@@ -247,6 +283,23 @@ final class OwaspHttpTest extends TestCase {
 
             # Reap the child process
             proc_close($server);
+
+        }
+
+        # Attach executed lines to the current HTTP test
+        if(isset($report)){
+
+            # Decode the request report after shutdown
+            $lines = json_decode(stream_get_contents($report), true, flags: JSON_THROW_ON_ERROR);
+
+            # Release the temporary file
+            fclose($report);
+
+            # Verify that the server emitted the real response
+            self::assertContains(1, $lines[dirname(__DIR__, 2)."/src/Core/Response.php"] ?? []);
+
+            # Apply the same coverage filters as the library suite
+            $runner->codeCoverage()->append(RawCodeCoverageData::fromXdebugWithoutPathCoverage($lines));
 
         }
 

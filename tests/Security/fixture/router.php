@@ -32,7 +32,15 @@ if(PHP_SAPI !== "cli-server" || ($_SERVER["REMOTE_ADDR"] ?? "") !== "127.0.0.1")
 
 }
 
-# Load this checkout's framework
+# Only instrument requests launched by the coverage test
+if(getenv("CRAZY_CLI_REPORT")){
+
+    # Collect the loopback request in the same format as CLI commands
+    require dirname(__DIR__, 2)."/Library/Cli/collect.php";
+
+}
+
+# Load the application
 require dirname(__DIR__, 3)."/vendor/autoload.php";
 
 # Resolve response metadata against the isolated fixture

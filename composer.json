@@ -60,7 +60,7 @@
         "test": [
             "php -f ./vendor/phpunit/phpunit/phpunit"
         ],
-        "test:coverage": "@php vendor/bin/phpunit --testsuite \"Crazy PHP | Library tests\" --coverage-text --coverage-clover .cache/coverage/php/clover.xml",
+        "test:coverage": "@php vendor/bin/phpunit --testsuite \"Crazy PHP | Library tests,Crazy PHP | HTTP tests\" --coverage-text --coverage-clover .cache/coverage/php/clover.xml",
         "test:owasp": "@php vendor/bin/phpunit --fail-on-empty-test-suite --fail-on-skipped --fail-on-warning --fail-on-risky --testdox tests/Security",
         "test:e2e": [
             "Composer\\Config::disableProcessTimeout",
