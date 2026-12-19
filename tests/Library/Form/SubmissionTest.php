@@ -758,4 +758,205 @@ class SubmissionTest extends TestCase {
 
     }
 
+    /**
+     * Test Incompatible Values
+     *
+     * @return void
+     */
+    public function testIncompatibleValues():void {
+
+        # Pass incompatible values with a processor that must not be called
+        $input = [
+            [
+                "type"       =>  "VARCHAR",
+                "value"      =>  [],
+                "process"    =>  [
+                    "trim"
+                ]
+            ],
+            [
+                "type"       =>  "ARRAY",
+                "value"      =>  "text",
+                "process"    =>  [
+                    "array_reverse"
+                ]
+            ],
+            [
+                "type"       =>  "JSON",
+                "value"      =>  null,
+                "process"    =>  [
+                    "json_encode"
+                ]
+            ]
+        ];
+
+        # Leave incompatible inputs for validation
+        $this->assertSame($input, (new Process($input))->getResult());
+
+        # Leave the submission intact without a filter
+        $this->assertSame($input, Process::wash($input));
+
+        # Allow unrestricted fields
+        $this->assertTrue(Validate::isItemsIn($input));
+
+    }
+
+    /**
+     * Test Boolean Callback
+     *
+     * @return void
+     */
+    public function testBooleanCallback():void {
+
+        # Chain the native converter and an application callback
+        $fields = (new Process([
+            [
+                "type"       =>  "BOOL",
+                "value"      =>  "off",
+                "process"    =>  [
+                    "bool",
+                    static fn(bool $value):bool => !$value
+                ]
+            ]
+        ]))->getResult();
+
+        # Observe the callback result
+        $this->assertTrue($fields[0]["value"]);
+
+    }
+
+    /**
+     * Test Optional File Default
+     *
+     * @return void
+     */
+    public function testOptionalFileDefault():void {
+
+        # Use an existing file reference when the user has not uploaded a replacement
+        $input = new Validate([
+            "name"       =>  "avatar",
+            "type"       =>  "FILE",
+            "value"      =>  "",
+            "default"    =>  "profile.png"
+        ]);
+
+        # Preserve the reference
+        $this->assertSame("profile.png", $input->getResult()["value"]);
+
+        # Keep missing defaults absent
+        $this->assertNull(Process::setDefault());
+
+        # Reject an unavailable callback class
+        $this->assertFalse(Validate::isStaticMethod("UnknownFormFixture::defaultValue"));
+
+    }
+
+    /**
+     * Test Raw Array Summary
+     *
+     * @return void
+     */
+    public function testRawArraySummary():void {
+
+        # Use a value that would otherwise be serialized
+        $tags = [
+            "review",
+            "release"
+        ];
+
+        # Keep the raw value
+        $summary = Validate::getResultSummary([
+            [
+                "name"     =>  "HTTPStatus",
+                "type"     =>  "ARRAY",
+                "value"    =>  $tags,
+                "raw"      =>  true
+            ]
+        ]);
+
+        # Normalize the acronym and preserve the array
+        $this->assertSame($tags, $summary["Http Status"]);
+
+    }
+
+    /**
+     * Test Optional Invalid Number
+     *
+     * @param string $type Numeric type
+     * @return void
+     */
+    #[TestWith([
+        "INT"
+    ])]
+    #[TestWith([
+        "DECIMAL"
+    ])]
+    public function testOptionalInvalidNumber(string $type):void {
+
+        # Require numeric validation for explicitly optional fields
+        $this->expectException(CrazyException::class);
+
+        # Submit a non-numeric value
+        new Validate([
+            "name"        =>  "quantity",
+            "type"        =>  $type,
+            "value"       =>  "none",
+            "required"    =>  false
+        ]);
+
+    }
+
+    /**
+     * Test Project File Processor
+     *
+     * Pass the application-provided upload reference to the next processor.
+     *
+     * @return void
+     */
+    public function testProjectFileProcessor():void {
+
+        # Represent an application upload without copying a file
+        $fields = [
+            [
+                "type"       =>  "FILE",
+                "value"      =>  [
+                    "name"    =>  "preview.png"
+                ],
+                "process"    =>  [
+                    "storeInLocalAndGetPath",
+                    "basename"
+                ]
+            ]
+        ];
+
+        # Implement the optional storage handler in the application
+        $processor = new class($fields) extends Process {
+
+            /** Public Methods
+             ******************************************************
+             */
+
+            /**
+             * Resolve File Path
+             *
+             * @param array $file Uploaded file description
+             * @return string Local reference
+             */
+            public function storeInLocalAndGetPath(array $file):string {
+
+                # Resolve the fixture path
+                $result = "uploads/".$file["name"];
+
+                # Return result
+                return $result;
+
+            }
+
+        };
+
+        # Require the second processor to receive the new string value
+        $this->assertSame("preview.png", $processor->getResult()[0]["value"]);
+
+    }
+
 }

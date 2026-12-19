@@ -203,4 +203,42 @@ class ProcessTest extends TestCase{
 
     }
 
+    /**
+     * Test Path Aliases
+     *
+     * @return void
+     */
+    public function testPathAliases():void {
+
+        # Include a noncanonical root in the project environment
+        Env::set([
+            "fixture_path"    =>  getcwd()."/src/.."
+        ]);
+
+        # Reduce a canonical file path relative to the alias
+        $this->assertSame("./src/Core", Process::reducePath(realpath("src/Core"), "fixture_path"));
+
+        # Keep an absent path unchanged
+        $this->assertSame("@missing", Process::reducePath("@missing"));
+
+        # Leave an empty path empty
+        $this->assertSame("", Process::camelToPath());
+
+    }
+
+    /**
+     * Test Config Substitutions
+     *
+     * @return void
+     */
+    public function testConfigSubstitutions():void {
+
+        # Render boolean and nonscalar configuration entries
+        $result = Process::configValue("enabled={{Model.0.attributes.0.required}};routes={{Router.app}}");
+
+        # Avoid rendering the contents of arrays
+        $this->assertSame("enabled=true;routes=", $result);
+
+    }
+
 }

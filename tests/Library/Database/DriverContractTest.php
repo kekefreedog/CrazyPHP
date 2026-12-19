@@ -16,22 +16,32 @@ namespace Tests\Library\Database;
  * Dependances
  */
 use CrazyPHP\Library\Database\Singleton\PostgresqlConnection;
+use CrazyPHP\Library\Database\Singleton\MariadbConnection;
 use CrazyPHP\Library\Database\Singleton\MongodbConnection;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use CrazyPHP\Library\Database\Singleton\MysqlConnection;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use CrazyPHP\Library\Database\Operation\SqlOperation;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use Tests\Library\Database\Fixtures\MongoBootstrap;
+use CrazyPHP\Library\Database\Driver\Postgresql;
+use CrazyPHP\Driver\Model\Postgresql as PgModel;
+use CrazyPHP\Driver\Model\Mariadb as MariaModel;
 use CrazyPHP\Library\Database\Driver\Mangodb;
 use CrazyPHP\Library\Database\Driver\Mariadb;
 use CrazyPHP\Library\Database\Driver\Mysql;
-use CrazyPHP\Library\Database\Database;
-use PHPUnit\Framework\Attributes\TestWith;
-use CrazyPHP\Exception\CrazyException;
-use Tests\Library\Database\Fixtures\MongoBootstrap;
 use CrazyPHP\Library\File\Docker\Bootstrap;
+use CrazyPHP\Driver\Model\Sql as SqlModel;
+use PHPUnit\Framework\Attributes\TestWith;
+use CrazyPHP\Library\Database\Database;
+use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Library\Model\Schema;
 use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\File\Config;
 use CrazyPHP\Driver\Model\Mongo;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
+use CrazyPHP\Model\Context;
+use CrazyPHP\Core\Model;
 use CrazyPHP\Model\Env;
 use ReflectionClass;
 use PDOStatement;
@@ -1330,6 +1340,1234 @@ YAML);
 
             # Check the persisted settings
             $this->assertSame($defaults, $stored["Database"]["collection"][$engine]);
+
+    }
+
+    /**
+     * Test Empty Sql Writes
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testEmptySqlWrites(string $class):void {
+
+        # Prepare a disconnected driver
+        $driver = new $class();
+
+        # Record client activity
+        $driver->client = $this->createMock(PDO::class);
+
+        # Refuse SQL statements for incomplete requests
+        $driver->client->expects($this->never())->method("exec");
+
+        # Ignore an empty user list
+        $this->assertSame($driver, $driver->createUserFromConfig());
+
+        # Ignore a table with no schema
+        $this->assertNull($driver->createTable("Task"));
+
+        # Ignore an empty insertion
+        $this->assertNull($driver->insertToTable("Task", []));
+
+        # Ignore an empty update
+        $this->assertNull($driver->updateOneToTable("Task", [], 1));
+
+        # Ignore a deletion without a table
+        $this->assertNull($driver->deleteOneToCollection("", 1));
+
+        # Preserve aliases without a table prefix
+        $this->assertSame("id AS Task_id, title AS Task_title", $class::setEntityAsPrefix("Task"));
+
+        # Combine a page number and a starting offset
+        $this->assertSame(" OFFSET 23", $class::appendOffsetPage(3, 3, 10));
+
+        # Respect descending column order
+        $this->assertSame("`title` DESC", $class::prepareOrderBy([
+            "-title"
+        ]));
+
+        # Initialize without connecting
+        $class::setup();
+
+        # Require a connection before indicating readiness
+        $this->assertFalse($class::test());
+
+    }
+
+    /**
+     * Test Missing Database Accounts
+     *
+     * @param string $class Connection factory
+     * @param string $name Engine name
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    #[TestWith([
+        MysqlConnection::class,
+        "mysql"
+    ])]
+    #[TestWith([
+        MariadbConnection::class,
+        "mariadb"
+    ])]
+    #[TestWith([
+        MongodbConnection::class,
+        "mongodb"
+    ])]
+    public function testMissingDatabaseAccounts(string $class, string $name):void {
+
+        # Replace the database fixture
+        unlink($this->_root."/config/Database.json");
+
+        # Declare an incomplete account
+        file_put_contents($this->_root."/config/Database.yml", "Database:\n  collection:\n    $name:\n      users:\n        guest: {}\n");
+
+        # Verify both failure modes
+        foreach([
+            "reader"    =>  "can't be found",
+            "guest"     =>  "don't exists"
+        ] as $login => $message){
+
+            # Select an explicit user key
+            $options = [
+                "user"    =>  $login
+            ];
+
+            # Clear stale connections
+            $class::disconnect($options);
+
+            # Require validation before client creation
+            try{
+
+                # Request an unavailable account
+                $class::getInstance($options);
+
+                # Reject an unexpected connection
+                $this->fail("An unavailable account was accepted.");
+
+            }catch(CrazyException $exception){
+
+                # Identify the user and configuration problem
+                $this->assertStringContainsString("User \"$login\" $message", $exception->getMessage());
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Test Local Socket Failure
+     *
+     * @param string $class Connection factory
+     * @param string $name Engine name
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    #[TestWith([
+        MysqlConnection::class,
+        "mysql"
+    ])]
+    #[TestWith([
+        MariadbConnection::class,
+        "mariadb"
+    ])]
+    public function testLocalSocketFailure(string $class, string $name):void {
+
+        # Restrict the failure case to Unix socket transports
+        if(PHP_OS_FAMILY === "Windows")
+
+            # Never fall back to a real TCP server
+            $this->markTestSkipped("This case requires Unix sockets.");
+
+        # Replace the JSON fixture
+        unlink($this->_root."/config/Database.json");
+
+        # Use an absent socket in the private project
+        $socket = $this->_root."/absent.sock";
+
+        # Limit connections to this Unix socket
+        file_put_contents($this->_root."/config/Database.yml", <<<YAML
+        Database:
+          collection:
+            $name:
+              host: localhost;unix_socket=$socket
+              port: false
+              root:
+                login: fixture
+                password: example
+        YAML);
+
+        # Retry with the cached DSN
+        for($attempt = 0; $attempt < 2; $attempt++){
+
+            # Require a translated connection failure
+            try{
+
+                # Request the administrator connection
+                $class::getInstance([
+                    "user"    =>  "root"
+                ]);
+
+                # Refuse successful connections to an absent endpoint
+                $this->fail("Connected to an absent socket.");
+
+            }catch(CrazyException $exception){
+
+                # Treat the connection failure as a server error
+                $this->assertSame(500, $exception->getCode());
+
+                # Preserve the underlying PDO error
+                $this->assertMatchesRegularExpression("/SQLSTATE|could not find driver/i", $exception->getMessage());
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Test Unconfigured Sql Model
+     *
+     * @param string $class Model class
+     * @return void
+     */
+    #[TestWith([
+        MariaModel::class
+    ])]
+    #[TestWith([
+        SqlModel::class
+    ])]
+    public function testUnconfiguredSqlModel(string $class):void {
+
+        # Leave the database collection empty
+        file_put_contents($this->_root."/config/Database.json", '{"Database":{"collection":{"mariadb":{"database":[]}}}}');
+
+        # Require the configuration error before opening a client
+        $this->expectException(CrazyException::class);
+
+        # Check the reason without prescribing an engine-specific message
+        $this->expectExceptionMessage("database defined in config");
+
+        # Request the project model
+        new $class(table: "Task");
+
+    }
+
+    /**
+     * Test Invalid Database Name
+     *
+     * @return void
+     */
+    public function testInvalidDatabaseName():void {
+
+        # Reject missing names independently of encoding
+        $this->expectExceptionMessage("Invalid database name");
+
+        # Validate before database creation
+        SqlOperation::createDatabaseStatement("", "");
+
+    }
+
+    /**
+     * Test Missing Wildcard
+     *
+     * @return void
+     */
+    public function testMissingWildcard():void {
+
+        # Require a wildcard for an explicit LIKE operation
+        $this->expectExceptionMessage("Invalid SQL filter pattern");
+
+        # Submit a literal instead of a pattern
+        (new SqlOperation())->parseLike([
+            "literal",
+            "literal"
+        ], []);
+
+    }
+
+    /**
+     * Test Model Description
+     *
+     * @param string $schema Project model definition
+     * @param string $message Expected error
+     * @return void
+     */
+    #[TestWith([
+        '{"Model":[]}',
+        "No modal schema"
+    ])]
+    #[TestWith([
+        '{"Model":[{"name":"Task"}]}',
+        "No attributes"
+    ])]
+    #[TestWith([
+        '{"Model":[{"name":"Task","attributes":[],"driver":{"name":"UnknownFixture"}}]}',
+        "No driver"
+    ])]
+    public function testModelDescription(string $schema, string $message):void {
+
+        # Replace the model schema
+        file_put_contents($this->_root."/config/Model.json", $schema);
+
+        # Require a model error
+        $this->expectException(CrazyException::class);
+
+        # Distinguish schema and driver problems
+        $this->expectExceptionMessage($message);
+
+        # Resolve the fixture model
+        new Model("Task");
+
+    }
+
+    /**
+     * Test Configured Script
+     *
+     * @param string $script Configured implementation
+     * @return void
+     */
+    #[TestWith([
+        Model::class
+    ])]
+    #[TestWith([
+        "MissingFixtureModel"
+    ])]
+    public function testConfiguredScript(string $script):void {
+
+        # Preserve the calling route
+        $previous = $GLOBALS[Context::PREFIX] ?? null;
+
+        # Change only the disposable model
+        $file = $this->_root."/config/Model.json";
+
+        # Read the original model schema
+        $definition = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+
+        # Declare the script
+        $definition["Model"][0]["script"] = $script;
+
+        # Save the script selection
+        file_put_contents($file, json_encode($definition, JSON_THROW_ON_ERROR));
+
+        # Restrict the route change to this request
+        try{
+
+            # Simulate the incoming entity
+            Context::set([
+                "entity"    =>  "task"
+            ], "routes.current.parameters");
+
+            # Reject an unavailable script
+            if($script !== Model::class){
+
+                # Require a framework exception
+                $this->expectException(CrazyException::class);
+
+                # Identify the missing script
+                $this->expectExceptionMessage("Script associated");
+
+            }
+
+            # Resolve the model as an API controller would
+            $model = Model::checkEntityInContext();
+
+            # Retain the canonical model name
+            $this->assertSame("Task", $model->getCurrent()["name"]);
+
+        }finally{
+
+            # Restore the previous route
+            if($previous === null)
+
+                # Clear the test context
+                unset($GLOBALS[Context::PREFIX]);
+            else
+
+                # Reinstate the surrounding request
+                $GLOBALS[Context::PREFIX] = $previous;
+
+        }
+
+    }
+
+    /**
+     * Test File Schema
+     *
+     * @return void
+     */
+    public function testFileSchema():void {
+
+        # Read the attributes of the first model
+        $schema = new Schema(
+            "@app_root/config/Model.json",
+            null,
+            [
+                "array_root"    =>  "Model.0.attributes"
+            ]
+        );
+
+        # Inspect the declared name and type pairs
+        $this->assertSame([
+            "id"       =>  "INT",
+            "title"    =>  "VARCHAR"
+        ], $schema->setAttributesAsValues()->getResultSummary());
+
+    }
+
+    /**
+     * Test Empty Model List
+     *
+     * @return void
+     */
+    public function testEmptyModelList():void {
+
+        # Configure an application without entities
+        file_put_contents($this->_root."/config/Model.json", '{"Model":[]}');
+
+        # Keep an empty collection valid
+        $this->assertSame([], Model::getListAllModel());
+
+    }
+
+    /**
+     * Test Postgresql Database Settings
+     *
+     * @return void
+     */
+    public function testPostgresqlDatabaseSettings():void {
+
+        # Check readiness without an active PostgreSQL configuration
+        $this->assertFalse(Postgresql::test());
+
+        # Require a database for explicit selections
+        $this->expectExceptionMessage("No PostgreSQL database configured");
+
+        # Request an override before the default database is set
+        (new Postgresql())->hasTable("Task", "alternative");
+
+    }
+
+    /**
+     * Test Postgresql Local Socket
+     *
+     * @return void
+     */
+    public function testPostgresqlLocalSocket():void {
+
+        # Require a Unix socket directory for libpq
+        if(PHP_OS_FAMILY === "Windows")
+
+            # Keep the fixture local
+            $this->markTestSkipped("This case requires Unix sockets.");
+
+        # Refer to the disposable directory instead of a real PostgreSQL server
+        $settings = [
+            "host"        =>  $this->_root,
+            "database"    =>  [
+                "demo"
+            ],
+            "users"       =>  [
+                [
+                    "login"    =>  "fixture"
+                ]
+            ]
+        ];
+
+        # Store local-only connection settings
+        file_put_contents($this->_root."/config/Database.json", json_encode([
+            "Database"    =>  [
+                "collection"    =>  [
+                    "postgresql"    =>  $settings
+                ]
+            ]
+        ], JSON_THROW_ON_ERROR));
+
+        # Report the failure without revealing the DSN
+        $this->expectExceptionMessage("PostgreSQL connection failed.");
+
+        # Request a client for the absent socket
+        PostgresqlConnection::connect();
+
+    }
+
+    /**
+     * Test Postgresql Role Name
+     *
+     * @return void
+     */
+    public function testPostgresqlRoleName():void {
+
+        # Reject empty role names before opening a connection
+        $this->expectExceptionMessage("Invalid PostgreSQL database or role name");
+
+        # Request the invalid role
+        (new Postgresql())->createUser("");
+
+    }
+
+    /**
+     * Test Missing Postgresql Table
+     *
+     * @return void
+     */
+    public function testMissingPostgresqlTable():void {
+
+        # Check model arguments before connecting
+        $this->expectExceptionMessage("PostgreSQL requires a table and model attributes");
+
+        # Omit the entity name
+        new PgModel();
+
+    }
+
+    /**
+     * Test Unsupported Postgresql Column
+     *
+     * @return void
+     */
+    public function testUnsupportedPostgresqlColumn():void {
+
+        # Use a disconnected driver
+        $driver = new Postgresql();
+
+        # Capture the database boundary
+        $driver->client = $this->createMock(PDO::class);
+
+        # Do not issue incomplete DDL
+        $driver->client->expects($this->never())->method("exec");
+
+        # Require an unsupported type error
+        $this->expectExceptionMessage("Unsupported PostgreSQL model type");
+
+        # Supply an unrecognized type
+        $driver->createTable("Task", [
+            [
+                "name"    =>  "title",
+                "type"    =>  "UNKNOWN"
+            ]
+        ]);
+
+    }
+
+    /**
+     * Test Postgresql Execution Failure
+     *
+     * @param int $code SQLSTATE
+     * @param int $status Expected HTTP status
+     * @return void
+     */
+    #[TestWith([
+        22003,
+        400
+    ])]
+    #[TestWith([
+        23505,
+        409
+    ])]
+    #[TestWith([
+        57014,
+        500
+    ])]
+    public function testPostgresqlExecutionFailure(int $code, int $status):void {
+
+        # Use a local driver
+        $driver = new Postgresql();
+
+        # Simulate a database statement
+        $statement = $this->createMock(PDOStatement::class);
+
+        # Return an error with information that must remain private
+        $statement
+            ->expects($this->once())
+            ->method("execute")
+            ->willThrowException(new PDOException("fixture detail", $code))
+        ;
+
+        # Supply a recording connection
+        $driver->client = $this->createMock(PDO::class);
+
+        # Keep the requested query
+        $driver->client
+            ->expects($this->once())
+            ->method("prepare")
+            ->with("SELECT 1")
+            ->willReturn($statement)
+        ;
+
+        # Translate the failed statement
+        try{
+
+            # Run a harmless query
+            $driver->query("SELECT 1");
+
+            # Require the failure
+            $this->fail("Expected a PostgreSQL statement error.");
+
+        }catch(CrazyException $exception){
+
+            # Translate the database status
+            $this->assertSame($status, $exception->getCode());
+
+            # Keep the error message generic
+            $this->assertSame("PostgreSQL statement failed (".$code.").", $exception->getMessage());
+
+        }
+
+    }
+
+    /**
+     * Test Sql Model Reference Pagination
+     *
+     * @param string $class SQL model class
+     * @return void
+     */
+    #[TestWith([
+        MariaModel::class
+    ])]
+    #[TestWith([
+        SqlModel::class
+    ])]
+    public function testSqlModelReferencePagination(string $class):void {
+
+        # Avoid a network client while using the configured schema
+        $reflection = new ReflectionClass($class);
+
+        # Separate model initialization from automatic table creation
+        $model = $reflection->newInstanceWithoutConstructor();
+
+        # Resolve arguments through the normal configuration mechanism
+        $reflection->getMethod("ingestParameters")->invoke($model, [
+            "table"    =>  "Task"
+        ]);
+
+        # Substitute the query boundary
+        $model->mariadb = $this->createMock(Mariadb::class);
+
+        # Include an empty reference to an otherwise known model
+        $records = [
+            [
+                "id"         =>  5,
+                "task_id"    =>  null
+            ]
+        ];
+
+        # Require normalized pagination and no extra database lookup
+        $model->mariadb
+            ->expects($this->once())
+            ->method("find")
+            ->with("Task", "", $this->callback(static fn(array $options):bool =>
+                $options["offset"] === 4 && $options["limit"] === 1
+            ))
+            ->willReturn($records)
+        ;
+
+        # Read through the common model contract
+        $rows = $model
+            ->createCollection()
+            ->setAttributesAsValues()
+            ->forceSummary(false)
+            ->parseFilter([], [
+                "limit"            =>  "1",
+                "offset"           =>  "4",
+                "loadReference"    =>  true
+            ])
+            ->run()
+        ;
+
+        # Unresolved references must leave the row intact
+        $this->assertSame($records, $rows);
+
+    }
+
+    /**
+     * Test Audit Without Columns
+     *
+     * @param string $class SQL driver
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testAuditWithoutColumns(string $class):void {
+
+        # Provide the same local transaction to the query manager and the audit log
+        $pdo = $this->createMock(PDO::class);
+
+        # Replace the singleton for this isolated request
+        (new ReflectionClass(MariadbConnection::class))->getProperty("_instances")->setValue(null, [
+            $pdo
+        ]);
+
+        # Initialize the manager with the cached client
+        $driver = (new $class())->newClient();
+
+        # Preserve the PDO identity
+        $this->assertSame($pdo, $driver->client);
+
+        # Simulate a missing trigger
+        $statement = $this->createStub(PDOStatement::class);
+
+        # Report no trigger with the requested name
+        $statement->method("fetch")->willReturn([
+            "trigger_exists"    =>  0
+        ]);
+
+        # Capture the trigger check
+        $pdo->expects($this->once())->method("prepare")->willReturn($statement);
+
+        # Collect DDL without applying it
+        $queries = [];
+
+        # Record both statements in order
+        $pdo
+            ->expects($this->exactly(2))
+            ->method("exec")
+            ->willReturnCallback(static function(string $sql) use (&$queries):int {
+
+                # Prepare result
+                $result = 0;
+
+                # Save the normalized DDL
+                $queries[] = preg_replace("/\\s+/", " ", $sql);
+
+                # Return result
+                return $result;
+
+            })
+        ;
+
+        # Leave both the audited column list and log table name empty
+        $class::createAuditTable("Task", [], "UPDATE", "");
+
+        # Fall back to the standard log table
+        $this->assertStringContainsString("CREATE TABLE IF NOT EXISTS `Audit_log`", $queries[0]);
+
+        # Omit both snapshots when no columns were selected
+        $this->assertStringContainsString("'Task', 'UPDATE', NULL, NULL", $queries[1]);
+
+    }
+
+    /**
+     * Test Empty Mongo Requests
+     *
+     * @return void
+     */
+    public function testEmptyMongoRequests():void {
+
+        # Use a driver without a client
+        $driver = new Mangodb();
+
+        # Report the disconnected state
+        $this->assertFalse(Mangodb::test());
+
+        # Refuse an empty document
+        $this->assertNull($driver->insertToCollection("Task", [], "demo"));
+
+        # Refuse an empty update
+        $this->assertNull($driver->updateOneToCollection("Task", [], "id", "demo"));
+
+        # Refuse a missing collection
+        $this->assertNull($driver->deleteOneToCollection("", "id", "demo"));
+
+        # Refuse an unspecified database
+        $this->assertNull($driver->find("Task", ""));
+
+        # Avoid querying an unspecified collection
+        $this->assertNull($driver->findOne("", "demo"));
+
+    }
+
+    /**
+     * Test Required Mongo Schema
+     *
+     * @return void
+     */
+    public function testRequiredMongoSchema():void {
+
+        # Require numeric and fallback fields in the document
+        $schema = Mangodb::convertToMongoSchema([
+            [
+                "name"        =>  "count",
+                "type"        =>  "INT",
+                "required"    =>  true
+            ],
+            [
+                "name"        =>  "reference",
+                "type"        =>  "UUID",
+                "required"    =>  true
+            ]
+        ]);
+
+        # Inspect the validator
+        $document = $schema["validator"]["\$jsonSchema"];
+
+        # Maintain field order
+        $this->assertSame([
+            "count",
+            "reference"
+        ], $document["required"]);
+
+        # Use BSON integer values for counts
+        $this->assertSame("int", $document["properties"]["count"]["bsonType"]);
+
+        # Keep the string fallback for unknown field types
+        $this->assertSame("string", $document["properties"]["reference"]["bsonType"]);
+
+    }
+
+    /**
+     * Test Mongo Wildcards
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMongoWildcards():void {
+
+        # Use the in-memory MongoDB client
+        $driver = $this->_mongoClient();
+
+        # Prepare the model collection
+        $driver->client->demo->createCollection("Task");
+
+        # Return a document so the adapter must materialize the result
+        $document = (object) [
+            "title"    =>  "Pending review"
+        ];
+
+        # Provide a result for the filter
+        $driver->client->demo->Task->documents = [
+            $document
+        ];
+
+        # Match an embedded fragment
+        $rows = (new Mongo(collection: "Task"))
+            ->parseFilter([
+                "title"    =>  "*Review*"
+            ])
+            ->run()
+        ;
+
+        # Preserve the selected document
+        $this->assertSame([
+            $document
+        ], $rows);
+
+        # Inspect the actual query received by the database
+        $regex = $driver->client->demo->Task->arguments["find"][0]["title"];
+
+        # Strip wildcard markers
+        $this->assertSame("Review", $regex->getPattern());
+
+        # Match regardless of case
+        $this->assertSame("i", $regex->getFlags());
+
+    }
+
+    /**
+     * Test Mongo Command Errors
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMongoCommandErrors():void {
+
+        # Resolve the application database client
+        $driver = $this->_mongoClient();
+
+        # List both available databases
+        $this->assertSame([
+            "admin",
+            "demo"
+        ], $driver->getAllDatabases());
+
+        # Remove the explicit target to select the maintenance database
+        unset($driver->config["database"]);
+
+        # Simulate a repeated setup request
+        $driver->client->admin->commandError = "reader already exists";
+
+        # Permit idempotent provisioning
+        $this->assertSame($driver, $driver->createUser("reader", "example"));
+
+        # Verify the selected account
+        $this->assertSame("reader", $driver->client->admin->commands[0]["createUser"]);
+
+        # Simulate a different database failure
+        $driver->client->admin->commandError = "permission refused";
+
+        # Require the framework to translate it
+        $this->expectException(CrazyException::class);
+
+        # Preserve the server explanation
+        $this->expectExceptionMessage("permission refused");
+
+        # Verify failures other than duplicate accounts
+        $driver->createUser("reader", "example");
+
+    }
+
+    /**
+     * Test Invalid Mongo Cache
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testInvalidMongoCache():void {
+
+        # Initialize the temporary MongoDB application
+        $this->_mongoClient();
+
+        # Determine the active connection namespace
+        $scope = getenv("CRAZYPHP_DOCKER") === "1" ? "docker" : "local";
+
+        # Select an unused account for this request
+        $key = Cache::getKeyWithCacheName(MongodbConnection::class, "connectionString.invalid.".$scope);
+
+        # Prepare a malformed entry in the local cache
+        $cache = new Cache();
+
+        # Seed the fixture
+        $this->assertTrue($cache->set($key, "invalid"));
+
+        # Require a translated client error
+        $this->expectException(CrazyException::class);
+
+        # Distinguish invalid cached URI from missing user configuration
+        $this->expectExceptionMessage("Invalid client URI");
+
+        # Exercise the cached lookup
+        MongodbConnection::getInstance([
+            "user"    =>  "invalid"
+        ]);
+
+    }
+
+    /**
+     * Test SQL Null List Binding
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testNullListBinding(string $class):void {
+
+        # Prepare a local query
+        $driver = new $class();
+
+        # Capture prepared values
+        $statement = $this->createMock(PDOStatement::class);
+
+        # Keep a null list member distinct from an empty string
+        $statement
+            ->expects($this->once())
+            ->method("bindValue")
+            ->with(1, null, PDO::PARAM_NULL)
+            ->willReturn(true)
+        ;
+
+        # Execute the bound query
+        $statement->expects($this->once())->method("execute")->willReturn(true);
+
+        # Supply a connection with no external database
+        $driver->client = $this->createMock(PDO::class);
+
+        # Require a prepared list
+        $driver->client
+            ->expects($this->once())
+            ->method("prepare")
+            ->with($this->stringContains(" IN (?)"))
+            ->willReturn($statement)
+        ;
+
+        # A null-only list matches no rows
+        $this->assertSame([], $driver->find("Task", "demo", [
+            "filters"    =>  [
+                "title"    =>  [
+                    null
+                ]
+            ]
+        ]));
+
+    }
+
+    /**
+     * Test PostgreSQL Model Metadata
+     *
+     * Resolve fields and enforce required values against a recording client.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testPostgresqlModelMetadata():void {
+
+        # Substitute a local PostgreSQL connection
+        $pdo = $this->_postgresqlClient();
+
+        # Simulate an existing table
+        $statement = $this->createStub(PDOStatement::class);
+
+        # Report that the table exists
+        $statement->method("fetchColumn")->willReturn(1);
+
+        # Allow only the table discovery query
+        $pdo
+            ->expects($this->once())
+            ->method("prepare")
+            ->with($this->stringContains("information_schema.tables"))
+            ->willReturn($statement)
+        ;
+
+        # Preserve the full field definition
+        $attributes = [
+            [
+                "name"        =>  "title",
+                "type"        =>  "VARCHAR",
+                "required"    =>  true
+            ]
+        ];
+
+        # Defer schema initialization
+        $model = new PgModel(table: "Task", attributes: $attributes, createTable: false);
+
+        # Read field declarations through the shared collection API
+        $declarations = $model
+            ->createCollection()
+            ->setAttributesAsValues()
+            ->forceSummary(false)
+            ->run()
+        ;
+
+        # Retain required metadata
+        $this->assertSame($attributes, $declarations);
+
+        # Reject the invalid record before issuing the INSERT
+        $this->expectExceptionMessage("Missing required field title.");
+
+        # Omit the required value
+        $model
+            ->ingestData([])
+            ->run()
+        ;
+
+    }
+
+    /**
+     * Test PostgreSQL Account Failures
+     *
+     * @param string $password Fixture password
+     * @param string $message Expected public message
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    #[TestWith([
+        "",
+        "Invalid PostgreSQL password."
+    ])]
+    #[TestWith([
+        "example",
+        "PostgreSQL role creation failed (42501)."
+    ])]
+    public function testPostgresqlAccountFailures(string $password, string $message):void {
+
+        # Provide a local administrator connection
+        $pdo = $this->_postgresqlClient();
+
+        # Simulate a missing role
+        $statement = $this->createStub(PDOStatement::class);
+
+        # Report that the role is available
+        $statement->method("fetchColumn")->willReturn(false);
+
+        # Require a role lookup
+        $pdo
+            ->expects($this->once())
+            ->method("prepare")
+            ->with($this->stringContains("pg_roles"))
+            ->willReturn($statement)
+        ;
+
+        # Verify that invalid passwords never reach the server
+        $pdo
+            ->expects($password === "" ? $this->never() : $this->once())
+            ->method("exec")
+            ->willThrowException(new PDOException("fixture detail", 42501))
+        ;
+
+        # Require a predictable error
+        $this->expectException(CrazyException::class);
+
+        # Exclude raw driver details
+        $this->expectExceptionMessage($message);
+
+        # Attempt provisioning
+        (new Postgresql())->createUser("reader", $password);
+
+    }
+
+    /**
+     * Test Automatic Table Creation Failure
+     *
+     * Propagate schema errors before inserting into a missing table.
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testAutomaticTableCreationFailure(string $class):void {
+
+        # Use the project database
+        $driver = new $class();
+
+        # Simulate the missing table
+        $statement = $this->createStub(PDOStatement::class);
+
+        # Report that the table does not exist
+        $statement->method("fetchColumn")->willReturn(0);
+
+        # Capture DDL without applying it
+        $driver->client = $this->createMock(PDO::class);
+
+        # Permit a single metadata query
+        $driver->client
+            ->expects($this->once())
+            ->method("prepare")
+            ->with($this->stringContains("INFORMATION_SCHEMA.TABLES"))
+            ->willReturn($statement)
+        ;
+
+        # Reject the attempted creation after database selection
+        $driver->client
+            ->expects($this->exactly(3))
+            ->method("exec")
+            ->willReturnCallback(static function(string $sql):int {
+
+                # Prepare result
+                $result = 0;
+
+                # Restrict the failure to DDL
+                if(str_starts_with($sql, "CREATE TABLE")){
+
+                    # Require the requested table
+                    self::assertStringContainsString("`Task`", $sql);
+
+                    # Confirm the date field is present
+                    self::assertStringContainsString("`created` timestamp", $sql);
+
+                    # Simulate a database refusal
+                    throw new PDOException("fixture DDL refusal");
+
+                }
+
+                # Return result
+                return $result;
+
+            })
+        ;
+
+        # Expect a translated creation error
+        $this->expectException(CrazyException::class);
+
+        # Preserve the reason for rejected DDL
+        $this->expectExceptionMessage("fixture DDL refusal");
+
+        # Request creation with an explicit identifier default and an optional date
+        $driver->insertToTable(
+            "Task",
+            [
+                [
+                    "name"       =>  "id",
+                    "type"       =>  "INT",
+                    "default"    =>  1
+                ],
+                [
+                    "name"    =>  "created",
+                    "type"    =>  "DATE"
+                ]
+            ],
+            "demo",
+            true
+        );
+
+    }
+
+    /** Private Methods | PostgreSQL
+     ******************************************************
+     */
+
+    /**
+     * Prepare PostgreSQL Client
+     *
+     * Register a local recording PDO in the isolated process for both roles.
+     *
+     * @return PDO&\PHPUnit\Framework\MockObject\MockObject
+     */
+    private function _postgresqlClient():PDO {
+
+        # Prepare result
+        $result = $this->createMock(PDO::class);
+
+        # Configure a private socket directory and shared role
+        file_put_contents($this->_root."/config/Database.json", json_encode([
+            "Database"    =>  [
+                "collection"    =>  [
+                    "postgresql"    =>  [
+                        "host"        =>  $this->_root,
+                        "database"    =>  [
+                            "postgres"
+                        ],
+                        "users"       =>  [
+                            [
+                                "login"    =>  "fixture"
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ], JSON_THROW_ON_ERROR));
+
+        # Derive the cache key for the fixture
+        $factory = new ReflectionClass(PostgresqlConnection::class);
+
+        # Use the same connection arguments as the project
+        $arguments = $factory->getMethod("_arguments")->invoke(null, []);
+
+        # Register a single connection without opening a network socket
+        $factory->getProperty("_instances")->setValue(null, [
+            hash("sha256", serialize($arguments))    =>  $result
+        ]);
+
+        # Return result
+        return $result;
 
     }
 

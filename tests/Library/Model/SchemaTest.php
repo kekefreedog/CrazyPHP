@@ -296,4 +296,42 @@ class SchemaTest extends TestCase {
 
     }
 
+    /**
+     * Test Empty Schema Changes
+     *
+     * Existing columns and values should survive an empty removal request.
+     *
+     * @return void
+     */
+    public function testEmptySchemaChanges():void {
+
+        # Provide a single visible field
+        $schema = new Schema(
+            [
+                [
+                    "name"    =>  "title",
+                    "type"    =>  "VARCHAR"
+                ]
+            ],
+            [
+                "title"    =>  "Review"
+            ]
+        );
+
+        # Reapply the same field selection
+        $changes = $schema->changeAttributesStatusWithFilters([
+            "title"
+        ]);
+
+        # No field status needs to change
+        $this->assertSame([], $changes);
+
+        # Supply an empty deletion list
+        $schema->removeValues([]);
+
+        # Preserve the submitted field
+        $this->assertSame("Review", $schema->getResultSummary()[0]["title"]);
+
+    }
+
 }

@@ -19,6 +19,9 @@ use MongoDB\BSON\ObjectId;
  */
 class MongoClient {
 
+    /** @var MongoDatabase Default provisioning target */
+    public MongoDatabase $admin;
+
     /** @var MongoDatabase Database selected by the driver */
     public MongoDatabase $demo;
 
@@ -29,8 +32,35 @@ class MongoClient {
      */
     public function __construct(public string $uri){
 
+        # Reproduce a client rejecting an invalid cached endpoint
+        if($uri === "invalid")
+
+            # Surface the invalid argument
+            throw new \InvalidArgumentException("Invalid client URI.");
+
+        # Keep the maintenance database separate
+        $this->admin = new MongoDatabase();
+
         # Prepare an isolated database
         $this->demo = new MongoDatabase();
+
+    }
+
+    /**
+     * List Databases
+     *
+     * @return array Fixture database names
+     */
+    public function listDatabases():array {
+
+        # Identify fixture databases by their public properties
+        $result = array_keys(array_filter(
+            get_object_vars($this),
+            static fn(mixed $value):bool => $value instanceof MongoDatabase
+        ));
+
+        # Return result
+        return $result;
 
     }
 
@@ -56,6 +86,9 @@ class MongoClient {
  * Mongo Database
  */
 class MongoDatabase {
+
+    /** @var string Server error to return for account commands */
+    public string $commandError = "";
 
     /** @var array Collections created during the test */
     public array $collections = [];
@@ -111,6 +144,12 @@ class MongoDatabase {
 
         # Record without applying any permissions
         $this->commands[] = $command;
+
+        # Replay an optional server-side refusal
+        if($this->commandError !== "")
+
+            # Use the driver's exception contract
+            throw new \MongoDB\Driver\Exception\CommandException($this->commandError);
 
     }
 
@@ -174,9 +213,40 @@ class MongoArgument {
     /**
      * Construct
      *
-     * @param string $value URI or identifier
+     * @param string $value URI, identifier or regular expression
+     * @param string $flags Regular expression modifiers
      */
-    public function __construct(private string $value){}
+    public function __construct(private string $value, private string $flags = ""){}
+
+    /**
+     * Get Pattern
+     *
+     * @return string Recorded regular expression
+     */
+    public function getPattern():string {
+
+        # Read the supplied pattern
+        $result = $this->value;
+
+        # Return result
+        return $result;
+
+    }
+
+    /**
+     * Get Flags
+     *
+     * @return string Recorded regular expression flags
+     */
+    public function getFlags():string {
+
+        # Read the supplied flags
+        $result = $this->flags;
+
+        # Return result
+        return $result;
+
+    }
 
     /**
      * Get The Supplied Value
@@ -195,6 +265,19 @@ class MongoArgument {
 
 }
 
+/**
+ * Mongo Command Failure
+ *
+ * Supply the optional exception type on runners without ext-mongodb.
+ */
+class MongoCommandFailure extends \RuntimeException {}
+
+# Prefer the installed driver exception
+if(!class_exists("MongoDB\\Driver\\Exception\\CommandException", false))
+
+    # Substitute a catchable command failure
+    class_alias(MongoCommandFailure::class, "MongoDB\\Driver\\Exception\\CommandException");
+
 # Avoid loading application client code in the isolated process
 class_alias(MongoClient::class, "MongoDB\\Client");
 
@@ -204,7 +287,8 @@ class_alias(MongoDatabase::class, "MongoDB\\Database");
 # Preserve native argument validation when the extension is installed
 foreach([
     "MongoDB\\Driver\\Manager",
-    "MongoDB\\BSON\\ObjectId"
+    "MongoDB\\BSON\\ObjectId",
+    "MongoDB\\BSON\\Regex"
 ] as $class){
 
     # Fill in only unavailable native classes
