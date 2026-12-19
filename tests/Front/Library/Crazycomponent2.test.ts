@@ -512,3 +512,38 @@ describe("Crazycomponent2 configuration and light projection", () => {
     });
 
 });
+
+// Check defaults for properties without explicit initial values
+it("creates typed empty values independently for each component", () => {
+
+    /**
+     * Default Value Fixture
+     *
+     * Declare only the supported property types.
+     */
+    class defaults extends Base {
+
+        /** @var properties Minimal typed schema */
+        static properties = {
+            label: {type: "string"},
+            count: {type: "number"},
+            enabled: {type: "boolean"},
+            items: {type: "array"},
+            settings: {type: "object"},
+        } satisfies Crazycomponent2Properties;
+
+    }
+
+    // Register the schema
+    dom.window.customElements.define("typed-defaults", defaults);
+
+    // Create the first unmounted component
+    const element = new defaults();
+
+    // Preserve each declared type
+    assert.deepEqual(Object.keys(defaults.properties).map(key => element.getProperty(key)), ["", 0, false, [], {}]);
+
+    // Give each instance its own mutable defaults
+    assert.notEqual(element.getProperty("items"), new defaults().getProperty("items"));
+
+});

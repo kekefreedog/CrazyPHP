@@ -25,7 +25,7 @@
     "scripts": {
         "bench": "node --import tsx tests/Front/Bench/run.ts",
         "test": "find tests/Front -name '*.test.ts' -print0 | xargs -0 node --import tsx --test",
-        "test:coverage": "mkdir -p .cache/coverage && npm test -- --experimental-test-coverage --test-coverage-include='src/Front/**/*.ts' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=.cache/coverage/front.info"
+        "test:coverage": "mkdir -p .cache/coverage && npm test -- --enable-source-maps --experimental-test-coverage --test-coverage-include='src/Front/**/*.ts' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=.cache/coverage/front.info"
     },
     "devDependencies": {
         "@types/luxon": "^3.7.1",

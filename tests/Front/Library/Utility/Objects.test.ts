@@ -774,3 +774,20 @@ describe("Front/Library/Utility/Objects", () => {
     });
 
 });
+
+// Preserve literal names and replace modified arrays
+it("writes dotted names literally without a separator", () => {
+
+    // Prepare the destination
+    const record = {};
+
+    // Use a literal key with a dot
+    Objects.setValue(record, "tasks.open", [1, 2], null);
+
+    // Keep the key intact
+    assert.deepEqual(record, {"tasks.open": [1, 2]});
+
+    // Select the latest array without merging the previous indices
+    assert.deepEqual(Objects.difference(false, [1, 2], [3]), [3]);
+
+});
