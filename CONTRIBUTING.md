@@ -284,6 +284,15 @@ or database combinations when reviewing image updates.
 | `composer audit --locked`      | Known advisories for the local Composer lockfile.                                                                                              |
 | `npm audit --package-lock-only` | Known advisories for the locked npm dependency tree.                                                                                           |
 
+### CLI coverage
+
+When PHPUnit uses PCOV, the CLI bootstrap tests collect coverage from the
+real PHP entrypoints in their temporary projects. The test runner imports
+each command's lines before deleting the project. Ordinary test runs and
+other coverage drivers run the same commands without this extra collection.
+If you load PCOV through a custom ini file, include its directory in
+`PHP_INI_SCAN_DIR` so the child interpreters load the extension too.
+
 ### SQL integration tests
 
 The PHP coverage job starts disposable MariaDB 11.4 and PostgreSQL 16

@@ -13,6 +13,8 @@ namespace Tests\Library\Cli;
 /**
  * Dependances
  */
+use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
+use PHPUnit\Runner\CodeCoverage;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
 
@@ -578,6 +580,109 @@ CLIENT);
 
     }
 
+    /**
+     * Test Migration Confirmation
+     *
+     * Preview and cancel a migration before accepting it in the same project.
+     *
+     * @return void
+     */
+    public function testMigrationConfirmation():void {
+
+        # Provide a page using the old registration API
+        $directory = $this->_root."/app/Environment";
+
+        # Supply the directory scanned by migration previews
+        mkdir($directory, 0755, true);
+
+        # Keep the original module for comparison after cancellation
+        $original = "window.Crazyobject.pages.register(Example);";
+
+        # Write the page only in the temporary application
+        file_put_contents($directory."/Example.ts", $original);
+
+        # Cover the second migration with an independent file
+        file_put_contents($this->_root."/tsconfig.json", '{"target":"es2020"}');
+
+        # Preview without authorizing any changes
+        [$status, $output, $error] = $this->_run("CrazyMigration", [
+            "check",
+            "--yes"
+        ]);
+
+        # Check that the CLI could load its migration plan
+        $this->assertSame(0, $status, $output.$error);
+
+        # Report the need to rebuild the frontend
+        $this->assertStringContainsString("Front build will be required", $output);
+
+        # Leave the source untouched during preview
+        $this->assertSame($original, file_get_contents($directory."/Example.ts"));
+
+        # Accept startup but decline the actual changes
+        [$status, $output, $error] = $this->_run("CrazyMigration", [
+            "run"
+        ], "yes\nno\n");
+
+        # Treat an explicit cancellation as a successful exit
+        $this->assertSame(0, $status, $output.$error);
+
+        # Check that the second confirmation was observed
+        $this->assertStringContainsString("Action canceled", $output);
+
+        # Preserve the old API when the user declines
+        $this->assertSame($original, file_get_contents($directory."/Example.ts"));
+
+        # Apply the same plan non-interactively
+        [$status, $output, $error] = $this->_run("CrazyMigration", [
+            "run",
+            "--yes"
+        ]);
+
+        # Verify completion before inspecting the resulting files
+        $this->assertSame(0, $status, $output.$error);
+
+        # Check the migrated registration call
+        $this->assertSame("window.Crazyobject.register(Example);", file_get_contents($directory."/Example.ts"));
+
+        # Confirm that the TypeScript target was migrated too
+        $this->assertSame('{"target":"es2021"}', file_get_contents($this->_root."/tsconfig.json"));
+
+    }
+
+    /**
+     * Test Unknown Command Targets
+     *
+     * Reject misspelled resource names before entering a creation or deletion wizard.
+     *
+     * @return void
+     */
+    public function testUnknownCommandTargets():void {
+
+        # Verify that bypassing confirmations still checks the route
+        foreach([
+            "new",
+            "update",
+            "delete"
+        ] as $action){
+
+            # Use a target absent from every router
+            [$status, $output, $error] = $this->_run("CrazyCommand", [
+                $action,
+                "unknown-resource",
+                "--yes"
+            ]);
+
+            # Return a failure to calling scripts
+            $this->assertSame(1, $status, $output.$error);
+
+            # Explain the invalid command before prompting for any fields
+            $this->assertStringContainsString("valid command and valid arguments", $output.$error);
+
+        }
+
+    }
+
     /** Private Methods
      ******************************************************
      */
@@ -593,16 +698,55 @@ CLIENT);
      */
     private function _run(string $entry, array $arguments, string $input = "", array $environment = []):array {
 
+        # Prepare the result for this invocation
+        $result = [];
+
         # Use files for input so a refused or skipped prompt cannot block the test
         file_put_contents($this->_root."/input", $input);
+
+        # Keep all Docker commands inside the test fixture
         $environment += [
             "PATH"                    =>  $this->_root."/tools",
             "CALL_LOG"                =>  $this->_root."/calls",
             "CRAZY_DOCKER_RUNTIME"    =>  "",
             "DOCKER_HOST"             =>  ""
         ];
+        # Preserve normal CLI startup when coverage is disabled
+        $php = [
+            PHP_BINARY
+        ];
+
+        # Use the same coverage driver as the parent test
+        $runner = CodeCoverage::instance();
+
+        # Limit the prepend script to the real entrypoint, excluding the mock Docker client
+        if($runner->isActive() && $runner->codeCoverage()->driverIsPcov()){
+
+            # Use a fresh path for each command in the disposable project
+            $environment["CRAZY_CLI_REPORT"] = $this->_root."/".bin2hex(random_bytes(8)).".json";
+
+            # Allow development environments to load PCOV from an extra ini directory
+            if(getenv("PHP_INI_SCAN_DIR") !== false){
+
+                # Pass through the same configuration search path
+                $environment["PHP_INI_SCAN_DIR"] = getenv("PHP_INI_SCAN_DIR");
+
+            }
+
+            # Measure framework source outside the temporary working directory
+            array_push(
+                $php,
+                "-d",
+                "pcov.directory=".dirname(__DIR__, 3)."/src",
+                "-d",
+                "auto_prepend_file=".__DIR__."/collect.php"
+            );
+
+        }
+
+        # Run the entrypoint without a shell
         $process = proc_open([
-            PHP_BINARY,
+            ...$php,
             dirname(__DIR__, 3)."/bin/".$entry,
             ...$arguments
         ], [
@@ -620,15 +764,44 @@ CLIENT);
                 "w"
             ],
         ], $pipes, $this->_root, $environment);
+        # Read the command output
         $output = stream_get_contents($pipes[1]);
+
+        # Keep diagnostics separate from the terminal transcript
         $error = stream_get_contents($pipes[2]);
+
+        # Close standard output
         fclose($pipes[1]);
+
+        # Close standard error
         fclose($pipes[2]);
-        return [
+
+        # Wait for shutdown handlers to finish before reading coverage
+        $result = [
             proc_close($process),
             $output,
             $error
         ];
+
+        # Attach subprocess coverage to the active PHPUnit test
+        if(isset($environment["CRAZY_CLI_REPORT"])){
+
+            # Read the completed report before fixture teardown
+            $lines = json_decode(file_get_contents($environment["CRAZY_CLI_REPORT"]), true, flags: JSON_THROW_ON_ERROR);
+
+            # Confirm the real entrypoint reached the bootstrap
+            $this->assertContains(1, $lines[dirname(__DIR__, 3)."/src/Cli/Bootstrap.php"] ?? []);
+
+            # Reuse PHPUnit's executable line filtering
+            $runner
+                ->codeCoverage()
+                ->append(RawCodeCoverageData::fromXdebugWithoutPathCoverage($lines))
+            ;
+
+        }
+
+        # Return the exit status and both output streams
+        return $result;
 
     }
 

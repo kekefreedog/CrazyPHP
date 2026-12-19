@@ -93,66 +93,59 @@ class Validate {
      */
     public function __construct(array $formResult = []){
 
-        # Set input
-        $this->values = $formResult;
+        # Preserve the return shape for callers submitting a single field
+        $this->oneItemOnly = !empty($formResult["name"]) || !empty($formResult["type"]);
 
-        # Check if only one value
-        if( ( $formResult['name'] ?? false ) || ( $formResult['type'] ?? false )):
+        # Process both input shapes as a collection
+        $this->values = $this->oneItemOnly ? [
+            $formResult
+        ] : $formResult;
 
-            # Put input in an array
-            $formResult = [
-                $formResult
-            ];
+        # Validate every field regardless of its position in the form
+        foreach($this->values as &$input){
 
-            # Set 
-            $this->oneItemOnly = true;
-        
-        endif;
+            # Keep length-qualified types such as VARCHAR(255) supported
+            $type = strtoupper(trim($input["type"]));
 
-        # Iteration inputs
-        foreach($this->values as &$input)
+            # Dispatch to the validator for the declared type
+            if(str_starts_with($type, "INT")){
 
-            # Type int
-            if(strtoupper(substr(trim($input['type']), 0, 3)) == "INT")
-
-                # Action for varchar
+                # Check integer input
                 $this->_actionInt($input);
 
-            # Type int
-            elseif(strtoupper(substr(trim($input['type']), 0, 7)) == "DECIMAL")
+            }elseif(str_starts_with($type, "DECIMAL")){
 
-                # Action for varchar
+                # Check decimal input
                 $this->_actionDecimal($input);
-                
-            # Type Boolean
-            elseif(strtoupper(substr(trim($input['type']), 0, 4)) == "BOOL")
 
-                # Action for bool
+            }elseif(str_starts_with($type, "BOOL")){
+
+                # Check boolean input
                 $this->_actionBool($input);
-                
-            # Type Fil
-            elseif(strtoupper(substr(trim($input['type']), 0, 4)) == "FILE")
 
-                # Action for file
+            }elseif(str_starts_with($type, "FILE")){
+
+                # Check uploaded files
                 $this->_actionFile($input);
 
-            # Type array
-            elseif(strtoupper(substr(trim($input['type']), 0, 5)) == "ARRAY")
+            }elseif(str_starts_with($type, "ARRAY")){
 
-                # Action for array
+                # Check collection input
                 $this->_actionArray($input);
 
-            # Type varchar
-            if(strtoupper(substr(trim($input['type']), 0, 7)) == "VARCHAR")
+            }elseif(str_starts_with($type, "VARCHAR")){
 
-                # Action for varchar
+                # Check text input
                 $this->_actionVarchar($input);
 
-            # Type varchar
-            if(strtoupper(substr(trim($input['type']), 0, 4)) == "JSON")
+            }elseif(str_starts_with($type, "JSON")){
 
-                # Action for json
+                # Check JSON input
                 $this->_actionJson($input);
+
+            }
+
+        }
 
     }
 

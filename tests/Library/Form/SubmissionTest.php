@@ -1,0 +1,466 @@
+<?php declare(strict_types=1);
+/**
+ * Form Submission Tests
+ *
+ * Verify processing, validation and summaries for typed fields.
+ *
+ * PHP version 8.3
+ *
+ * @package    kzarshenas/crazyphp
+ * @author     kekefreedog <kevin.zarshenas@gmail.com>
+ * @copyright  2026 Kévin Zarshenas
+ */
+namespace Tests\Library\Form;
+
+/**
+ * Dependances
+ */
+use PHPUnit\Framework\Attributes\TestWith;
+use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Library\Form\Validate;
+use CrazyPHP\Library\Form\Process;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Form Submission
+ *
+ * Verify processing, validation and summaries for typed fields.
+ */
+class SubmissionTest extends TestCase {
+
+    /** Public Methods | Tests
+     ******************************************************
+     */
+
+    /**
+     * Test Typed Values
+     *
+     * Run built-in processors and callbacks in declaration order.
+     *
+     * @return void
+     */
+    public function testTypedValues():void {
+
+        # Pass mixed input types through the same form processor
+        $form = new Process([
+            [
+                "type"       =>  "INT",
+                "value"      =>  "007",
+                "process"    =>  [
+                    "intval"
+                ]
+            ],
+            [
+                "type"       =>  "DECIMAL",
+                "value"      =>  "-1.50",
+                "process"    =>  [
+                    "abs"
+                ]
+            ],
+            [
+                "type"       =>  "VARCHAR(100)",
+                "value"      =>  "  Démo équipe  ",
+                "process"    =>  [
+                    "trim",
+                    "clean",
+                    "strtoupper"
+                ]
+            ],
+            [
+                "type"       =>  "ARRAY",
+                "value"      =>  [
+                    "red",
+                    "blue"
+                ],
+                "process"    =>  [
+                    "array_reverse"
+                ]
+            ],
+            [
+                "type"       =>  "BOOL",
+                "value"      =>  "off",
+                "process"    =>  [
+                    "bool"
+                ]
+            ],
+            [
+                "type"       =>  "JSON",
+                "value"      =>  '  {"count":0}  ',
+                "process"    =>  [
+                    "trim"
+                ]
+            ],
+            [
+                "type"       =>  "FILE",
+                "value"      =>  [
+                    "document.txt"
+                ],
+                "process"    =>  [
+                    "current",
+                    "strtoupper"
+                ]
+            ],
+            [
+                "type"       =>  "FILE",
+                "value"      =>  "existing.txt",
+                "process"    =>  [
+                    "strtoupper"
+                ]
+            ],
+            [
+                "type"     =>  "INT",
+                "value"    =>  ""
+            ],
+            [
+                "type"     =>  "DECIMAL",
+                "value"    =>  ""
+            ]
+        ]);
+
+        # Assert concrete result types and preserve the existing file reference
+        $this->assertSame([
+            7,
+            1.5,
+            "DEMO_EQUIPE",
+            [
+                "blue",
+                "red"
+            ],
+            false,
+            '{"count":0}',
+            "DOCUMENT.TXT",
+            "existing.txt",
+            null,
+            null
+        ], array_column($form->getResult(), "value"));
+
+    }
+
+    /**
+     * Test Allowed Fields
+     *
+     * Compare selection by name with filtering by both name and type.
+     *
+     * @return void
+     */
+    public function testAllowedFields():void {
+
+        # Describe the public input fields
+        $conditions = [
+            [
+                "name"        =>  "title",
+                "type"        =>  "VARCHAR",
+                "required"    =>  true
+            ],
+            [
+                "name"    =>  "score",
+                "type"    =>  "INT"
+            ]
+        ];
+
+        # Include a wrong type and an undeclared field
+        $inputs = [
+            [
+                "name"     =>  "score",
+                "type"     =>  "ARRAY",
+                "value"    =>  []
+            ],
+            [
+                "name"     =>  "title",
+                "type"     =>  "VARCHAR",
+                "value"    =>  "Preview"
+            ],
+            [
+                "name"     =>  "hidden",
+                "type"     =>  "BOOL",
+                "value"    =>  true
+            ]
+        ];
+
+        # Accept the required field alone
+        $this->assertTrue(Validate::isItemsIn($inputs[1], $conditions));
+
+        # Reject undeclared fields
+        $this->assertFalse(Validate::isItemsIn($inputs, $conditions));
+
+        # Reject a submission missing the required title
+        $this->assertFalse(Validate::isItemsIn($inputs[0], $conditions));
+
+        # Preserve input order during name selection
+        $this->assertSame([
+            $inputs[0],
+            $inputs[1]
+        ], Process::itemsIn($inputs, $conditions));
+
+        # Retain only fields that also match the declared type
+        $this->assertSame([
+            $inputs[1]
+        ], Process::wash($inputs, $conditions));
+
+        # Require a descriptive error when selection misses a mandatory field
+        $this->expectException(CrazyException::class);
+
+        # Identify the missing field
+        $this->expectExceptionMessage("title");
+
+        # Select a submission with only the optional field
+        Process::itemsIn($inputs[0], $conditions);
+
+    }
+
+    /**
+     * Test Defaults And Summary
+     *
+     * Keep stored values separate from the human-readable confirmation.
+     *
+     * @return void
+     */
+    public function testDefaultsAndSummary():void {
+
+        # Exercise fallback values and presentation rules on one submission
+        $input = [
+            [
+                "name"        =>  "projectName",
+                "type"        =>  "VARCHAR",
+                "required"    =>  true,
+                "value"       =>  "",
+                "default"     =>  "Demo"
+            ],
+            [
+                "name"     =>  "password",
+                "type"     =>  "PASSWORD",
+                "value"    =>  "placeholder"
+            ],
+            [
+                "name"        =>  "roles",
+                "type"        =>  "ARRAY",
+                "required"    =>  true,
+                "value"       =>  [],
+                "default"     =>  [
+                    "reader"
+                ]
+            ],
+            [
+                "name"     =>  "count",
+                "type"     =>  "INT",
+                "value"    =>  0
+            ],
+            [
+                "name"     =>  "enabled",
+                "type"     =>  "BOOL",
+                "value"    =>  false
+            ],
+            [
+                "name"     =>  "offset",
+                "type"     =>  "DECIMAL",
+                "value"    =>  null
+            ],
+            [
+                "name"       =>  "metadata",
+                "type"       =>  "JSON",
+                "value"      =>  "{}",
+                "process"    =>  [
+                    "trim"
+                ]
+            ]
+        ];
+
+        # Follow the same processing sequence as the CLI
+        $processed = (new Process($input))->getResult();
+
+        # Apply defaults after processing
+        $validated = (new Validate($processed))->getResult();
+
+        # Check that compilation keeps false and zero and omits the unset decimal
+        $this->assertSame([
+            "projectName"    =>  "Demo",
+            "password"       =>  "placeholder",
+            "roles"          =>  [
+                "reader"
+            ],
+            "count"          =>  0,
+            "enabled"        =>  false,
+            "metadata"       =>  "{}"
+        ], Process::compilate($validated));
+
+        # Build the preview shown before confirmation
+        $summary = Process::getResultSummary($validated);
+
+        # Present a readable label
+        $this->assertSame("Demo", $summary["Project Name"]);
+
+        # Never include the password in the preview
+        $this->assertSame("*****", $summary["Password"]);
+
+        # Encode arrays for table display
+        $this->assertSame('["reader"]', $summary["Roles"]);
+
+        # Retain raw keys when requested by a programmatic caller
+        $this->assertSame("Demo", Validate::getResultSummary($validated, rawName: true)["projectName"]);
+
+    }
+
+    /**
+     * Test Validation Order And Result Shape
+     *
+     * Preserve the same defaults in single fields and multi-field submissions.
+     *
+     * @return void
+     */
+    public function testValidationOrderAndResultShape():void {
+
+        # Use a length-qualified text type and a JSON field
+        $fields = [
+            [
+                "name"        =>  "label",
+                "type"        =>  " varchar(32) ",
+                "required"    =>  true,
+                "default"     =>  "Draft",
+                "value"       =>  ""
+            ],
+            [
+                "name"        =>  "options",
+                "type"        =>  "JSON",
+                "required"    =>  true,
+                "default"     =>  "{}",
+                "value"       =>  ""
+            ]
+        ];
+
+        # Exercise both positions for both fields
+        foreach([
+            $fields,
+            array_reverse($fields)
+        ] as $inputs){
+
+            # Validate the entire submission
+            $values = (new Validate($inputs))->getResult();
+
+            # Compare the resulting values by field name
+            $this->assertSame("Draft", array_column($values, "value", "name")["label"]);
+
+            # Require the JSON fallback even before a text field
+            $this->assertSame("{}", array_column($values, "value", "name")["options"]);
+
+            # Keep the single-field result unwrapped
+            $this->assertSame($values[0], (new Validate($inputs[0]))->getResult());
+
+        }
+
+        # An empty collection contains no field to validate
+        $this->assertSame([], (new Validate())->getResult());
+
+    }
+
+    /**
+     * Test Invalid Field Types
+     *
+     * Reject invalid types at validation time before persisting the result.
+     *
+     * @param string $type Declared field type
+     * @param mixed $value Invalid submitted value
+     * @return void
+     */
+    #[TestWith([
+        "VARCHAR",
+        []
+    ])]
+    #[TestWith([
+        "ARRAY",
+        "flat"
+    ])]
+    #[TestWith([
+        "INT",
+        "unknown"
+    ])]
+    #[TestWith([
+        "DECIMAL",
+        "invalid"
+    ])]
+    public function testInvalidFieldTypes(string $type, mixed $value):void {
+
+        # Expect an application error for the identified field
+        $this->expectException(CrazyException::class);
+
+        # Keep the field name in the diagnostic
+        $this->expectExceptionMessage("example");
+
+        # Validate the unprocessed value
+        new Validate([
+            [
+                "name"     =>  "example",
+                "type"     =>  $type,
+                "value"    =>  $value
+            ]
+        ]);
+
+    }
+
+    /**
+     * Test Upload Errors
+     *
+     * Check both the boolean and exception forms of the validator.
+     *
+     * @return void
+     */
+    public function testUploadErrors():void {
+
+        # Accept the inclusive limit
+        $this->assertTrue(Validate::isValidFile([
+            "error"    =>  UPLOAD_ERR_OK,
+            "size"     =>  1000000
+        ]));
+
+        # Reject malformed metadata and unsuccessful uploads
+        foreach([
+            [],
+            [
+                "error"    =>  []
+            ],
+            [
+                "error"    =>  UPLOAD_ERR_NO_FILE
+            ],
+            [
+                "error"    =>  UPLOAD_ERR_INI_SIZE
+            ],
+            [
+                "error"    =>  UPLOAD_ERR_FORM_SIZE
+            ],
+            [
+                "error"    =>  UPLOAD_ERR_PARTIAL
+            ],
+            [
+                "error"    =>  UPLOAD_ERR_OK,
+                "size"     =>  1000001
+            ]
+        ] as $file){
+
+            # Return false in non-throwing mode
+            $this->assertFalse(Validate::isValidFile($file));
+
+        }
+
+        # Check the exception path used for form file fields
+        $this->expectException(CrazyException::class);
+
+        # Require a meaningful failure for an unselected file
+        $this->expectExceptionMessage("No file sent");
+
+        # Validate a complete PHP file descriptor
+        new Validate([
+            [
+                "name"     =>  "document",
+                "type"     =>  "FILE",
+                "value"    =>  [
+                    "name"        =>  "",
+                    "type"        =>  "",
+                    "tmp_name"    =>  "",
+                    "size"        =>  0,
+                    "error"       =>  UPLOAD_ERR_NO_FILE
+                ]
+            ]
+        ]);
+
+    }
+
+}
