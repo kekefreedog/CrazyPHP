@@ -313,11 +313,11 @@ class Mangodb implements CrazyDatabaseDriver {
             # Set object directly
             $databaseObject = $database;
 
-        # Get database object
-        $databaseObject = $this->client->$database;
+        # Preserve the selected database and materialize iterable collection names
+        $names = $databaseObject->listCollectionNames();
 
-        # Get collections of current database
-        $result = $databaseObject->listCollectionNames();
+        # Return the same array shape for client versions exposing an iterator
+        $result = is_array($names) ? $names : iterator_to_array($names, false);
 
         # Return result
         return $result;
@@ -649,13 +649,16 @@ class Mangodb implements CrazyDatabaseDriver {
                 # Convert string
                 $filter = new ObjectId($filter);
 
-        # Last result
-        $result = [
-            $collection->findOne($filters, $options)
+        # Retrieve the requested document
+        $document = $collection->findOne($filters, $options);
+
+        # Keep the result list empty when there is no match
+        $result = $document === null ? [] : [
+            $document
         ];
 
         # Return result
-        return $result === null ? [] : $result;
+        return $result;
 
     }
 
@@ -669,30 +672,15 @@ class Mangodb implements CrazyDatabaseDriver {
      */
     public function findLastOne(string $collectionName, string $database):array|null {
 
-        # Set result
-        $result = null;
-
-        # Check input
-        if(!$collectionName || empty($value) || !$database)
-
-            # Return result
-            return $result;
-
-        # Connect to database
-        $database = $this->client->$database;
-
-        # Connect to the collection
-        $collection = $database->$collectionName;
-
-        # Last result
-        $result = $collection->findOne([], [
-            'sort'    =>  [
-                '_id'    =>  -1
-            ],
+        # Use the same result list and input validation as other single-record lookups
+        $result = $this->findOne($collectionName, $database, [
+            "sort"    =>  [
+                "_id"    =>  -1
+            ]
         ]);
 
         # Return result
-        return $result === null ? [] : $result;
+        return $result;
 
     }
 

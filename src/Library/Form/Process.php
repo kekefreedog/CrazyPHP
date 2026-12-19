@@ -153,8 +153,11 @@ class Process {
      */
     private function _actionInt(array &$input = []):void {
 
-        # Check value is same type
-        if(!is_int($input['value']) && !@ctype_digit($input['value'])){
+        # Optional integer fields can be absent from an inserted document
+        $value = $input["value"] ?? null;
+
+        # Check the value before converting it
+        if(!is_int($value) && !(is_string($value) && ctype_digit($value))){
 
             # Check requierd
             if(

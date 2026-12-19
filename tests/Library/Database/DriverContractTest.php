@@ -15,6 +15,9 @@ namespace Tests\Library\Database;
 /**
  * Dependances
  */
+use CrazyPHP\Library\Database\Singleton\MongodbConnection;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use CrazyPHP\Library\Database\Driver\Mangodb;
 use CrazyPHP\Library\Database\Driver\Mariadb;
 use CrazyPHP\Library\Database\Driver\Mysql;
@@ -446,6 +449,245 @@ class DriverContractTest extends TestCase {
 
     }
 
+    /**
+     * Test Mongo Database And Collection Operations
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMongoCollectionOperations():void {
+
+        # Use the client recorder only in this process
+        $driver = $this->_mongoClient();
+
+        # Create the configured cache collection
+        $driver->createDatabase();
+
+        # Send configured account commands to the recorder
+        $driver->createUserFromConfig();
+
+        # Select the recorded database
+        $database = $driver->client->demo;
+
+        # Verify the application account
+        $this->assertSame("reader", $database->commands[0]["createUser"]);
+
+        # Check the default role
+        $this->assertSame([
+            "readWrite"
+        ], $database->commands[0]["roles"]);
+
+        # Use the configured database by default
+        $this->assertSame([
+            "cache"
+        ], $driver->getAllCollections());
+
+        # Detect a missing collection
+        $this->assertFalse($driver->hasCollection("Task", "demo"));
+
+        # Set the data for insertion
+        $document = [
+            "title"    =>  "Review"
+        ];
+
+        # Avoid implicit collection creation
+        $this->assertNull($driver->insertToCollection("Task", $document, "demo"));
+
+        # Explicitly create and insert through the adapter
+        $driver->insertToCollection("Task", $document, "demo", true);
+
+        # Keep the supplied record intact
+        $this->assertSame($document, $database->Task->arguments["insertOne"][0]);
+
+        # Accept the database instance directly
+        $this->assertSame([
+            "cache",
+            "Task"
+        ], $driver->getAllCollections($database));
+
+        # Release the singleton
+        MongodbConnection::disconnect();
+
+        # Reject a user outside the configuration
+        $this->expectException(CrazyException::class);
+
+        # Check the lookup failure
+        $driver->newClient("unknown");
+
+    }
+
+    /**
+     * Test Mongo Model Writes
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMongoWrites():void {
+
+        # Initialize the client recorder
+        $driver = $this->_mongoClient();
+
+        # Insert a task through the model
+        $inserted = (new Mongo(collection: "Task"))->ingestData([
+            "title"    =>  "New"
+        ])->run();
+
+        # Require the identifier returned by the client
+        $id = "000000000000000000000017";
+
+        # Preserve its string representation
+        $this->assertSame($id, $inserted[0]["id"]);
+
+        # Confirm one insert
+        $this->assertSame(1, $inserted[0]["count"]);
+
+        # Use the same connection across model instances
+        $tasks = $driver->client->demo->Task;
+
+        # Change only the title
+        $updated = (new Mongo(collection: "Task"))->parseId($id)->ingestData([
+            "title"    =>  "Updated"
+        ])->run();
+
+        # Require an acknowledged write
+        $this->assertSame(200, $updated[0]["code"]);
+
+        # Select the correct object
+        $this->assertSame($id, (string) $tasks->arguments["updateOne"][0]["_id"]);
+
+        # Use a partial update
+        $this->assertSame("Updated", $tasks->arguments["updateOne"][1]['$set']["title"]);
+
+        # Delete by identifier
+        $deleted = (new Mongo(collection: "Task"))->parseId($id)->pushToTrash()->run();
+
+        # Report success for one deleted document
+        $this->assertSame(200, $deleted[0]["code"]);
+
+        # Simulate a missing record
+        $tasks->success = false;
+
+        # Report a failed deletion
+        $this->assertSame(500, $driver->deleteOneToCollection("Task", $id, "demo")["code"]);
+
+        # Report an unacknowledged write
+        $this->assertSame(500, $driver->updateOneToCollection("Task", [
+            "title"    =>  "Retry"
+        ], $id, "demo")["code"]);
+
+    }
+
+    /**
+     * Test Mongo Lookup
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMongoLookup():void {
+
+        # Initialize the client recorder
+        $driver = $this->_mongoClient();
+
+        # Prepare an empty collection
+        $driver->client->demo->createCollection("Task");
+
+        # Capture the operations
+        $tasks = $driver->client->demo->Task;
+
+        # Keep the empty result explicit
+        $this->assertSame([], $driver->find("Task", "demo"));
+
+        # Simulate a BSON document
+        $document = (object) [
+            "title"    =>  "Latest"
+        ];
+
+        # Return the record from the client
+        $tasks->documents = [
+            $document
+        ];
+
+        # Retrieve the record by identifier
+        $id = "000000000000000000000017";
+
+        # Preserve the returned document
+        $this->assertSame([$document], (new Mongo(collection: "Task"))->parseId($id)->run());
+
+        # Convert the identifier before querying
+        $this->assertSame($id, (string) $tasks->arguments["findOne"][0]["_id"]);
+
+        # Retrieve the newest record as a result list
+        $this->assertSame([$document], $driver->findLastOne("Task", "demo"));
+
+        # Sort by descending identifier
+        $this->assertSame(-1, $tasks->arguments["findOne"][1]["sort"]["_id"]);
+
+        # Return an empty list when no document matches
+        $tasks->documents = [];
+
+        # Keep the absent document out of the result list
+        $this->assertSame([], $driver->findLastOne("Task", "demo"));
+
+    }
+
+    /**
+     * Test Disconnected Database
+     *
+     * @param string $class Database driver
+     * @param string $operation Provisioning action
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class,
+        "createUser"
+    ])]
+    #[TestWith([
+        Mysql::class,
+        "createUser"
+    ])]
+    #[TestWith([
+        Mangodb::class,
+        "createUser"
+    ])]
+    #[TestWith([
+        Mariadb::class,
+        "createUserFromConfig"
+    ])]
+    #[TestWith([
+        Mysql::class,
+        "createUserFromConfig"
+    ])]
+    #[TestWith([
+        Mangodb::class,
+        "createUserFromConfig"
+    ])]
+    #[TestWith([
+        Mariadb::class,
+        "createDatabase"
+    ])]
+    #[TestWith([
+        Mysql::class,
+        "createDatabase"
+    ])]
+    public function testDisconnectedDatabase(string $class, string $operation):void {
+
+        # Prepare a disconnected driver
+        $driver = new $class();
+
+        # Reject the operation before any write
+        $this->expectException(CrazyException::class);
+
+        # Describe the missing connection
+        $this->expectExceptionMessage("newClient");
+
+        # Attempt provisioning without opening a connection
+        $driver->{$operation}();
+
+    }
+
     /** Private Methods
      ******************************************************
      */
@@ -476,6 +718,43 @@ class DriverContractTest extends TestCase {
 
         # Provide the recording driver
         $reflection->getProperty("mongodb")->setValue($result, $driver);
+
+        # Return result
+        return $result;
+
+    }
+
+    /**
+     * Prepare Mongo Client
+     *
+     * @return Mangodb
+     */
+    private function _mongoClient():Mangodb {
+
+        # Prepare result
+        $result = null;
+
+        # Load the optional driver doubles only for isolated client tests
+        require __DIR__."/fixtures/Mongo.php";
+
+        # Keep a single database configuration
+        unlink($this->_root."/config/Database.json");
+
+        # Provide local settings for the connection factory
+        file_put_contents($this->_root."/config/Database.yml", <<<'YAML'
+Database:
+  collection:
+    mongodb:
+      host: 127.0.0.1
+      port: 27017
+      database: [demo]
+      users:
+        - login: reader
+          password: fixture
+YAML);
+
+        # Run the real connection factory against the recorder
+        $result = (new Mangodb())->newClient();
 
         # Return result
         return $result;

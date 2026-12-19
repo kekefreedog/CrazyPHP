@@ -16,6 +16,10 @@ namespace Tests\Core;
  * Dependances
  */
 use CrazyPHP\Library\File\Config as FileConfig;
+use CrazyPHP\Driver\Model\Config as ConfigDriver;
+use PHPUnit\Framework\Attributes\TestWith;
+use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Model\Context;
 use CrazyPHP\Library\Array\Arrays;
 use CrazyPHP\Library\Cache\Cache;
 use PHPUnit\Framework\TestCase;
@@ -273,5 +277,143 @@ class ModelDriverConfigTest extends TestCase {
 
     /* Template handlebars */
     const TEST_TEMPLATE = "{{id}} is corresponding to {{name}}";
+
+    /**
+     * Test Invalid Configuration Driver
+     *
+     * @param string $name Configuration model
+     * @param string $root Data path
+     * @param bool $attributes Include field definitions
+     * @param string $message Error category
+     * @return void
+     */
+    #[TestWith([
+        "Invalid",
+        "",
+        false,
+        "isn't supported"
+    ])]
+    #[TestWith([
+        "Router",
+        "",
+        false,
+        "No attributes"
+    ])]
+    #[TestWith([
+        "Router",
+        "",
+        true,
+        "Root parameter"
+    ])]
+    #[TestWith([
+        "Router",
+        "Router.unavailable",
+        true,
+        "isn't valid"
+    ])]
+    public function testInvalidConfigurationDriver(string $name, string $root, bool $attributes, string $message):void {
+
+        # Expect a configuration error
+        $this->expectException(CrazyException::class);
+
+        # Preserve the specific validation message
+        $this->expectExceptionMessage($message);
+
+        # Attempt creation with an incomplete definition
+        new ConfigDriver(name: $name, root: $root, attributes: $attributes ? [
+            [
+                "name"    =>  "name",
+                "type"    =>  "VARCHAR"
+            ]
+        ] : []);
+
+    }
+
+    /**
+     * Test Invalid Limit
+     *
+     * @return void
+     */
+    public function testInvalidLimit():void {
+
+        # Use the registered model
+        $model = $this->prepareModelRouter();
+
+        # Reject a string in the integer limit option
+        $this->expectException(CrazyException::class);
+
+        # Explain the required type
+        $this->expectExceptionMessage("integer");
+
+        # Read through the controller-facing API
+        $model->readWithFilters(options: [
+            "limit"    =>  "many"
+        ]);
+
+    }
+
+    /**
+     * Test Unsupported Record Lookup
+     *
+     * @return void
+     */
+    public function testUnsupportedRecordLookup():void {
+
+        # Require a controlled exception
+        $this->expectException(CrazyException::class);
+
+        # Explain that this driver does not support ID lookups
+        $this->expectExceptionMessage("Get Id");
+
+        # Request an individual record
+        $this->prepareModelRouter()->readById(1);
+
+    }
+
+    /**
+     * Test Missing Entity
+     *
+     * @param string|null $entity Requested entity
+     * @param string $message Error category
+     * @return void
+     */
+    #[TestWith([
+        null,
+        "Entity is missing"
+    ])]
+    #[TestWith([
+        "Unknown",
+        "isn't supported"
+    ])]
+    public function testMissingEntity(?string $entity, string $message):void {
+
+        # Preserve surrounding routing data
+        $previous = $GLOBALS[Context::PREFIX] ?? [];
+
+        # Isolate the simulated request
+        try{
+
+            # Set the route parameters
+            Context::set([
+                "entity"    =>  $entity
+            ], "routes.current.parameters");
+
+            # Reject the invalid route
+            $this->expectException(CrazyException::class);
+
+            # Preserve the diagnostic
+            $this->expectExceptionMessage($message);
+
+            # Resolve the current entity
+            Model::checkEntityInContext();
+
+        }finally{
+
+            # Restore routing data
+            $GLOBALS[Context::PREFIX] = $previous;
+
+        }
+
+    }
 
 }
