@@ -255,6 +255,68 @@ class ConfigTest extends TestCase {
     }
 
     /**
+     * Test Multiple Configuration Reads
+     *
+     * Keep false and zero while skipping missing and null keys across documents.
+     *
+     * @return void
+     */
+    public function testMultipleConfigurationReads():void {
+
+        # Provide a second document alongside the existing Front fixture
+        $path = $this->_root."/config/Options.yml";
+
+        # Include explicit values that would fail a truthiness check
+        Yaml::create($path, [
+            "Options"    =>  [
+                "enabled"    =>  false,
+                "limit"      =>  0,
+                "unset"      =>  null
+            ]
+        ]);
+
+        # Mix separators and retain only the requested keys
+        self::assertSame([
+            "Options"    =>  [
+                "enabled"    =>  false,
+                "limit"      =>  0
+            ],
+            "Front"      =>  [
+                "bundler"    =>  "webpack"
+            ]
+        ], Config::get([
+            "Options/enabled",
+            "Options.unset",
+            "Front___bundler",
+            "Options.missing",
+            "Options.limit"
+        ]));
+
+        # Remove the isolated document to verify reuse of the cached values
+        unlink($path);
+
+        # Read the same value again with another separator
+        self::assertSame([
+            "Options"    =>  [
+                "limit"    =>  0
+            ]
+        ], Config::get("Options___limit"));
+
+        # Keep a missing key distinct from a missing file
+        self::assertSame([], Config::get("Options.missing"));
+
+        # Report missing documents during a group lookup
+        self::expectExceptionMessage('No config file found for "Absent".');
+
+        # Combine a cached document and an absent one
+        Config::get([
+            "Front.bundler",
+            "Absent.key"
+        ]);
+
+    }
+
+    /**
      * Test Set Value Replaces Shorter List
      *
      * @return void
