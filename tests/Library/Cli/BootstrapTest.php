@@ -14,9 +14,12 @@ namespace Tests\Library\Cli;
  * Dependances
  */
 use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
+use CrazyPHP\Model\Partial\Delete as DeletePartial;
+use CrazyPHP\Library\File\Partial;
 use PHPUnit\Runner\CodeCoverage;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
+use CrazyPHP\Model\Env;
 
 /**
  * Bootstrap Test
@@ -678,6 +681,129 @@ CLIENT);
 
             # Explain the invalid command before prompting for any fields
             $this->assertStringContainsString("valid command and valid arguments", $output.$error);
+
+        }
+
+    }
+
+    /**
+     * Test Partial Lifecycle
+     *
+     * Exercise the interactive command in the temporary application.
+     *
+     * @return void
+     */
+    public function testPartialLifecycle():void {
+
+        # Prepare the project's frontend directory
+        $front = $this->_root."/app/Front";
+
+        # Prepare the stylesheet directory
+        mkdir($front."/style/scss", 0755, true);
+
+        # Keep an existing page registration in the TypeScript entrypoint
+        $script = <<<'TYPESCRIPT'
+/** Crazy Global Partials
+ ******************************************************
+ */
+import Menu from "../Environment/Partials/Menu";
+let globalPartials = {
+    "menu": Menu
+};
+TYPESCRIPT;
+
+        # Save the entrypoint
+        file_put_contents($front."/index.ts", $script);
+
+        # Keep an unrelated partial and a subsequent section in the stylesheet
+        $styles = "// Partials\n@import './partial/menu';\n// Components\n";
+
+        # Save the stylesheet
+        file_put_contents($front."/style/scss/index.scss", $styles);
+
+        # Request a partial through the real CLI
+        [$status, $output, $error] = $this->_run("CrazyCommand", [
+            "new",
+            "partial",
+            "--yes"
+        ], "badge\n");
+
+        # Confirm successful creation
+        $this->assertSame(0, $status, $output.$error);
+
+        # Track the generated assets
+        $files = [
+            $this->_root."/app/Environment/Partials/Badge.ts",
+            $front."/style/scss/partial/_badge.scss",
+            $this->_root."/assets/Hbs/partials/badge.hbs"
+        ];
+
+        # Check each generated file
+        foreach($files as $file)
+
+            # Verify the path in the temporary application
+            $this->assertFileExists($file, $output.$error);
+
+        # Check registration in the browser entrypoint
+        $this->assertStringContainsString('"badge": Badge', file_get_contents($front."/index.ts"));
+
+        # Confirm stylesheet registration
+        $this->assertStringContainsString("./partial/badge", file_get_contents($front."/style/scss/index.scss"));
+
+        # Point the removal command at the generated application
+        Env::set([
+            "app_root"           =>  $this->_root,
+            "trash_path"         =>  $this->_root."/.trash",
+            "crazyphp_root"      =>  dirname(__DIR__, 3),
+            "phpunit_test"       =>  true,
+            "config_location"    =>  "@crazyphp_root/resources/Yml"
+        ]);
+
+        # Exercise removal without a terminal-dependent multi-select prompt
+        try{
+
+            # Confirm the target belongs to this project
+            $this->assertSame($files[0], File::path(Partial::get("Badge")["script"]));
+
+            # Select just the newly generated partial
+            $delete = new DeletePartial([
+                "partial"    =>  [
+                    [
+                        "value"    =>  [
+                            "Badge"
+                        ]
+                    ]
+                ]
+            ]);
+
+            # Remove its registrations and move its files to the application trash
+            $delete->run();
+
+            # Check every generated asset
+            foreach($files as $file)
+
+                # Require the file to leave its original location
+                $this->assertFileDoesNotExist($file);
+
+            # Reopen the TypeScript entrypoint
+            $remaining = file_get_contents($front."/index.ts");
+
+            # Preserve the unrelated menu
+            $this->assertStringContainsString('"menu": Menu', $remaining);
+
+            # Remove the generated TypeScript registration
+            $this->assertStringNotContainsString("Badge", $remaining);
+
+            # Keep unrelated imports
+            $this->assertStringContainsString("./partial/menu", file_get_contents($front."/style/scss/index.scss"));
+
+            # Remove the generated stylesheet import
+            $this->assertStringNotContainsString("./partial/badge", file_get_contents($front."/style/scss/index.scss"));
+
+        }finally{
+
+            # Remove the temporary application paths
+            Env::reset();
 
         }
 

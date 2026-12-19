@@ -243,81 +243,76 @@ class Composer {
      */
     public static function setValue(string $key = "", mixed $data = [], bool $createIfNotExists = true, string $path = self::PATH["composer.json"]):void {
 
-        # Parse key
-        $key = str_replace(FileConfig::SEPARATOR, "___", $key);
+        # Ignore an absent target path
+        if($path){
 
-        # Explode keys 
-        $keys = explode("___", $key);
+            # Normalize nested keys using the configuration separators
+            $keys = explode("___", str_replace(FileConfig::SEPARATOR, "___", $key));
 
-        # Check config file
-        if(!$path || empty($keys))
+            # Require an existing manifest
+            if(!File::exists($path))
 
-            # Stop script
-            return;
+                # Report the missing file
+                throw new CrazyException(
+                    "No config file found for \"".$keys[0]."\".",
+                    500,
+                    [
+                        "custom_code"    =>  "package-001"
+                    ]
+                );
 
-        # Check not multiple file
-        if(!File::exists($path))
+            # Read the complete document to retain sibling values
+            $document = Json::open($path);
 
-            # New Exception
-            throw new CrazyException(
-                "No config file found for \"".$keys[0]."\".", 
-                500,
-                [
-                    "custom_code"    =>  "package-001",
-                ]
-            );
+            # Require an object or array
+            if(!is_array($document))
 
-        # Open File
-        $fileData = Json::open($path);
+                # Report invalid manifest data
+                throw new CrazyException(
+                    "Expected a JSON object or array in ".$path,
+                    500,
+                    [
+                        "custom_code"    =>  "package-011"
+                    ]
+                );
 
-        # Check if is array
-        if(!is_array($fileData))
+            # Start at the document root
+            $cursor = &$document;
 
-            # New Exception
-            throw new CrazyException(
-                "package.json isn't valid... Array awaited !", 
-                500,
-                [
-                    "custom_code"    =>  "package-011",
-                ]
-            );
+            # Track whether the requested path can be updated
+            $writable = true;
 
-        
+            # Traverse the requested path
+            foreach($keys as $part){
 
-        # Declare cursor
-        $cursor = &$fileData;
+                # Keep update-only calls from creating missing entries
+                if(!isset($cursor[$part]) && !$createIfNotExists){
 
-        # Iteration filedata
-        $i=0;while(isset($keys[$i])){
+                    # Leave the file unchanged
+                    $writable = false;
 
-            # Check cursor.key isset
-            if(!isset($cursor[$keys[$i]]))
+                    # Stop traversal
+                    break;
 
-                # Check if key should be create
-                if($createIfNotExists)
+                }
 
-                    # Create key
-                    $cursor[$keys[$i]] = [];
+                # Follow the entry by reference
+                $cursor = &$cursor[$part];
 
-                # Else
-                else
+            }
 
-                    # Exit
-                    return;
+            # Write only a resolved target
+            if($writable){
 
-            # Update the cursor
-            $cursor = &$cursor[$keys[$i]];
+                # Replace the entire selected value
+                $cursor = $data;
 
-        $i++;}
+                # Avoid merging obsolete values back into the updated document
+                Json::set($path, $document, mergeValues: false);
 
-        # Set value in cursor
-        $cursor = $data;
+            }
 
-        # Set last resultCursor
-        $result = $fileData;
-
-        # Set value
-        Json::set($path, $result, true);
+        }
 
     }
 
