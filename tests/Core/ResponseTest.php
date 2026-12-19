@@ -1113,4 +1113,301 @@ class ResponseTest extends TestCase {
 
     }
 
+    /**
+     * Test Json Fallback
+     *
+     * Encode an array response with no explicit content type.
+     *
+     * @return void
+     */
+    public function testJsonFallback():void {
+
+        # Prepare a plain response
+        $response = new Response();
+
+        # Retain the fluent API for an unspecified MIME type
+        $response
+            ->setContentType("")
+            ->pushContext()
+            ->pushContent()
+            ->setContent([
+                "active"    =>  true
+            ])
+            ->prepare()
+        ;
+
+        # Verify the fallback body
+        $this->assertSame('{"active":true}', (string) $response->response->getBody());
+
+    }
+
+    /**
+     * Test Response Completion
+     *
+     * Keep page state while deleting an application cookie and running completion hooks.
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    public function testResponseCompletion():void {
+
+        # Set the current page identity
+        $_COOKIE[Page::COOKIE_UUID_STATE] = "sample-page";
+
+        # Register a response replacement and a void observer
+        $GLOBALS[Context::PREFIX]["ROUTES"]["CURRENT"]["ONTERMINATE"] = [
+            static fn(HttpResponse $response):HttpResponse => $response->withHeader("X-Completed", "yes"),
+            static fn(HttpResponse $response):null => null
+        ];
+
+        # Prepare the response
+        $response = new Response();
+
+        # Check the emitted body
+        $this->expectOutputString("complete");
+
+        # Send the response
+        $response
+            ->deleteCookie("theme")
+            ->setContent("complete")
+            ->send()
+        ;
+
+        # Check both hooks ran with the replacement retained
+        $this->assertSame("yes", $response->response->getHeaderLine("X-Completed"));
+
+        # Read outgoing cookies
+        $cookies = $response->response->getHeader("Set-Cookie");
+
+        # Verify the page identity is restored
+        $this->assertStringContainsString("=sample-page;", $cookies[1]);
+
+        # Verify theme deletion
+        $this->assertStringStartsWith("theme=;", $cookies[2]);
+
+        # Verify immediate expiry
+        $this->assertStringContainsString("Max-Age=0", $cookies[2]);
+
+    }
+
+    /**
+     * Test Missing Response Format
+     *
+     * Reject a project without an API format.
+     *
+     * @return void
+     */
+    public function testMissingResponseFormat():void {
+
+        # Configure a blank format
+        Config::setValue("Router.parameters.api.format", "");
+
+        # Check the missing format error
+        $this->expectExceptionMessage("Response format isn't valid");
+
+        # Initialize the API response
+        new ApiResponse();
+
+    }
+
+    /**
+     * Test Numeric Response Format
+     *
+     * Reject a scalar of the wrong type.
+     *
+     * @return void
+     */
+    public function testNumericResponseFormat():void {
+
+        # Supply an unsupported numeric format
+        Config::setValue("Router.parameters.api.format", 42);
+
+        # Check the offending format
+        $this->expectExceptionMessage("\"42\" isn't valid");
+
+        # Initialize the API response
+        new ApiResponse();
+
+    }
+
+    /**
+     * Test Controller Multipart Parsing
+     *
+     * Expose multipart fields through the controller compatibility method.
+     *
+     * @return void
+     */
+    public function testControllerMultipartParsing():void {
+
+        # Pass a single text field through the controller
+        $result = Controller::parseMultipartData(
+            "--a\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nExample\r\n--a--"
+        );
+
+        # Check the parsed value
+        $this->assertSame("Example", $result["post"]["title"]);
+
+    }
+
+    /**
+     * Test Asset File Body
+     *
+     * Use registered file contents and MIME type when creating a streamed response.
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testAssetFileBody():void {
+
+        # Select a disposable file cache
+        Env::set([
+            "cache_driver"    =>  "Files"
+        ]);
+
+        # Prepare an asset file
+        file_put_contents($this->_root."/report.txt", "Example report");
+
+        # Declare the asset in this application
+        file_put_contents($this->_root."/config/Asset.yml", "Asset:\n  report: '@app_root/report.txt'\n");
+
+        # Read the collection
+        $assets = new \CrazyPHP\Model\Asset();
+
+        # Keep the original context
+        $context = $assets->getContext();
+
+        # Ignore a blank subcontext
+        $assets->appendContext();
+
+        # Verify the existing context
+        $this->assertSame($context, $assets->getContext());
+
+        # Ignore blank selections
+        $assets->get([
+            "",
+            "report"
+        ]);
+
+        # Build the response
+        $response = new Response();
+
+        # Stream the selected asset
+        $response->setContent($assets)->prepare();
+
+        # Verify response metadata
+        $this->assertSame("text/plain", $response->getContentType());
+
+        # Verify the response stream
+        $this->assertSame("Example report", (string) $response->response->getBody());
+
+    }
+
+    /**
+     * Test Missing Asset File
+     *
+     * Reject unavailable registered files across every access method.
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testMissingAssetFile():void {
+
+        # Select a disposable file cache
+        Env::set([
+            "cache_driver"    =>  "Files"
+        ]);
+
+        # Register a missing file
+        file_put_contents($this->_root."/config/Asset.yml", "Asset:\n  report: '@app_root/missing.txt'\n");
+
+        # Initialize the asset reader
+        $assets = new \CrazyPHP\Model\Asset();
+
+        # Select the unavailable file
+        $assets->get("report");
+
+        # Check all lookup methods
+        foreach([
+            "open",
+            "getPath",
+            "getMimeType"
+        ] as $method){
+
+            # Check the lookup
+            try{
+
+                # Access missing metadata or contents
+                $assets->{$method}();
+
+                # Reject a successful read
+                $this->fail("Unexpected asset from $method");
+
+            }catch(CrazyException $exception){
+
+                # Check the file error
+                $this->assertStringContainsString("don't exists", $exception->getMessage());
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Test Unregistered Asset
+     *
+     * Reject asset lookup before a collection exists.
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testUnregisteredAsset():void {
+
+        # Select a disposable file cache
+        Env::set([
+            "cache_driver"    =>  "Files"
+        ]);
+
+        # Require an explicit registration
+        $this->expectExceptionMessage("Please register asset");
+
+        # Check a missing collection
+        (new \CrazyPHP\Model\Asset())->get("report");
+
+    }
+
+    /**
+     * Test Plain Request
+     *
+     * Preserve an unrecognized POST media type for custom handlers.
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testPlainRequest():void {
+
+        # Load the bounded input fixture
+        require_once dirname(__DIR__)."/Library/Http/RequestInput.php";
+
+        # Set a plain body
+        \CrazyPHP\Library\Http\RequestInput::$body = "plain data";
+
+        # Set the request type
+        $_SERVER["CONTENT_TYPE"] = "text/plain";
+
+        # Select POST dispatch
+        $_SERVER["REQUEST_METHOD"] = "POST";
+
+        # Check raw body access
+        $this->assertSame("plain data", Controller::getHttpRequestData());
+
+        # Ignore unnamed header lookups
+        $this->assertNull(Controller::getHeaderFromRequest());
+
+    }
+
 }

@@ -177,4 +177,34 @@ class FirewallTest extends TestCase {
 
     }
 
+    /**
+     * Test Request Addresses
+     *
+     * Read valid client address metadata and check the default rules.
+     *
+     * @return void
+     */
+    public function testRequestAddresses():void {
+
+        # Prepare a request carrying client IP metadata
+        $request = new ServerRequest("GET", "/", [], null, "1.1", [
+            "HTTP_CLIENT_IP"    =>  "192.0.2.1"
+        ]);
+
+        # Check client metadata
+        $this->assertSame("192.0.2.1", Firewall::getClientIp($request));
+
+        # Prepare forwarded metadata
+        $forwarded = new ServerRequest("GET", "/", [], null, "1.1", [
+            "HTTP_X_FORWARDED_FOR"    =>  "192.0.2.2"
+        ]);
+
+        # Check forwarded metadata
+        $this->assertSame("192.0.2.2", Firewall::getClientIp($forwarded));
+
+        # Verify the default configuration permits the example address
+        $this->assertFalse(Firewall::isBlocked("192.0.2.1"));
+
+    }
+
 }

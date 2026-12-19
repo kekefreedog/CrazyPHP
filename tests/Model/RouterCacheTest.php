@@ -983,4 +983,395 @@ YAML);
 
     }
 
+    /**
+     * Test Scalar Middleware Routes
+     *
+     * Normalize singular middleware declarations and per-route prefix overrides for app and API routes.
+     *
+     * @return void
+     */
+    public function testScalarMiddlewareRoutes():void {
+
+        # Define scalar patterns with and without a route prefix
+        $routes = [
+            [
+                "middleware"    =>  "first",
+                "patterns"      =>  "/items/",
+                "prefix"        =>  "shop"
+            ],
+            [
+                "middleware"    =>  "second",
+                "patterns"      =>  "public",
+                "prefix"        =>  ""
+            ],
+            [
+                "patterns"    =>  "ignored"
+            ]
+        ];
+
+        # Configure application routes
+        file_put_contents($this->_root."/settings/Router.yml", "Router:\n  app: ".json_encode($routes, JSON_THROW_ON_ERROR));
+
+        # Configure API routes
+        file_put_contents(
+            $this->_root."/settings/Api.yml",
+            "Api:\n  v2:\n    enable: true\n    routers: ".json_encode($routes, JSON_THROW_ON_ERROR)
+        );
+
+        # Prepare normalized keys
+        $expected = [
+            "/shop/items/"    =>  [
+                self::class."::first"
+            ],
+            "/public/"        =>  [
+                self::class."::second"
+            ]
+        ];
+
+        # Check application middleware
+        $this->assertSame($expected, Middleware::getAllFromApp());
+
+        # Check API middleware
+        $this->assertSame([
+            "/api/shop/items/"    =>  $expected["/shop/items/"],
+            "/api/public/"        =>  $expected["/public/"]
+        ], Middleware::getAllFromApi());
+
+    }
+
+    /**
+     * Test Callback Cache Restrictions
+     *
+     * Permit in-memory closures while rejecting serialization to disk.
+     *
+     * @return void
+     */
+    public function testCallbackCacheRestrictions():void {
+
+        # Create the adapter
+        $router = new FastRoute();
+
+        # Register a local callback
+        $router->addRoute("local", static fn():string => "ok");
+
+        # Supply a current URI
+        $_SERVER["REQUEST_URI"] = "/local";
+
+        # Check current request lookup
+        $this->assertIsCallable($router->getCallback([
+            ""
+        ]));
+
+        # Check cache restrictions
+        $this->expectExceptionMessage("Cached router callbacks");
+
+        # Try exporting to the fixture
+        $router->dumpOnDisk($this->_root."/routes.php");
+
+    }
+
+    /**
+     * Test Cache Format Mismatch
+     *
+     * Reject stale cache formats before reading routes.
+     *
+     * @return void
+     */
+    public function testCacheFormatMismatch():void {
+
+        # Create a cache from an unrelated adapter
+        $path = $this->_root."/routes.php";
+
+        # Write an empty table
+        file_put_contents($path, "<?php return [];");
+
+        # Check the diagnostic
+        $this->expectExceptionMessage("Incompatible router cache");
+
+        # Read the unsupported cache
+        (new FastRoute())->loadFromDisk($path);
+
+    }
+
+    /**
+     * Test Unsupported Method
+     *
+     * Reject unknown verbs on registration.
+     *
+     * @return void
+     */
+    public function testUnsupportedMethod():void {
+
+        # Check the diagnostic
+        $this->expectExceptionMessage("Unsupported request method");
+
+        # Register an invalid verb
+        (new FastRoute())->addRoute("page", static fn():string => "page", "INVALID");
+
+    }
+
+    /**
+     * Test Websocket Events
+     *
+     * Drive the worker callbacks against an in-memory connection.
+     *
+     * @return void
+     */
+    public function testWebsocketEvents():void {
+
+        # Load the test worker
+        require_once dirname(__DIR__)."/Library/Cli/WorkerRecorder.php";
+
+        # Use a worker that never opens a socket
+        $this->assertTrue(class_alias(\Tests\Library\Cli\WorkerRecorder::class, \Workerman\Worker::class));
+
+        # Initialize the websocket service
+        $service = new \CrazyPHP\Core\Websocket();
+
+        # Read its registered callbacks
+        $worker = (new \ReflectionProperty($service, "_websocketServer"))->getValue($service);
+
+        # Prepare a connection observer
+        $connection = new class {
+
+            /** @var string Last server reply */
+            public string $reply = "";
+
+            /**
+             * Capture Reply
+             *
+             * @param string $message Echo response
+             * @return void
+             */
+            public function send(string $message):void {
+
+                # Save the server message
+                $this->reply = $message;
+
+            }
+
+        };
+
+        # Check the event order
+        $this->expectOutputString(
+            "New Crazy connection\nReceived: ping\nCrazy Connection closed\nsocket:restart".PHP_EOL
+        );
+
+        # Open the connection
+        ($worker->onConnect)($connection);
+
+        # Deliver a message
+        ($worker->onMessage)($connection, "ping");
+
+        # Check the reply
+        $this->assertSame("Crazy Echo: ping", $connection->reply);
+
+        # Close the connection
+        ($worker->onClose)($connection);
+
+        # Restart the service
+        $service->restart();
+
+    }
+
+    /**
+     * Test Scalar Route Methods
+     *
+     * Apply application and API method filters consistently.
+     *
+     * @return void
+     */
+    public function testScalarRouteMethods():void {
+
+        # Prepare a route with its own prefix
+        $route = [
+            "name"          =>  "Products",
+            "controller"    =>  self::class,
+            "patterns"      =>  "products",
+            "prefix"        =>  "shop",
+            "methods"       =>  [
+                "GET",
+                "POST"
+            ]
+        ];
+
+        # Configure the allowed method
+        $config = [
+            "Router"    =>  [
+                "methods"    =>  "get",
+                "app"        =>  [
+                    $route
+                ]
+            ]
+        ];
+
+        # Parse inherited method restrictions
+        $routes = LibraryRouter::parseCollection($config);
+
+        # Verify only one method remains
+        $this->assertCount(1, $routes["app"]);
+
+        # Verify the explicit prefix
+        $this->assertSame("/shop/products/", $routes["app"][0]["pattern"]);
+
+        # Select the same method for API routes
+        file_put_contents($this->_root."/settings/Router.yml", "Router: {methods: get, prefix: {api: api}}");
+
+        # Configure an API route
+        file_put_contents(
+            $this->_root."/settings/Api.yml",
+            "Api:\n  v2:\n    enable: true\n    prefix: v2\n    routers:\n      - ".json_encode($route, JSON_THROW_ON_ERROR)
+        );
+
+        # Check the corresponding API route
+        $this->assertSame($routes["app"], LibraryRouter::parseApiCollection()["api"]);
+
+    }
+
+    /**
+     * Test Route File Cleanup
+     *
+     * Leave unregistered files alone when app and API routes lack generated artifacts.
+     *
+     * @return void
+     */
+    public function testRouteFileCleanup():void {
+
+        # Point route definitions at the disposable project
+        $folder = $this->_root."/app/Environment/Page/News";
+
+        # Create a partially populated page
+        mkdir($folder, 0700, true);
+
+        # Retain a user file
+        file_put_contents($folder."/custom.txt", "keep");
+
+        # Select an application route and API route
+        $command = new \CrazyPHP\Model\Router\Delete([
+            "routers"    =>  [
+                [
+                    "value"    =>  [
+                        "app.News",
+                        "api.News"
+                    ]
+                ]
+            ]
+        ]);
+
+        # Read the route selection
+        $command->runRetrieveRouter();
+
+        # Skip absent page scripts
+        $command->runDeleteIndexFile();
+
+        # Skip absent styles
+        $command->runDeleteStyleFile();
+
+        # Skip absent templates
+        $command->runDeleteTemplate();
+
+        # Skip missing controllers
+        $command->runDeleteControllerFile();
+
+        # Keep non-empty directories
+        $command->runRemoveFolder();
+
+        # Check custom content survives
+        $this->assertSame("keep", file_get_contents($folder."/custom.txt"));
+
+    }
+
+    /**
+     * Test Duplicate Route Name
+     *
+     * Reject an existing app route before replacing its files.
+     *
+     * @return void
+     */
+    public function testDuplicateRouteName():void {
+
+        # Provide an existing page declaration
+        $command = new Create([
+            "router"    =>  [
+                [
+                    "name"     =>  "type",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  "app"
+                ],
+                [
+                    "name"     =>  "name",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  "Page"
+                ]
+            ]
+        ]);
+
+        # Check the duplicate error
+        $this->expectExceptionMessage("already exists");
+
+        # Validate the supplied name
+        $command->runPrepareRouter();
+
+    }
+
+    /**
+     * Test Missing Router Type
+     *
+     * Allow cleanup when the generated router type was already removed.
+     *
+     * @return void
+     */
+    public function testMissingRouterType():void {
+
+        # Provide a missing type
+        $command = new \CrazyPHP\Model\RouterType\Delete([
+            "router"    =>  [
+                [
+                    "value"    =>  [
+                        "slug"
+                    ]
+                ]
+            ]
+        ]);
+
+        # Resolve the type
+        $command->runRetrieveRouter();
+
+        # Skip its missing class
+        $command->runDeleteScriptFile();
+
+        # Confirm no controller tree was created
+        $this->assertDirectoryDoesNotExist($this->_root."/app");
+
+    }
+
+    /**
+     * Test Cache Clear Request
+     *
+     * Clear the isolated file cache on an explicit refresh request.
+     *
+     * @return void
+     */
+    public function testCacheClearRequest():void {
+
+        # Open the temporary application cache
+        $cache = new \CrazyPHP\Library\Cache\Cache();
+
+        # Write a marker
+        $cache->set("runtime-refresh", "present");
+
+        # Verify the initial value
+        $this->assertSame("present", $cache->get("runtime-refresh"));
+
+        # Request refresh
+        $_GET["LUCKYPHP___CLEAR_CACHE"] = "1";
+
+        # Run the request handler
+        \CrazyPHP\Core\Middleware::LuckyPhpSpecialsParameters("/page");
+
+        # Check invalidation
+        $this->assertFalse($cache->has("runtime-refresh"));
+
+    }
+
 }

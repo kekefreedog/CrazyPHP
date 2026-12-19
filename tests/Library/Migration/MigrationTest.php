@@ -161,4 +161,72 @@ class MigrationTest extends TestCase {
     /** @var string for test */
     const TEMP_FOLDER = "@crazyphp_root/tests/.temp";
 
+    /**
+     * Test Invalid Previews
+     *
+     * Suppress actions with empty replacement terms or missing roots.
+     *
+     * @return void
+     */
+    public function testInvalidPreviews():void {
+
+        # Initialize migration definitions
+        $migration = new Migration();
+
+        # Require a name
+        $this->assertNull($migration->getActionByName(""));
+
+        # Check empty search text
+        $this->assertNull($migration->previewStringReplace("", "new", self::TEMP_FOLDER));
+
+        # Check unavailable directories
+        $this->assertNull($migration->previewStringReplace("old", "new", self::TEMP_FOLDER."/missing"));
+
+        # Check invalid insertion positions
+        $this->assertNull($migration->previewAddLine("line", self::TEMP_FOLDER, "middle"));
+
+        # Ignore missing insertion roots
+        $this->assertNull($migration->previewAddLine("line", self::TEMP_FOLDER."/missing"));
+
+        # Ignore empty path selections
+        $this->assertNull($migration->previewReducePath());
+
+    }
+
+    /**
+     * Test Single Path Preview
+     *
+     * Accept a single key as well as a list when reducing absolute paths.
+     *
+     * @return void
+     */
+    public function testSinglePathPreview():void {
+
+        # Choose an isolated configuration path
+        $path = File::path(self::TEMP_FOLDER."/fixture.json");
+
+        # Prepare the absolute value
+        $value = Env::get("app_root")."/public";
+
+        # Write the path
+        file_put_contents($path, json_encode([
+            "root"    =>  $value
+        ], JSON_THROW_ON_ERROR));
+
+        # Create a migration
+        $migration = new Migration();
+
+        # Build the preview
+        $preview = $migration->previewReducePath([
+            $path    =>  "root"
+        ], "app_root");
+
+        # Inspect the selected value
+        $this->assertSame($value, $preview[0]["parameters"]["value"]);
+
+        # Check the execution contract
+        $this->assertTrue($migration->runReducePath(...$preview[0]["parameters"]));
+
+    }
+
 }

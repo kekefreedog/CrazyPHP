@@ -121,4 +121,27 @@ class JwtTest extends TestCase{
      ******************************************************
      */
 
+    /**
+     * Test Malformed Metadata
+     *
+     * Distinguish truncated tokens from invalid JSON in unpadded segments.
+     *
+     * @return void
+     */
+    public function testMalformedMetadata():void {
+
+        # Read an incomplete token
+        $partial = new Jwt("e30.e30");
+
+        # Assert the structural error
+        $this->assertSame("Not a valid JWT (expected 3 parts).", $partial->get("error"));
+
+        # Decode an empty JSON object followed by non-JSON data
+        $invalid = new Jwt("e30.dGV4dA.signature");
+
+        # Assert the decoding error
+        $this->assertSame("Unable to decode header or payload.", $invalid->get("error"));
+
+    }
+
 }

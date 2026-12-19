@@ -1524,4 +1524,264 @@ TYPESCRIPT;
 
     }
 
+    /**
+     * Test Platform Fallbacks
+     *
+     * Select the minimum supported image for absent manifests and old PHP versions.
+     *
+     * @return void
+     */
+    public function testPlatformFallbacks():void {
+
+        # Prepare an old platform
+        $manifest = $this->_root."/composer.json";
+
+        # Pin an old version
+        file_put_contents($manifest, '{"config":{"platform":{"php":"7.4.0"}}}');
+
+        # Run both project configurations
+        foreach([
+            true,
+            false
+        ] as $hasManifest){
+
+            # Test the default when Composer has not been configured
+            if(!$hasManifest)
+
+                # Remove the temporary manifest
+                unlink($manifest);
+
+            # Request Docker execution
+            [$status, , $error] = $this->_run("CrazyCommand", [
+                "--docker",
+                "--yes",
+                "version"
+            ]);
+
+            # Require a successful mock invocation
+            $this->assertSame(0, $status, $error);
+
+            # Inspect the most recent container command
+            $calls = $this->_calls();
+
+            # Check the minimum version
+            $this->assertContains("crazyphp-cli:php8.3-node22", end($calls));
+
+        }
+
+    }
+
+    /**
+     * Test Invalid Platform Format
+     *
+     * Refuse malformed platform versions before building images.
+     *
+     * @return void
+     */
+    public function testInvalidPlatformFormat():void {
+
+        # Provide an invalid platform
+        file_put_contents($this->_root."/composer.json", '{"config":{"platform":{"php":"next"}}}');
+
+        # Request Docker execution
+        [$status, , $error] = $this->_run("CrazyCommand", [
+            "--docker",
+            "--yes",
+            "version"
+        ]);
+
+        # Check the exit code
+        $this->assertSame(1, $status);
+
+        # Check the diagnostic
+        $this->assertStringContainsString("config.platform.php", $error);
+
+        # Verify the mock client never started a build
+        $this->assertCount(1, $this->_calls());
+
+    }
+
+    /**
+     * Test Missing Docker Socket
+     *
+     * Reject missing sockets and failed context lookups during container setup.
+     *
+     * @return void
+     */
+    public function testMissingDockerSocket():void {
+
+        # Request Docker management
+        $arguments = [
+            "new",
+            "--docker",
+            "--yes"
+        ];
+
+        # Supply a missing local endpoint
+        [$status, , $error] = $this->_run("CrazyDocker", $arguments, "", [
+            "DOCKER_HOST"    =>  "unix://".$this->_root."/missing.sock"
+        ]);
+
+        # Check missing socket rejection
+        $this->assertSame(1, $status);
+
+        # Check the socket diagnostic
+        $this->assertStringContainsString("Docker socket not found", $error);
+
+        # Fail endpoint discovery
+        [$status, , $error] = $this->_run("CrazyDocker", $arguments, "", [
+            "FAIL_COMMAND"    =>  "context"
+        ]);
+
+        # Check inspection failure
+        $this->assertSame(1, $status);
+
+        # Check the inspection diagnostic
+        $this->assertStringContainsString("Could not inspect the Docker runtime", $error);
+
+    }
+
+    /**
+     * Test No Selected Command
+     *
+     * Present CLI help when invoked without an action.
+     *
+     * @return void
+     */
+    public function testNoSelectedCommand():void {
+
+        # Invoke the main entrypoint
+        [$status, $output, $error] = $this->_run("CrazyCommand", []);
+
+        # Verify normal completion
+        $this->assertSame(0, $status, $error);
+
+        # Check help mentions the version command
+        $this->assertStringContainsString("version", $output);
+
+    }
+
+    /**
+     * Test Windows Extension Symlink
+     *
+     * Refuse symlink installation when the current platform is Windows.
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testWindowsExtensionSymlink():void {
+
+        # Simulate the Windows host marker in this process only
+        putenv("HTTP_USER_AGENT=Windows");
+
+        # Request a linked installation
+        $command = new \CrazyPHP\Model\Extension\Create([
+            "extension"    =>  [
+                [
+                    "name"     =>  "symlink",
+                    "value"    =>  true
+                ]
+            ]
+        ]);
+
+        # Check the platform restriction
+        $this->expectExceptionMessage("Symlink with Windows OS");
+
+        # Validate the selection
+        $command->runCheckOs();
+
+    }
+
+    /**
+     * Test Static Choices
+     *
+     * Return configured choices directly without consulting a provider.
+     *
+     * @return void
+     */
+    public function testStaticChoices():void {
+
+        # Prepare two options
+        $choices = [
+            "a"    =>  "First",
+            "b"    =>  "Second"
+        ];
+
+        # Check static choices
+        $this->assertSame($choices, \CrazyPHP\Cli\Form::getChoices([
+            "select"    =>  $choices
+        ]));
+
+        # Check an empty named result
+        $this->assertSame([], (new \CrazyPHP\Cli\Form())->getResult(true));
+
+    }
+
+    /**
+     * Test Declined Project Deletion
+     *
+     * Show the scope of deletion and leave all files untouched after cancellation.
+     *
+     * @return void
+     */
+    public function testDeclinedProjectDeletion():void {
+
+        # Keep a project marker
+        file_put_contents($this->_root."/.env", "preserved");
+
+        # Accept startup and decline deletion
+        [$status, $output, $error] = $this->_run(
+            "CrazyCommand",
+            [
+                "delete",
+                "project"
+            ],
+            "yes\nno\n"
+        );
+
+        # Check normal exit
+        $this->assertSame(0, $status, $error);
+
+        # Check the cleanup warning
+        $this->assertStringContainsString("local database data", $output);
+
+        # Check cancellation
+        $this->assertStringContainsString("Action canceled", $output);
+
+        # Check local settings
+        $this->assertSame("preserved", file_get_contents($this->_root."/.env"));
+
+    }
+
+    /**
+     * Test Declined Partial Creation
+     *
+     * Cancel after entering a valid partial name.
+     *
+     * @return void
+     */
+    public function testDeclinedPartialCreation():void {
+
+        # Provide the name and decline creation
+        [$status, $output, $error] = $this->_run(
+            "CrazyCommand",
+            [
+                "new",
+                "partial"
+            ],
+            "yes\nBadge\nno\n"
+        );
+
+        # Check normal exit
+        $this->assertSame(0, $status, $error);
+
+        # Check cancellation
+        $this->assertStringContainsString("Action canceled", $output);
+
+        # Verify no script was created
+        $this->assertFileDoesNotExist($this->_root."/app/Environment/Partials/Badge.ts");
+
+    }
+
 }

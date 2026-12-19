@@ -182,4 +182,156 @@ class RequestBodyTest extends TestCase {
 
     }
 
+    /**
+     * Test Bounded Input
+     *
+     * Check the body length independently of any declared size.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testBoundedInput():void {
+
+        # Install isolated request streams
+        require_once __DIR__."/RequestInput.php";
+
+        # Set a body exactly at the configured maximum
+        \CrazyPHP\Library\Http\RequestInput::$body = str_repeat("x", 1024);
+
+        # Check the accepted length
+        $this->assertSame(1024, strlen(RequestBody::read()));
+
+        # Supply an extra byte
+        \CrazyPHP\Library\Http\RequestInput::$body .= "x";
+
+        # Check the HTTP status
+        $this->expectExceptionCode(413);
+
+        # Read the overlong input
+        RequestBody::read();
+
+    }
+
+    /**
+     * Test Read Error
+     *
+     * Report stream failures as invalid requests.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testReadError():void {
+
+        # Install isolated request streams
+        require_once __DIR__."/RequestInput.php";
+
+        # Simulate an input failure
+        \CrazyPHP\Library\Http\RequestInput::$body = false;
+
+        # Check the HTTP status
+        $this->expectExceptionCode(400);
+
+        # Read the failed stream
+        RequestBody::read();
+
+    }
+
+    /**
+     * Test Multipart Limits
+     *
+     * Enforce separate bounds for total bytes, part count, field count and uploads.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testMultipartLimits():void {
+
+        # Install isolated request streams
+        require_once __DIR__."/RequestInput.php";
+
+        # Prepare one valid form field
+        $field = "--test\r\nContent-Disposition: form-data; name=\"tag[]\"\r\n\r\nvalue\r\n";
+
+        # Prepare an overlong upload
+        $upload = "--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\n12345678901\r\n";
+
+        # Exercise each limit independently
+        foreach([
+            "Request body is too large"         =>  str_repeat("x", 1025),
+            "Too many multipart parts"          =>  str_repeat($field, 4),
+            "Too many multipart fields"         =>  str_repeat($field, 3),
+            "Multipart upload limit exceeded"    =>  $upload
+        ] as $message => $body){
+
+            # Check the parser
+            try{
+
+                # Submit the complete multipart document
+                RequestBody::multipart($body."--test--");
+
+                # Require a rejection
+                $this->fail("Expected $message");
+
+            }catch(CrazyException $exception){
+
+                # Verify the size status
+                $this->assertSame(413, $exception->getCode());
+
+                # Verify the applicable limit
+                $this->assertStringContainsString($message, $exception->getMessage());
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Test Upload Storage Failure
+     *
+     * Reject incomplete uploads when temporary storage is unavailable or read-only.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testUploadStorageFailure():void {
+
+        # Install isolated request streams
+        require_once __DIR__."/RequestInput.php";
+
+        # Test allocation and write failures
+        foreach([
+            false,
+            true
+        ] as $available){
+
+            # Configure the volume
+            \CrazyPHP\Library\Http\RequestInput::$storageAvailable = $available;
+
+            # Check storage failure handling
+            try{
+
+                # Submit a small upload
+                RequestBody::multipart(
+                    "--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\n\r\nhello\r\n--test--"
+                );
+
+                # Require a rejection
+                $this->fail("An unavailable upload was accepted");
+
+            }catch(CrazyException $exception){
+
+                # Check the insufficient storage status
+                $this->assertSame(507, $exception->getCode());
+
+            }
+
+        }
+
+    }
+
 }

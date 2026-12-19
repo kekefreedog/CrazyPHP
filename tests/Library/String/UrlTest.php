@@ -137,4 +137,52 @@ class UrlTest extends TestCase{
 
     }
 
+    /**
+     * Test Local Addresses
+     *
+     * Check URL syntax and host classification without connecting to a network.
+     *
+     * @return void
+     */
+    public function testLocalAddresses():void {
+
+        # Reject empty URLs
+        $this->assertFalse(Url::check(""));
+
+        # Accept a syntactically valid URL
+        $this->assertTrue(Url::check("https://example.test/"));
+
+        # Handle an empty path
+        $this->assertSame([], Url::decompose(""));
+
+        # Check a subdomain
+        $this->assertTrue(Url::isInternal("https://app.example.test/", "example.test"));
+
+        # Reject a similar domain
+        $this->assertFalse(Url::isInternal("https://otherexample.test/", "example.test"));
+
+        # Preserve server parameters
+        $server = $_SERVER;
+
+        # Simulate an HTTPS request
+        try{
+
+            # Use a reserved test host
+            $_SERVER["HTTP_HOST"] = "example.test";
+
+            # Set the secure scheme
+            $_SERVER["REQUEST_SCHEME"] = "https";
+
+            # Verify the request origin
+            $this->assertSame("https://example.test", Url::getCurrent());
+
+        }finally{
+
+            # Restore request parameters
+            $_SERVER = $server;
+
+        }
+
+    }
+
 }

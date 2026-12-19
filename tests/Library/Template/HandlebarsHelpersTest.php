@@ -1554,4 +1554,90 @@ class HandlebarsHelpersTest extends TestCase {
 
     }
 
+    /**
+     * Test Fallback Rendering
+     *
+     * Use safe defaults for unsupported values and incomplete colors.
+     *
+     * @return void
+     */
+    public function testFallbackRendering():void {
+
+        # Check absent filter settings
+        $this->assertFalse(Helpers::numberFilterBounds(null)["enabled"]);
+
+        # Keep an unknown frame rate unchanged
+        $this->assertSame("00:00:02:00", Helpers::timecodeToFrame("00:00:02:00", -1));
+
+        # Reject an incomplete RGB value
+        $this->assertSame("", Helpers::toHexColor("rgb(1,2)", []));
+
+        # Check the current month fallback
+        $days = Helpers::daysOfMonth(null, 0, []);
+
+        # Verify the generated month starts on day one
+        $this->assertStringEndsWith("-01", $days[0]);
+
+        # Verify the number of dates
+        $this->assertCount((int) (new \DateTimeImmutable($days[0]))->format("t"), $days);
+
+    }
+
+    /**
+     * Test Exact Helper
+     *
+     * Render the positive block for strictly equal values.
+     *
+     * @return void
+     */
+    public function testExactHelper():void {
+
+        # Prepare both outcomes
+        $options = [
+            "hash"       =>  [
+                "exact"    =>  true
+            ],
+            "fn"         =>  static fn():string => "same",
+            "inverse"    =>  static fn():string => "different"
+        ];
+
+        # Check equal integers
+        $this->assertSame("same", Helpers::is(1, 1, $options));
+
+        # Check a textual number
+        $this->assertSame("different", Helpers::is(1, "1", $options));
+
+    }
+
+    /**
+     * Test Serialization Failure
+     *
+     * Return the serializer message when a JSON callback throws.
+     *
+     * @return void
+     */
+    public function testSerializationFailure():void {
+
+        # Prepare a value with a failing custom serializer
+        $value = new class implements \JsonSerializable {
+
+            /**
+             * Reject Serialization
+             *
+             * @return never
+             */
+            public function jsonSerialize():never {
+
+                # Simulate a missing required value
+                throw new \RuntimeException("Missing data");
+
+            }
+
+        };
+
+        # Check the helper output
+        $this->assertSame("Missing data", Helpers::JSONstringify($value));
+
+    }
+
 }
