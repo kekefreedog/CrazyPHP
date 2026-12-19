@@ -17,6 +17,12 @@ namespace Tests\Security;
  */
 use CrazyPHP\Library\Exception\ExceptionResponse;
 use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Library\Cache\Cache;
+use CrazyPHP\Library\State\Page;
+use CrazyPHP\Library\File\Header;
+use CrazyPHP\Library\String\Url;
+use CrazyPHP\Core\ApiResponse;
+use CrazyPHP\Core\Controller as CoreController;
 use Nyholm\Psr7\ServerRequest;
 use CrazyPHP\Core\Response;
 use CrazyPHP\Core\Router;
@@ -77,6 +83,129 @@ if($path === "/cookie"){
         ->setContent("ok")
         ->send()
     ;
+
+}else if($path === "/metadata"){
+
+    # Return selected non-sensitive request metadata only
+    (new ApiResponse())->setContent([
+        "origin"    =>  Url::getCurrent(),
+        "accept"    =>  Header::getValue("Accept"),
+        "type"      =>  Header::getAllValues()["Content-Type"] ?? null,
+        "absent"    =>  Header::getValue("X-Missing")
+    ])->send();
+
+}else if(str_starts_with($path, "/browser/") && getenv("CRAZY_HTTP_ROOT")){
+
+    # Use a writable project owned by this test process
+    $root = getenv("CRAZY_HTTP_ROOT");
+
+    # Switch to an isolated cache and application configuration
+    Env::set([
+        "app_root"           =>  $root,
+        "cache_driver"       =>  "Files",
+        "config_location"    =>  $root."/config"
+    ]);
+
+    # Create the application configuration
+    mkdir($root."/config", 0700);
+
+    # Define a real named route for HTML redirects
+    file_put_contents($root."/config/Router.yml", <<<'YAML'
+Router:
+  vendor: fast-route
+  type: []
+  prefix: {api: api}
+  app:
+    - name: Help
+      controller: 'App\Controller\App\Help'
+      patterns: [/help]
+YAML
+    );
+
+    # No extra API routes are needed by this application
+    file_put_contents($root."/config/Api.yml", "Api: {}\n");
+
+    # Provide an empty middleware collection
+    file_put_contents($root."/config/Middleware.yml", "Middleware: []\n");
+
+    # Provide a production manifest
+    file_put_contents($root."/config/Front.yml", "Front: {lastBuild: {watch: false, mode: production, hash: rev, files: [index.rev.js]}}\n");
+
+    # Resolve HTML navigation through a named route
+    if($path === "/browser/redirect")
+
+        # Look up the route and attach the requested query
+        Router::redirectTo("Help", [], [
+            "mode"    =>  "compact"
+        ]);
+
+    # Provide the document head
+    file_put_contents($root."/config/Head.yml", "Head: {main: []}\n");
+
+    # Set a stable default color
+    file_put_contents($root."/config/Style.yml", "Style: {materialDynamicColors: {source: '#123456'}}\n");
+
+    # Prepare the recorded bundle
+    mkdir($root."/public/dist", 0700, true);
+
+    # Make the asset available
+    touch($root."/public/dist/index.rev.js");
+
+    # Prepare the error template
+    mkdir($root."/app/Environment/Page/Error", 0700, true);
+
+    # Expose only the public detail
+    file_put_contents($root."/app/Environment/Page/Error/template.hbs", "<main>Public error {{errors.0.detail}}</main>");
+
+    # Render the HTML exception response
+    new ExceptionResponse(new RuntimeException("PRIVATE_FIXTURE_DIAGNOSTIC", 403));
+
+}else if($path === "/payload"){
+
+    # Exercise the controller's actual PHP request body reader
+    try{
+
+        # Return the parsed fields without persisting user data
+        (new ApiResponse())->setContent([
+            "fields"    =>  CoreController::getHttpRequestData()
+        ])->send();
+
+    }catch(CrazyException $exception){
+
+        # Use the normal public error response
+        new ExceptionResponse($exception);
+
+    }
+
+}else if($path === "/state"){
+
+    # Provide an ordinary page state with request context
+    $page = (new Page())->pushResultsWithKey("count", 0);
+
+    # Return the state through either supported rendering path
+    (new ApiResponse())->pushState($page)->pushContext()->send();
+
+}else if($path === "/cached-state" && getenv("CRAZY_HTTP_ROOT")){
+
+    # Prepare a temporary file cache for this one request
+    Env::set([
+        "app_root"        =>  getenv("CRAZY_HTTP_ROOT"),
+        "cache_driver"    =>  "Files"
+    ]);
+
+    # Stage a previously rendered page
+    $uuid = "test-state";
+
+    # Prepare the page state cache
+    (new Cache())->set(Page::getCacheKey($uuid), [
+        "title"    =>  "Cached page"
+    ]);
+
+    # Simulate the browser's page identifier
+    $_COOKIE[Page::COOKIE_UUID_STATE] = $uuid;
+
+    # Consume the stored state using the page constructor
+    new Page();
 
 }else if($path === "/redirect"){
 
