@@ -472,4 +472,84 @@ class HandlebarsTest extends TestCase {
 
     }
 
+    /**
+     * Template Keys
+     *
+     * Generate stable keys from single and multiple template paths.
+     *
+     * @return void
+     */
+    public function testTemplateKeys():void {
+
+        # Resolve a single file
+        $this->assertSame("entry.hbs", Handlebars::getKey("app/entry.hbs"));
+
+        # Combine named templates
+        $this->assertSame("app.entry.hbs.menu.hbs", Handlebars::getKey([
+            "app/entry.hbs",
+            "",
+            "pages/menu.hbs"
+        ], "app/"));
+
+        # Handle an empty list
+        $this->assertSame("", Handlebars::getKey([]));
+
+        # Keep the namespace out of an empty key
+        $this->assertSame("", Handlebars::getKey([], "app/"));
+
+        # Preserve the literal numeric filename
+        $this->assertSame("0", Handlebars::getKey("0"));
+
+    }
+
+    /**
+     * Template Prerequisites
+     *
+     * Expose registered partials and require a template before rendering.
+     *
+     * @return void
+     */
+    public function testTemplatePrerequisites():void {
+
+        # Select the extension by name
+        $partials = Handlebars::loadAppPartials(self::PARTIAL_DIR, "hbs");
+
+        # Require a known form partial
+        $this->assertArrayHasKey("form", $partials);
+
+        # Register the partials explicitly
+        $template = new Handlebars([
+            "partials"    =>  $partials
+        ]);
+
+        # Keep registered content
+        $this->assertSame($partials, $template->getPartials());
+
+        # Reject an unloaded template
+        $this->expectExceptionMessage("load template");
+
+        # Attempt rendering
+        $template->render();
+
+    }
+
+    /**
+     * Incomplete Block
+     *
+     * Report an unclosed block when the compiler returns false.
+     *
+     * @return void
+     */
+    public function testIncompleteBlock():void {
+
+        # Require the framework diagnostic
+        $this->expectExceptionMessage("error is present in your hbs file");
+
+        # Compile an incomplete conditional
+        Handlebars::compile("{{#if visible}}", [
+            "flags"    =>  0
+        ]);
+
+    }
+
 }

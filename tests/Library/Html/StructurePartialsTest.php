@@ -12,6 +12,7 @@ namespace Tests\Library\Html;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Html\Structure;
 use CrazyPHP\Library\Html\Head;
@@ -621,6 +622,125 @@ final class StructurePartialsTest extends TestCase {
 
         # Load an unknown page
         (new Structure(false))->setJsScripts("missing");
+
+    }
+
+    /**
+     * Missing Script
+     *
+     * Report a missing page script even without an active route.
+     *
+     * @param string $uri Browser request
+     * @param string $message Expected diagnostic
+     * @return void
+     */
+    #[TestWith([
+        "/dist/page/app/absent.rev.js",
+        "absent"
+    ])]
+    #[TestWith([
+        "/unknown",
+        "generation of js files"
+    ])]
+    public function testMissingScript(string $uri, string $message):void {
+
+        # Use a development bundle
+        $this->_build("development", true);
+
+        # Prepare the application script directory
+        mkdir($this->_root."/public/dist/page/app", 0700, true);
+
+        # Provide a valid entry point
+        touch($this->_root."/public/dist/index.rev.js");
+
+        # Clear the current route
+        Context::set([], "routes.current");
+
+        # Simulate the browser address
+        $_SERVER["REQUEST_URI"] = $uri;
+
+        # Require a framework exception
+        $this->expectException(CrazyException::class);
+
+        # Check the reported cause
+        $this->expectExceptionMessage($message);
+
+        # Resolve page scripts
+        (new Structure(false))->setJsScripts();
+
+    }
+
+    /**
+     * Html Body
+     *
+     * Render a custom body with a default container and nested content.
+     *
+     * @return void
+     */
+    public function testHtmlBody():void {
+
+        # Prepare the document settings
+        $this->_build("production", false);
+
+        # Provide the application theme
+        $GLOBALS[Config::PREFIX]["Style"] = [
+            "Style"    =>  [
+                "materialDynamicColors"    =>  [
+                    "source"    =>  "#112233"
+                ]
+            ]
+        ];
+
+        # Render the nested element
+        $document = (new Structure(false))
+
+            ->setBody([
+                "class"    =>  "board"
+            ])
+
+            ->setElement("", "hidden", "", [
+                [
+                    "html"    =>  "Panel"
+                ]
+            ])
+
+            ->prepare()
+
+            ->render()
+
+        ;
+
+        # Preserve the body class
+        $this->assertStringContainsString('class="board"', $document);
+
+        # Use the default container
+        $this->assertStringContainsString("<div", $document);
+
+        # Keep the hidden attribute
+        $this->assertStringContainsString("hidden", $document);
+
+        # Keep child content
+        $this->assertStringContainsString("Panel", $document);
+
+    }
+
+    /**
+     * Invalid Parent
+     *
+     * Reject elements outside the document root.
+     *
+     * @return void
+     */
+    public function testInvalidParent():void {
+
+        # Require a document error
+        $this->expectException(CrazyException::class);
+
+        # Identify the invalid parent
+        $this->expectExceptionMessage("outside");
+
+        # Append an invalid element
+        (new Structure(false))->setElement("outside", "content");
 
     }
 
