@@ -18,6 +18,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use CrazyPHP\Library\Router\Router as LibraryRouter;
 use CrazyPHP\Library\Router\Adapter\FastRoute;
 use Psr\Http\Message\ServerRequestInterface;
+use CrazyPHP\Controller\ApiV2NewFrom;
 use CrazyPHP\Core\Router as CoreRouter;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Library\Router\Middleware;
@@ -926,6 +927,59 @@ YAML);
 
         # Dispatch the discovered action
         $this->assertSame("write", $router->callRoute("write-item"));
+
+    }
+
+    /**
+     * Test New From Route
+     *
+     * Dispatch the packaged GET route and verify its two path parameters.
+     *
+     * @return void
+     */
+    public function testNewFromRoute():void {
+
+        # Read the API routes shipped with the framework
+        $api = File::open("@crazyphp_root/resources/Yml/Api.yml")["Api"]["v2"];
+
+        # Index the packaged routes by name
+        $routes = array_column($api["routers"], null, "name");
+
+        # Parse only the GET action
+        $actions = LibraryRouter::parseRouter(
+            $routes["ApiV2NewFrom"],
+            "api/".$api["prefix"],
+            [
+                "GET"
+            ]
+        );
+
+        # Require a single matching action
+        $this->assertCount(1, $actions);
+
+        # Resolve the selected action
+        $action = $actions[0];
+
+        # Register the configured callback
+        $adapter = new FastRoute();
+
+        # Add the route through the application adapter
+        $adapter->addRoute($action["pattern"], $action["controller"], $action["method"]);
+
+        # Request records after a calendar date
+        $path = "/api/v2/Task/new/from/2026-01-15";
+
+        # Identify the intended controller
+        $this->assertSame(ApiV2NewFrom::class."::get", $adapter->getCallback($path));
+
+        # Dispatch the request through the registered handler
+        $adapter->callRoute($path);
+
+        # Check the resolved entity
+        $this->assertSame("Task", $adapter->getParam("entity"));
+
+        # Preserve the date as supplied
+        $this->assertSame("2026-01-15", $adapter->getParam("date"));
 
     }
 
