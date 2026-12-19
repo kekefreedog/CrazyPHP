@@ -11,11 +11,16 @@
 /**
  * Dependances
  */
+import MessagePack from "../../../../src/Front/Library/Utility/MessagePack";
+import Pageregister from "../../../../src/Front/Library/Pageregister";
+import Crazyrequest from "../../../../src/Front/Library/Crazyrequest";
 import Partial from "../../../../src/Front/Library/Loader/Partial";
 import Crazypage from "../../../../src/Front/Library/Crazypage";
+import Crazyurl from "../../../../src/Front/Library/Crazyurl";
 import Page from "../../../../src/Front/Library/Loader/Page";
 import {afterEach, beforeEach, it, mock} from "node:test";
 import State from "../../../../src/Front/Library/State";
+import localforage from "localforage";
 import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
 
@@ -29,7 +34,7 @@ const originalWindow = globalThis.window;
 const originalDocument = globalThis.document;
 
 /** Browser globals used by the DOM renderer */
-const originalDom = {DOMParser: globalThis.DOMParser, Node: globalThis.Node};
+const originalDom = {DOMParser: globalThis.DOMParser, Node: globalThis.Node, CustomEvent: globalThis.CustomEvent};
 
 /** @var originalRequest Native request constructor */
 const originalRequest = globalThis.Request;
@@ -47,7 +52,7 @@ beforeEach(() => {
     globalThis.document = dom.window.document;
 
     // Provide the parser and node constants used by the page renderer
-    Object.assign(globalThis, {DOMParser: dom.window.DOMParser, Node: dom.window.Node});
+    Object.assign(globalThis, {DOMParser: dom.window.DOMParser, Node: dom.window.Node, CustomEvent: dom.window.CustomEvent});
 
     // Match browser resolution of relative fetch requests.
     globalThis.Request = class extends originalRequest {
@@ -559,5 +564,320 @@ it("loads missing partial state once and ignores stale or read-only responses", 
 
     // Verify the new page did not inherit old data
     assert.equal(State.get().page(), null);
+
+});
+
+// Verify request encoding, response decoding and internal hash updates together
+it("round-trips MessagePack and handles text and empty responses", async() => {
+
+    // Track the application version reported by internal requests
+    const set = mock.fn();
+
+    // Attach the hash receiver for this isolated window
+    Object.assign(window.Crazyobject.hash, {set});
+
+    // Include falsy values and nested data in the binary payload
+    const data = {results: [{id: 0, active: false, name: "Été"}]};
+
+    // Simulate the API, a plain text endpoint and an empty response
+    const responses = [
+        new Response(new Uint8Array(MessagePack.stringify(data)), {headers: {"Content-Type": "application/msgpack", "Crazy-Hash": "revision"}}),
+        new Response("done", {headers: {"Content-Type": "text/plain; charset=utf-8", "Crazy-Hash": "ignored"}}),
+        new Response(null, {status: 204}),
+    ];
+
+    // Keep every request local and inspect its wire format
+    const send = mock.method(globalThis, "fetch", async() => responses.shift()!);
+
+    // Send a binary request with a custom header
+    const request = new Crazyrequest("/api/demo", {
+        method: "post",
+        requestType: "msgpack",
+        responseType: "msgpack",
+        header: {"X-View": "cards"},
+    });
+
+    // Decode the response using its actual media type
+    assert.deepEqual(await request.fetch(data), data);
+
+    // Read the resulting request
+    const wire = send.mock.calls[0].arguments[0] as Request;
+
+    // Check the outgoing content type
+    assert.equal(wire.headers.get("Content-Type"), "application/msgpack");
+
+    // Preserve custom headers
+    assert.equal(wire.headers.get("X-View"), "cards");
+
+    // Confirm the server can recover the submitted data
+    assert.deepEqual(MessagePack.parse(new Uint8Array(await wire.arrayBuffer())), data);
+
+    // Publish the application revision once
+    assert.deepEqual(set.mock.calls[0].arguments, ["revision"]);
+
+    // Opt out of revision changes for the plain response
+    const plain = new Crazyrequest("/text", {ignoreHash: true});
+
+    // Preserve plain text without JSON coercion
+    assert.equal(await plain.fetch(), "done");
+
+    // Extract the media type without its charset
+    assert.equal(plain.lastResponseContentType, "text/plain");
+
+    // Do not publish the ignored hash
+    assert.equal(set.mock.callCount(), 1);
+
+    // A bodyless response must clear the previous content type
+    assert.equal(await plain.fetch(), null);
+
+    // Keep response metadata scoped to the latest request
+    assert.equal(plain.lastResponseContentType, undefined);
+
+});
+
+// Exercise the loader used by registered pages without downloading scripts
+it("uses the application hash and handles loaded and missing page scripts", async() => {
+
+    // Provide the fallback hash for a direct HTML visit
+    document.head.innerHTML = '<meta name="application-hash" content="bundle">';
+
+    // Request a stable production bundle without watch mode
+    Object.assign(window.Crazyobject.hash, {isWatch: () => false, get: () => ""});
+
+    // Start the first load
+    const ready = Pageregister.loadAction("Reports", false);
+
+    // Inspect the browser script node before dispatching its load event
+    const script = document.querySelector<HTMLScriptElement>("#script-Reports")!;
+
+    // Resolve the asset against the current origin
+    assert.equal(script.src, "https://toolkit.test/dist/page/app/Reports.bundle.js");
+
+    // Honor synchronous loading
+    assert.equal(script.async, false);
+
+    // Finish loading in the isolated DOM
+    script.dispatchEvent(new window.Event("load"));
+
+    // Confirm the caller can continue navigation
+    assert.deepEqual(await ready, {status: true});
+
+    // Reuse the same script for a second visit
+    await Pageregister.loadAction("Reports");
+
+    // Keep only one matching node
+    assert.equal(document.querySelectorAll("#script-Reports").length, 1);
+
+    // Check the direct page loader's failure path
+    Object.assign(window.Crazyobject, {getHash: () => "bundle"});
+
+    // Request an unavailable page
+    const missing = Crazypage.loadAction("Missing");
+
+    // Simulate a network error without a real request
+    document.querySelector('script[src*="Missing.bundle"]')!.dispatchEvent(new window.Event("error"));
+
+    // Include the failed asset in the error
+    await assert.rejects(missing, {status: false, message: /Missing\.bundle\.js/});
+
+});
+
+// Cover a cached visit followed by an explicit refresh
+it("refreshes page state with the current query and looks up mounted partials", async() => {
+
+    // Start with the same query a user would enter in a shared link
+    window.history.replaceState({}, "", "/reports?search=blue&limit=2");
+
+    // Prepare two independent instances of the same partial
+    const partials = [{id: 11, name: "row"}, {id: 12, name: "row"}];
+
+    // Provide server-rendered state for the first visit
+    const page = new searchPage({name: "Reports", state: {count: 1}, status: {}, partials} as LoaderPageOptions);
+
+    // Serve only the explicit refresh
+    const send = mock.method(globalThis, "fetch", async() => Response.json({count: 2}));
+
+    // Read the initial snapshot without a request
+    assert.deepEqual(await page.getPageState(), {count: 1});
+
+    // Preserve the cached response
+    assert.equal(send.mock.callCount(), 0);
+
+    // Resolve the first registered row by name
+    assert.equal(page.getPartial("row")?.id, 11);
+
+    // Resolve the other row by ID
+    assert.equal(page.getPartialById(12)?.name, "row");
+
+    // Missing IDs should be safe to query
+    assert.equal(page.getPartialById(99), null);
+
+    // Refresh from the server
+    assert.deepEqual(await page.getPageState(true), {count: 2});
+
+    // Verify that the loader retained user filters
+    const url = new URL((send.mock.calls[0].arguments[0] as Request).url);
+
+    // Request only the page state
+    assert.equal(url.searchParams.get("catch_state"), "true");
+
+    // Keep the search term
+    assert.equal(url.searchParams.get("search"), "blue");
+
+    // Verify the live state store received the refresh
+    assert.deepEqual(State.get().page("Reports"), {count: 2});
+
+    // Subsequent reads reuse the refreshed state
+    assert.deepEqual(await page.getPageState(), {count: 2});
+
+});
+
+// Verify page registration and replacement with cached and fresh route data
+for(const status of [200, 304]){
+
+    // Exercise both halves of conditional route loading
+    it("registers matching pages after router response " + status, async() => {
+
+        // Supply route metadata for both pages
+        const routes = [{name: "Start"}, {name: "Reports"}];
+
+        // Use the browser cache interface without relying on IndexedDB
+        const storage = new Map<string, unknown>();
+
+        // Prepopulate the cached version for a conditional response
+        if(status === 304){
+
+            // Simulate an earlier successful visit
+            storage.set("dateUpdated", "2026-01-01T00:00:00Z");
+
+            // Supply the previously stored route list
+            storage.set("app", routes);
+
+        }
+
+        // Restrict storage to this test's route data
+        mock.method(localforage, "createInstance", () => ({
+            ready: async() => undefined,
+            getItem: async(key:string) => storage.get(key) ?? null,
+            setItem: async(key:string, value:unknown) => {
+
+                // Prepare the result
+                const result = value;
+
+                // Persist the response before the ready event
+                storage.set(key, result);
+
+                // Return the stored value like the browser driver
+                return result;
+
+            },
+        }));
+
+        // Return a full response on the first visit and no body for cached data
+        const send = mock.method(globalThis, "fetch", async() => status === 200
+            ? Response.json({results: {config: {Router: {app: routes}}}})
+            : new Response(null, {status: 304})
+        );
+
+        // Define the initially rendered page
+        class startPage extends searchPage {
+
+            /** Route declared by the application */
+            public static readonly className = "Start";
+
+        }
+
+        // Provide assets for the next registered page
+        class reportsPage extends searchPage {
+
+            /** Route declared by the application */
+            public static readonly className = "Reports";
+
+            /** Page-scoped stylesheet */
+            public static readonly css = {default: ".report { color: blue }"};
+
+            /** Content loaded after the first page */
+            public static readonly html = () => '<main id="crazy-root">Reports</main>';
+
+        }
+
+        // Observe the browser event before the asynchronous lookup begins
+        const ready = new Promise<Event>(resolve => document.addEventListener("routerReady", resolve, {once: true}));
+
+        // Start the real registration sequence
+        const register = new Pageregister();
+
+        // Attach both page classes before the route list arrives
+        register.register(startPage);
+
+        // Replace the initial page when the router becomes available
+        register.register(reportsPage);
+
+        // Wait for the DOM notifications instead of using a timer
+        await ready;
+
+        // Verify the exact conditional request header
+        const request = send.mock.calls[0].arguments[0] as Request;
+
+        // Only previously cached routes should trigger revalidation
+        assert.equal(request.headers.get("If-Modified-Since"), status === 304 ? "Thu, 01 Jan 2026 00:00:00 GMT" : null);
+
+        // Resolve both client actions from the router data
+        assert.deepEqual(Object.keys(register.routerAction), ["Start", "Reports"]);
+
+        // Persist the route collection after the response
+        assert.deepEqual(storage.get("app"), routes);
+
+        // Render the second page in the existing application root
+        assert.equal(document.getElementById("crazy-root")?.textContent, "Reports");
+
+        // Install scoped styles for the mounted page
+        assert.equal(document.querySelector("[specific-to-page]")?.getAttribute("specific-to-page"), "Reports");
+
+        // The one-shot registration listeners should be detached
+        document.dispatchEvent(new CustomEvent("routerReady", {detail: routes}));
+
+        // Avoid installing duplicate styles
+        assert.equal(document.querySelectorAll("[specific-to-page]").length, 1);
+
+    });
+
+}
+
+// Test URL changes against the browser history implementation
+it("edits repeated query parameters while preserving unrelated values", () => {
+
+    // Begin with an existing user preference
+    window.history.replaceState({}, "", "/reports?sort=name&obsolete=1");
+
+    // Apply booleans, repeated values and an explicit removal
+    Crazyurl.updateQueryParameters({sort: "__KEEP__", tags: ["red", "blue"], active: false, obsolete: null});
+
+    // Parse the resulting address independently
+    const params = new URLSearchParams(window.location.search);
+
+    // Check repeated parameters in order
+    assert.deepEqual(params.getAll("tags"), ["red", "blue"]);
+
+    // Preserve the existing sort preference
+    assert.equal(params.get("sort"), "name");
+
+    // Serialize a false value explicitly
+    assert.equal(params.get("active"), "false");
+
+    // Remove stale keys
+    assert.equal(params.has("obsolete"), false);
+
+    // Delete multiple parameters together
+    Crazyurl.removeQueryParameters(["tags", "active"]);
+
+    // Preserve the current path and remaining query
+    assert.equal(window.location.href, "https://toolkit.test/reports?sort=name");
+
+    // Remove the final parameter
+    Crazyurl.removeQueryParameters("sort");
+
+    // Avoid a dangling query marker
+    assert.equal(window.location.href, "https://toolkit.test/reports");
 
 });

@@ -13,7 +13,8 @@
  */
 import type KmaterializeType from "../../../../src/Front/Library/Utility/Form/Adapter/Kmaterialize";
 import type FormType from "../../../../src/Front/Library/Utility/Form";
-import {after, before, describe, it} from "node:test";
+import {after, before, describe, it, type TestContext} from "node:test";
+import type TomSelect from "tom-select";
 import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
 
@@ -1117,5 +1118,745 @@ describe("Form adapter number increments", () => {
         });
 
     }
+
+});
+
+// Exercise individual handlers after installing the browser environment
+describe("Field values and filters", () => {
+
+    // Keep literal query parameters intact for local controls
+    const helpers = {processQueryParams: (query:Record<string, string>) => query};
+
+    // Test the same submission and filter methods used by dynamic forms
+    it("preserves values, identifiers and comparison operators on scalar controls", async() => {
+
+        // Import browser modules after DOM setup
+        const Email = (await import("../../../../src/Front/Library/Utility/Form/Email")).default;
+
+        // Include hidden IDs alongside visible fields
+        const Hidden = (await import("../../../../src/Front/Library/Utility/Form/Hidden")).default;
+
+        // Exercise both field implementations with the same operator
+        for(const [type, field, value] of [
+            ["email", new Email(), "demo@example.test"],
+            ["hidden", new Hidden(), "42"],
+        ] as const){
+
+            // Keep each control in its own form
+            const form = document.createElement("form");
+
+            // Supply a comparison selector for the field
+            form.innerHTML = '<select data-operator-name="field"><option value="!=">Different</option></select><input name="field">';
+
+            // Locate the target control
+            const input = form.querySelector("input")!;
+
+            // Match the declared type
+            input.type = type;
+
+            // Initialize the control without a widget adapter
+            await field.init(input, form, helpers);
+
+            // Bind a literal identifier
+            field.set(input, value, "first", form);
+
+            // Read the identifier independently of the submitted value
+            assert.equal(input.getAttribute("value_id"), "first");
+
+            // Accept IDs keyed by field name
+            field.filterSet(input, value, {field: "second"}, form);
+
+            // Confirm the keyed value replaced the old ID
+            assert.equal(input.getAttribute("value_id"), "second");
+
+            // Support identifiers from serialized database records
+            field.set(input, value, {$oid: "third"}, form);
+
+            // Resolve the serialized identifier
+            assert.equal(input.getAttribute("value_id"), "third");
+
+            // Read a single form entry
+            assert.deepEqual(field.get(input), ["field", value]);
+
+            // Preserve the entry when submitting multiple fields
+            assert.deepEqual(field.getMultiple(input), [["field", value]]);
+
+            // Apply the selected operator only during filter serialization
+            assert.deepEqual(field.filterGet(input, form), ["field", "!=" + value]);
+
+            // Preserve the same condition for repeated controls
+            assert.deepEqual(field.filterGetMultiple(input, form), [["field", "!=" + value]]);
+
+        }
+
+    });
+
+    // A visibility toggle must keep the original input value
+    it("toggles the legacy password control without changing the submitted text", async() => {
+
+        // Load the handler on demand
+        const Password = (await import("../../../../src/Front/Library/Utility/Form/Password")).default;
+
+        // Recreate the legacy input suffix
+        const form = document.createElement("form");
+
+        // Start in hidden mode
+        form.innerHTML = '<input name="pass" type="password" data-password-visible="0"><div class="suffix"><i></i></div>';
+
+        // Locate the field
+        const input = form.querySelector("input")!;
+
+        // Locate the reveal control
+        const toggle = form.querySelector("div")!;
+
+        // Initialize its event handler
+        const field = new Password();
+
+        // Attach the click listener
+        await field.init(input, form, helpers);
+
+        // Set the value through the field interface
+        field.set(input, "demo", null, form);
+
+        // Reveal the input
+        toggle.click();
+
+        // Verify the visible type
+        assert.equal(input.type, "text");
+
+        // Verify the action offered by the icon
+        assert.equal(toggle.textContent, "visibility_off");
+
+        // Hide the value again
+        toggle.click();
+
+        // Restore the original mode
+        assert.equal(input.type, "password");
+
+        // Keep the submitted value intact
+        assert.deepEqual(field.getMultiple(input), [["pass", "demo"]]);
+
+    });
+
+    // Read a radio group from either member and keep form scopes independent
+    it("tracks the selected radio and an empty group", async() => {
+
+        // Load the production handler
+        const Radio = (await import("../../../../src/Front/Library/Utility/Form/Radio")).default;
+
+        // Create two alternatives with the same field name
+        const form = document.createElement("form");
+
+        // Leave the initial selection empty
+        form.innerHTML = '<input type="radio" name="mode" value="cards"><input type="radio" name="mode" value="list">';
+
+        // Read both controls
+        const [cards, list] = Array.from(form.querySelectorAll("input"));
+
+        // Initialize a regular radio group
+        const radio = new Radio();
+
+        // Leave filter widgets disabled for native radios
+        await radio.init(cards, form, helpers);
+
+        // An empty group still retains its name
+        assert.deepEqual(radio.get(cards), ["mode", ""]);
+
+        // Choose the second option
+        list.checked = true;
+
+        // Read the current value through the first member
+        assert.deepEqual(radio.getMultiple(cards), [["mode", "list"]]);
+
+        // Switch back to the first option
+        cards.checked = true;
+
+        // Confirm that both read methods observe the new selection
+        assert.deepEqual(radio.get(list), ["mode", "cards"]);
+
+    });
+
+    /**
+     * Mount Radio
+     *
+     * Share the widget lifecycle while keeping requests and saved values isolated.
+     *
+     * @param context Current test
+     * @param name Submitted field name
+     * @returns Form, select element and radio handler
+     */
+    const mountRadio = async(context:TestContext, name:string) => {
+
+        // Import browser code after JSDOM setup
+        const Radio = (await import("../../../../src/Front/Library/Utility/Form/Radio")).default;
+
+        // Create the owner form
+        const form = document.createElement("form");
+
+        // Link the dropdown with its activity indicator
+        form.innerHTML = '<select id="choice"></select><div class="progress" data-select-id="choice"></div>';
+
+        // Mount the control for the widget lifecycle
+        document.body.append(form);
+
+        // Access the field and the widget installed by init
+        const input = form.querySelector("select") as HTMLSelectElement & {tomselect:TomSelect};
+
+        // Set the submitted key
+        input.name = name;
+
+        // Configure a simple lookup by default
+        input.dataset.selectRemote = JSON.stringify({url: "/projects", label: "name", value: "id", search: ["name"]});
+
+        // Release the widget and its owner together
+        context.after(() => {
+
+            // Remove document listeners
+            input.tomselect?.destroy();
+
+            // Remove the test form
+            form.remove();
+
+        });
+
+        // Prepare the result
+        const result = {form, input, radio: new Radio({filter: true})};
+
+        // Return the result
+        return result;
+
+    };
+
+    // Keep remote values, rendered text and stored identifiers in sync
+    it("resolves remote radio filters and restores disabled selections", async(context) => {
+
+        // Mount the filter and set a default before loading choices
+        const {radio, input, form} = await mountRadio(context, "team");
+
+        // Select the first team on load
+        input.setAttribute("default", "1");
+
+        // Use a nested API collection and nested display field
+        input.dataset.selectRemote = JSON.stringify({
+            url: "/teams?active=true",
+            dataKey: "teams",
+            label: "{{profile.name}}",
+            value: "id",
+            search: ["profile.name"],
+        });
+
+        // Return a literal angle bracket in one label to check text rendering
+        const send = context.mock.method(globalThis, "fetch", async() => Response.json({
+            results: {teams: [{id: "1", profile: {name: "A < B"}}, {id: "2", profile: {name: "Reports"}}]},
+        }));
+
+        // Wait for the initial API lookup and default restoration
+        await radio.init(input, form, helpers);
+
+        // Preserve the existing query parameters on the request
+        assert.equal(new URL((send.mock.calls[0].arguments[0] as Request).url).searchParams.get("active"), "true");
+
+        // Initialize from the default once choices are available
+        assert.deepEqual(radio.get(input), ["team", ["1"]]);
+
+        // Escape the label while keeping its visible content
+        assert.equal(form.querySelector(".ts-control .item")?.textContent, "A < B");
+
+        // Mark this as a dependent, non-editable selection
+        input.dataset.depends = "project";
+
+        // Keep the user from editing during the programmatic update
+        input.disabled = true;
+
+        // Restore a saved selection
+        radio.set(input, "2", "record", form);
+
+        // Check the serialized filter value
+        assert.deepEqual(radio.filterGetMultiple(input, form), [["team", ["2"]]]);
+
+        // Restore the caller's disabled state
+        assert.equal(input.disabled, true);
+
+        // Persist the choice for later dependency reloads
+        assert.deepEqual(JSON.parse(input.dataset.dependsValue!), {value: "2", valuesID: "record"});
+
+        // Mark the initial load as complete
+        assert.ok(form.querySelector(".progress")?.hasAttribute("disabled"));
+
+    });
+
+    // Keep search available after an unavailable endpoint
+    it("retries a failed radio preload through the search handler", async(context) => {
+
+        // Prepare a remote project lookup
+        const {radio, input, form} = await mountRadio(context, "project");
+
+        // Supply a successful response for the retry
+        const send = context.mock.method(globalThis, "fetch", async() => Response.json({results: [{id: "3", name: "Studio"}]}));
+
+        // Reject the preload without contacting a server
+        send.mock.mockImplementationOnce(async() => Promise.reject(new TypeError("Offline")));
+
+        // Wait for the failed attempt to finish
+        await radio.init(input, form, helpers);
+
+        // Stop the activity indicator on failure
+        assert.ok(form.querySelector(".progress")?.hasAttribute("disabled"));
+
+        // Leave the dropdown empty until the next search
+        assert.equal(input.value, "");
+
+        // Exercise the configured search callback without the widget's debounce timer
+        const results = await new Promise(resolve => input.tomselect.settings.load!.call(input.tomselect, "Studio", resolve));
+
+        // Return the newly available option
+        assert.deepEqual(results, [{id: "3", name: "Studio"}]);
+
+        // Avoid automatic retry loops
+        assert.equal(send.mock.callCount(), 2);
+
+    });
+
+    // Distinguish invalid stored data from a temporary network outage
+    it("rejects malformed saved radio values after a successful preload", async(context) => {
+
+        // Prepare a remote project lookup
+        const {radio, input, form} = await mountRadio(context, "project");
+
+        // Simulate a truncated saved selection
+        input.dataset.selectValueToSet = "{";
+
+        // Resolve the request normally
+        context.mock.method(globalThis, "fetch", async() => Response.json({results: []}));
+
+        // Require the caller to receive the parsing error
+        await assert.rejects(radio.init(input, form, helpers), SyntaxError);
+
+    });
+
+    // Verify native file uploads without sending a request
+    it("preserves file identity and order for single and multiple reads", async() => {
+
+        // Load the file control inside the browser environment
+        const FileType = (await import("../../../../src/Front/Library/Utility/Form/File")).default;
+
+        // Create the owner form
+        const form = document.createElement("form");
+
+        // Use the browser file control without plugins
+        form.innerHTML = '<input name="documents" type="file" multiple>';
+
+        // Locate the input
+        const input = form.querySelector("input")!;
+
+        // Start a native file field
+        const field = new FileType();
+
+        // Initialize without a selection
+        await field.init(input, form, helpers);
+
+        // Skip empty fields in either mode
+        assert.equal(field.get(input), null);
+
+        // Skip empty repeated values as well
+        assert.equal(field.filterGetMultiple(input, form), null);
+
+        // Choose two distinct files with the same name
+        const files = [new File(["first"], "notes.txt"), new File(["second"], "notes.txt")];
+
+        // Simulate the read-only selection exposed by the browser
+        Object.defineProperty(input, "files", {value: files});
+
+        // Preserve the first file in single mode
+        assert.equal(field.filterGet(input, form)?.[1], files[0]);
+
+        // Read the repeated form entries
+        const entries = field.filterGetMultiple(input, form)!;
+
+        // Use the same name for each file
+        assert.deepEqual(entries.map(entry => entry[0]), ["documents", "documents"]);
+
+        // Preserve the original objects and selection order
+        files.forEach((file, index) => assert.equal(entries[index][1], file));
+
+    });
+
+});
+
+// Verify form behavior through the public API
+describe("Form controls and lifecycle", () => {
+
+    // Support IDs that would otherwise be interpreted as CSS selectors
+    it("reads form data and validates required values by literal form ID", async() => {
+
+        // Create the form with an empty required field
+        const {element, instance} = create('<input name="user" required><div id="other-node"></div>');
+
+        // Assign an ID containing punctuation
+        element.id = "user.profile:1";
+
+        // Wait for field initialization
+        await instance.ready;
+
+        // Find the owner directly by ID
+        assert.equal(instance.getForm(element.id), element);
+
+        // Ignore missing names
+        assert.equal(instance.getForm(""), null);
+
+        // Ignore elements of the wrong type
+        assert.equal(instance.getForm("other-node"), null);
+
+        // Report missing forms when asked for their data
+        assert.throws(() => instance.getFormData("unknown"), /Form/);
+
+        // Reject validation of missing forms
+        assert.throws(() => instance.isValid("unknown"), /Form/);
+
+        // Reject an empty required field
+        assert.equal(instance.isValid(element.id), false);
+
+        // Supply a value and capture a snapshot
+        element.querySelector("input")!.value = "Jane";
+
+        // Serialize the identified form
+        const data = instance.getFormData(element.id);
+
+        // Confirm that the value comes from the intended form
+        assert.equal(data.get("user"), "Jane");
+
+        // Validate the supplied snapshot
+        assert.equal(instance.isValid(element.id, data), true);
+
+    });
+
+    // Keep author-defined restrictions when restoring the form
+    it("unlocks only controls locked during submission and restores defaults", async() => {
+
+        // Prepare both editable and permanently locked fields
+        const {element, instance} = create(`
+            <input name="title" value="Changed" default="Draft" value_id="4">
+            <input name="author" readonly value="Owner">
+            <input name="shared" type="checkbox" checked>
+            <select name="category"><option>News</option></select>
+            <button type="submit">Save</button>
+            <button type="reset" disabled>Reset</button>
+        `);
+
+        // Wait for widget setup
+        await instance.ready;
+
+        // Resolve the editable title
+        const title = element.querySelector("input")!;
+
+        // Temporarily lock the form
+        instance.lock();
+
+        // Block edits and duplicate submissions
+        assert.ok(title.readOnly);
+
+        // Disable the category
+        assert.ok(element.querySelector("select")!.disabled);
+
+        // Prevent resubmission
+        assert.ok(element.querySelector("button")!.disabled);
+
+        // Complete the submission
+        instance.unlock();
+
+        // Restore the editable controls
+        assert.equal(title.readOnly, false);
+
+        // Re-enable the dropdown
+        assert.equal(element.querySelector("select")!.disabled, false);
+
+        // Re-enable the submit button
+        assert.equal(element.querySelector("button")!.disabled, false);
+
+        // Keep pre-existing restrictions
+        assert.ok(element.querySelector("[name=author]")!.hasAttribute("readonly"));
+
+        // Leave the reset action disabled
+        assert.ok(element.querySelector("[type=reset]")!.hasAttribute("disabled"));
+
+        // Restore the declared defaults
+        instance.resetValue();
+
+        // Restore the original title
+        assert.equal(title.value, "Draft");
+
+        // Remove the previous record identifier
+        assert.equal(title.hasAttribute("value_id"), false);
+
+        // Clear all defaults explicitly
+        instance.resetValue(true);
+
+        // Clear the checkbox state
+        assert.equal(element.querySelector<HTMLInputElement>("[name=shared]")!.checked, false);
+
+    });
+
+    // Verify read-only checkbox protection and listener removal
+    it("protects a fixed filter and releases click handlers on destroy", async(context) => {
+
+        // Prepare a locked filter field
+        const form = document.createElement("form");
+
+        // Enable filter behavior
+        form.dataset.formFilter = "";
+
+        // Pair the checkbox with its operator
+        form.innerHTML = '<div class="filter-field" data-filter-readonly><select class="filter-operator"><option>=</option></select><input name="active" type="checkbox"></div>';
+
+        // Mount the filter
+        document.body.append(form);
+
+        // Release the form after the test
+        context.after(() => form.remove());
+
+        // Create an independent adapter
+        const adapter = new Kmaterialize();
+
+        // Access the checkbox
+        const checkbox = form.querySelector("input")!;
+
+        // Install the read-only behavior
+        await adapter.initialize(checkbox, form);
+
+        // Prevent operator changes
+        assert.equal(form.querySelector("select")!.disabled, true);
+
+        // Try editing the locked input
+        checkbox.click();
+
+        // Keep its initial state
+        assert.equal(checkbox.checked, false);
+
+        // Release the click guard
+        adapter.destroy();
+
+        // Click the original control again
+        checkbox.click();
+
+        // Confirm the browser can edit it again
+        assert.equal(checkbox.checked, true);
+
+    });
+
+});
+
+// Verify color selection, rendering and theming together
+describe("Color controls", () => {
+
+    // Verify the form bridge independently of the picker's canvas
+    it("synchronizes picker defaults, saved colors and filter changes", async(context) => {
+
+        // Load the legacy field
+        const Color = (await import("../../../../src/Front/Library/Utility/Form/Color")).default;
+
+        // Intercept the rendering boundary
+        const Pickr = (await import("@simonwep/pickr")).default;
+
+        // Capture writes to the picker
+        const setColor = context.mock.fn();
+
+        // Capture the save handler
+        const on = context.mock.fn();
+
+        // Provide only the widget methods used by the control
+        const createPicker = context.mock.method(Pickr, "create", () => ({on, setColor}));
+
+        // Configure the control with an empty value and a fallback
+        const form = document.createElement("form");
+
+        // Use the compact theme with fixed opacity
+        form.innerHTML = '<input name="accent" value="" default="#123456" data-color-picker="pickr" data-color-theme="nano" data-color-opacity="false">';
+
+        // Locate the underlying field
+        const input = form.querySelector("input")!;
+
+        // Create the color handler
+        const field = new Color();
+
+        // Bind the field to the simulated widget
+        await field.init(input, form, {processQueryParams: query => query});
+
+        // Inspect options passed to Pickr
+        const settings = createPicker.mock.calls[0].arguments[0];
+
+        // Restore the fallback
+        assert.equal(settings.default, "#123456");
+
+        // Honor the requested theme
+        assert.equal(settings.theme, "nano");
+
+        // Honor the opacity setting
+        assert.equal(settings.lockOpacity, true);
+
+        // Pass a filter change through the DOM change listener
+        field.filterSet(input, "#112233", null, form);
+
+        // Synchronize the picker
+        assert.deepEqual(setColor.mock.calls[0].arguments, ["#112233"]);
+
+        // Track the widget close action
+        const hide = context.mock.fn();
+
+        // Confirm the event type
+        assert.equal(on.mock.calls[0].arguments[0], "save");
+
+        // Commit a new picker value
+        on.mock.calls[0].arguments[1]({toHEXA: () => "#abcdef"}, {hide});
+
+        // Make the updated value available for submission
+        assert.deepEqual(field.filterGetMultiple(input, form), [["accent", "#abcdef"]]);
+
+        // Close the picker after saving
+        assert.equal(hide.mock.callCount(), 1);
+
+    });
+
+    // Render user labels as text and observe native control state
+    it("renders a color swatch and synchronizes a multiple select", async(context) => {
+
+        // Supply browser color support when JSDOM lacks CSS.supports
+        if(!globalThis.CSS?.supports){
+
+            // Preserve the original capability descriptor
+            const descriptor = Object.getOwnPropertyDescriptor(globalThis, "CSS");
+
+            // Supply a minimal capability check for this fixture
+            Object.defineProperty(globalThis, "CSS", {
+                configurable: true,
+                value: {...globalThis.CSS, supports: (property:string, value:string) => property === "color" && value === "#ff0000"},
+            });
+
+            // Restore the original environment
+            context.after(() => {
+
+                // Restore an existing CSS object
+                if(descriptor)
+
+                    // Reinstall the original property
+                    Object.defineProperty(globalThis, "CSS", descriptor);
+                else
+
+                    // Remove the test capability
+                    Reflect.deleteProperty(globalThis, "CSS");
+
+            });
+
+        }
+
+        // Create the filter
+        const form = document.createElement("form");
+
+        // Include text that could be interpreted as markup
+        form.innerHTML = '<select multiple name="color" data-filter-color><option selected value="red" data-color="#ff0000">&lt;b&gt;Red&lt;/b&gt;</option></select>';
+
+        // Mount the control for widget initialization
+        document.body.append(form);
+
+        // Access the generated widget
+        const input = form.querySelector("select") as HTMLSelectElement & {tomselect:TomSelect};
+
+        // Prepare the adapter
+        const adapter = new Kmaterialize();
+
+        // Dispose of the widget after assertions
+        context.after(() => {
+
+            // Disconnect observers
+            adapter.destroy();
+
+            // Remove the original control
+            form.remove();
+
+        });
+
+        // Use the real multiple select
+        assert.equal(await adapter.initialize(input, form), true);
+
+        // Keep the label literal
+        assert.equal(input.tomselect.control.querySelector(".filter-color-choice span:last-of-type")?.textContent, "<b>Red</b>");
+
+        // Verify the visible swatch
+        assert.equal(input.tomselect.control.querySelector<HTMLElement>(".filter-color-swatch")?.style.backgroundColor, "rgb(255, 0, 0)");
+
+        // Propagate native disabled state
+        input.disabled = true;
+
+        // Allow mutation observers to synchronize
+        await Promise.resolve();
+
+        // Disable the widget
+        assert.ok(input.tomselect.isDisabled);
+
+        // Enable the field again
+        input.disabled = false;
+
+        // Keep the field read-only
+        input.setAttribute("readonly", "");
+
+        // Flush the attribute mutations
+        await Promise.resolve();
+
+        // Lock editing while leaving the field enabled
+        assert.ok(input.tomselect.isLocked);
+
+        // Remove the remaining restriction
+        input.removeAttribute("readonly");
+
+        // Wait for the last mutation
+        await Promise.resolve();
+
+        // Restore editing
+        assert.equal(input.tomselect.isLocked, false);
+
+    });
+
+    // Keep theme data and CSS variables consistent for individual controls
+    it("applies a generated theme only to marked targets", async() => {
+
+        // Load the theme utility after browser setup
+        const Crazycolor = (await import("../../../../src/Front/Library/Crazycolor")).default;
+
+        // Start without a source color
+        const color = new Crazycolor("");
+
+        // Avoid producing invalid JSON for missing themes
+        assert.equal(color.getThemeAsJson(), "");
+
+        // Generate a theme from a known color
+        color.setNewTheme("#ff0000");
+
+        // Verify the serialized source
+        assert.equal(JSON.parse(color.getThemeAsJson()).source, 0xffff0000);
+
+        // Prepare isolated targets
+        const container = document.createElement("section");
+
+        // Include a blank target to check scoping
+        container.innerHTML = '<div data-crazy-color="#ff0000"></div><div data-crazy-color=""></div>';
+
+        // Apply the generated theme directly
+        assert.equal(color.applyTheme(container), true);
+
+        // Apply themes to marked descendants
+        Crazycolor.scanCrazyColor(container);
+
+        // Inspect the generated CSS
+        const primary = container.style.getPropertyValue("--md-sys-color-primary");
+
+        // Require an actual color
+        assert.match(primary, /^#[0-9a-f]{6}$/i);
+
+        // Match the manually applied theme
+        assert.equal(container.querySelector("div")!.style.getPropertyValue("--md-sys-color-primary"), primary);
+
+        // Leave the empty target untouched
+        assert.equal(container.lastElementChild!.hasAttribute("style"), false);
+
+    });
 
 });

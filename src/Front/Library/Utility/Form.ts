@@ -249,35 +249,20 @@ export default class Form {
      */
 
     /**
-     * Get Schema
-     * 
-     * Get schema by name
-     * 
-     * @param formName:
-     * @return HTMLElement|null
+     * Get Form
+     *
+     * Find a form by its literal DOM identifier.
+     *
+     * @param formName Form identifier
+     * @return HTMLElement|null Matching form or null
      */
     public getForm = (formName:string):HTMLElement|null => {
 
-        // Declare result
-        let result:HTMLElement|null = null;
+        // Resolve the identifier without interpreting CSS selector characters
+        const element = document.getElementById(formName);
 
-        // Check formname
-        if(formName)
-
-            // Return result
-            return result;
-
-        // Search form
-        let searchEl = document.querySelector(`form#${formName}`);
-
-        // Check search
-        if(searchEl === null)
-
-            // Return result
-            return result;
-
-        // Set result
-        result = searchEl as HTMLElement;
+        // Only accept form elements
+        const result = element instanceof HTMLFormElement ? element : null;
 
         // Return result
         return result;
