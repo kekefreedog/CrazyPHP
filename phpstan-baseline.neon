@@ -489,12 +489,6 @@ parameters:
 			path: src/Library/File/Structure.php
 
 		-
-			message: '#^Variable \$folder on left side of \?\? is never defined\.$#'
-			identifier: nullCoalesce.variable
-			count: 1
-			path: src/Library/File/Structure.php
-
-		-
 			message: '#^Variable \$schema in empty\(\) always exists and is not falsy\.$#'
 			identifier: empty.variable
 			count: 1

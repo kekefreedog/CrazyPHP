@@ -20,6 +20,7 @@ use CrazyPHP\Model\Extension\Delete as RemoveExtension;
 use CrazyPHP\Model\RouterType\Delete as RemoveRouterType;
 use CrazyPHP\Model\Config as ApplicationConfig;
 use CrazyPHP\Library\Migration\Migration;
+use CrazyPHP\Library\Template\Handlebars;
 use CrazyPHP\Library\Extension\Extension;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
@@ -1613,6 +1614,262 @@ SH
 
         # Request an unknown modification date
         Config::getLastModified("Unknown");
+
+    }
+
+    /**
+     * Extension Manifest
+     *
+     * Load a real extension manifest and resolve its installation metadata.
+     *
+     * @return void
+     */
+    public function testExtensionManifest():void {
+
+        # Create an empty registry
+        file_put_contents($this->_root."/config/Extension.json", '{"Extension":{"installed":[]}}');
+
+        # Read the bundled manifest
+        $manifest = Extension::getAvailableByName("CrazyTest");
+
+        # Use its declared name
+        $extension = new Extension($manifest);
+
+        # Read the declared scripts
+        $this->assertSame($manifest["CrazyTest"]["scripts"], $extension->getScripts());
+
+        # Check a minimal extension
+        $this->assertSame([], (new Extension(["Local" => ["name" => "Local"]]))->getScripts());
+
+        # Check the initial registry
+        $this->assertSame([], $extension->getScriptsInstalled());
+
+        # Check available options
+        $this->assertContains("name", array_column(InstallExtension::getRequiredValues(), "name"));
+
+        # Require consistent names
+        $this->expectException(CrazyException::class);
+
+        # Reject an inconsistent manifest
+        new Extension(["Local" => ["name" => "Other"]]);
+
+    }
+
+    /**
+     * Linked Extension
+     *
+     * Install linked files separately from package management and detect script conflicts.
+     *
+     * @return void
+     */
+    public function testLinkedExtension():void {
+
+        # Require symbolic link support
+        if(DIRECTORY_SEPARATOR !== "/")
+
+            # Skip unsupported platforms
+            $this->markTestSkipped("Requires POSIX symbolic links");
+
+        # Prepare an isolated registry
+        file_put_contents($this->_root."/config/Extension.json", '{"Extension":{"installed":[]}}');
+
+        # Choose the bundled test extension
+        $inputs = ["extension" => [["name" => "name", "value" => ["CrazyTest"]], ["name" => "symlink", "value" => true]]];
+
+        # Collect the extension files
+        $install = (new InstallExtension($inputs))->runCheckOs()->runGetExtension();
+
+        # Install the links only
+        $install->runCheckPotentialConflict()->runInstallScripts();
+
+        # Verify the installed symbolic link
+        $this->assertTrue(is_link($this->_root."/phpunit.xml"));
+
+        try{
+
+            # Refuse to overwrite the generated link
+            $install->runCheckPotentialConflict();
+
+            # Require a collision
+            $this->fail("Expected a script conflict");
+
+        }catch(CrazyException $exception){
+
+            # Identify a file conflict
+            $this->assertStringContainsString("Script conflict", $exception->getMessage());
+
+        }
+
+        # Store the extension metadata
+        $install->runAppendExtensionIntoConfig();
+
+        # Check that the link mode was retained
+        $this->assertTrue(Extension::getInstalledByName("CrazyTest")["symlink"]);
+
+        # Resolve installed names
+        $this->assertSame(["CrazyTest" => "CrazyTest"], Extension::getAllInstalled());
+
+    }
+
+    /**
+     * Preview Migration Reset
+     *
+     * Discard outdated previews and re-evaluate the edited files.
+     *
+     * @return void
+     */
+    public function testPreviewMigrationReset():void {
+
+        # Use a temporary migration directory
+        mkdir($this->_root."/resources/Yml", 0700, true);
+
+        # Use the same temporary root for definitions and output
+        Env::set(["crazyphp_root" => $this->_root]);
+
+        # Install a local action definition
+        $definition = $this->_root."/resources/Yml/Migration.yml";
+
+        # Define an action for a single text file
+        file_put_contents($definition, "Migration:\n  actions:\n    - name: Edit\n      action: {type: string_replace, from: original, to: current, name: demo.txt, in: '@app_root'}\n");
+
+        # Create the source file
+        $file = $this->_root."/demo.txt";
+
+        # Write the original version
+        file_put_contents($file, "original");
+
+        # Read action definitions
+        $migration = new Migration();
+
+        # Disable interactive output
+        $migration->enableCliMessage(false);
+
+        # Check the action name
+        $this->assertSame("Edit", $migration->getActions()[0]["name"]);
+
+        # Preview the edit
+        $migration->runPreviews();
+
+        # Verify the preview
+        $this->assertNotEmpty($migration->getActionByName("Edit")["_fromPreview"]);
+
+        # Refresh the action
+        $migration->runPreviews();
+
+        # Discard pending actions
+        $migration->resetPreviews();
+
+        # Check the cached preview is gone
+        $this->assertArrayNotHasKey("_fromPreview", $migration->getActionByName("Edit"));
+
+        # Edit the target manually
+        $this->assertTrue($migration->runStringReplace($file, "/^orig.*$/", "manual"));
+
+        # Insert a header
+        $this->assertTrue($migration->runAddLine($file, "header", "start"));
+
+        # Verify the resulting file
+        $this->assertSame("header".PHP_EOL."manual", file_get_contents($file));
+
+        # Reject incomplete action sets
+        file_put_contents($definition, "Migration: {}\n");
+
+        # Expect a missing actions error
+        $this->expectExceptionMessage("Actions is missing");
+
+        # Load the incomplete file
+        new Migration();
+
+    }
+
+    /**
+     * Template Preview
+     *
+     * Check that previews leave output untouched and real runs render the data.
+     *
+     * @return void
+     */
+    public function testTemplatePreview():void {
+
+        # Define the source
+        $source = $this->_root."/name.hbs";
+
+        # Write a template
+        file_put_contents($source, "Hello {{name}}");
+
+        # Generate an isolated page
+        $directory = $this->_root."/result";
+
+        # Select the engine and permissions
+        $page = ["source" => $source, "engine" => Handlebars::class, "permission" => 0600];
+
+        # Create the schema
+        $schema = ["Structure" => [$directory => ["permission" => 0700, "files" => ["index.html" => $page]]]];
+
+        # Require both directories and files
+        $this->assertFalse(Structure::check($schema));
+
+        # Preview the output
+        Structure::create($schema, [], true);
+
+        # Leave the destination untouched
+        $this->assertDirectoryDoesNotExist($directory);
+
+        # Render the template
+        Structure::create($schema, ["name" => "Demo"]);
+
+        # Confirm creation
+        $this->assertTrue(Structure::check($schema));
+
+        # Verify the rendered content
+        $this->assertSame("Hello Demo", file_get_contents($directory."/index.html"));
+
+        # Honor the folder permissions
+        $this->assertSame(0700, fileperms($directory) & 0777);
+
+        # Honor the file permissions
+        $this->assertSame(0600, fileperms($directory."/index.html") & 0777);
+
+    }
+
+    /**
+     * Template Errors
+     *
+     * Report invalid templates and uninitialized renderers.
+     *
+     * @return void
+     */
+    public function testTemplateErrors():void {
+
+        # Use a local partial
+        $engine = new Handlebars(["partials" => ["row" => "Title"]]);
+
+        # Read the partial map
+        $this->assertSame(["row" => "Title"], $engine->getPartials());
+
+        # Use the base name for cache keys
+        $this->assertSame("row.hbs", Handlebars::getKey("nested/row.hbs"));
+
+        try{
+
+            # Compile an incomplete block
+            Handlebars::compile("{{#if ok}}", []);
+
+            # Require an error
+            $this->fail("Expected a template syntax error");
+
+        }catch(CrazyException $exception){
+
+            # Identify the template failure
+            $this->assertStringContainsString("hbs file", $exception->getMessage());
+
+        }
+
+        # Require a loaded renderer
+        $this->expectExceptionMessage("load template");
+
+        # Render before loading
+        $engine->render();
 
     }
 
