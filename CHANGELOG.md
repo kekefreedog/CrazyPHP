@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Removed an obsolete absolute symlink that prevented Composer from extracting
+  the ZIP on macOS. The framework and generated app still include their
+  Handlebars helpers.
+
+## [1.4.1](https://github.com/kekefreedog/CrazyPHP/compare/v1.4.0...v1.4.1)
+
 - The **Prepare release** workflow now copies the planned tag version into
   both package manifests before tagging. Release builds reject mismatches
   before signing. See [release preparation](CONTRIBUTING.md#prepare-the-version-before-tagging).
