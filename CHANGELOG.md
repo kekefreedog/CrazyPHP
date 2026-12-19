@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## [1.4.3](https://github.com/kekefreedog/CrazyPHP/compare/v1.4.2...v1.4.3)
+
+### Form validation and page state
+
+- PHP now validates `VARCHAR` and `JSON` fields regardless of their position
+  and correctly processes a single submitted field. Review forms that may
+  have relied on invalid values passing validation ([#83](https://github.com/kekefreedog/CrazyPHP/pull/83)).
+- Browser forms can be read and validated by their literal ID, including
+  IDs containing punctuation. Remote radio filters wait for their initial
+  options and saved selection. Users can retry a search after a failed
+  request ([#85](https://github.com/kekefreedog/CrazyPHP/pull/85)).
+- Restoring filters from a URL preserves an explicit zero and still ignores
+  empty strings ([#87](https://github.com/kekefreedog/CrazyPHP/pull/87)).
+
+### Dependency reports and release verification
+
+- The Composer license report recognizes alternative licenses in a package's
+  license array ([#81](https://github.com/kekefreedog/CrazyPHP/pull/81)).
+- Release artifacts include an [in-toto export of the verified build provenance](https://github.com/kekefreedog/CrazyPHP/blob/v1.4.3/CONTRIBUTING.md#verify-the-in-toto-export).
+  Tests and release dependency reports use the framework's npm lockfile.
+  Applications retain their own lockfiles.
+
+### Upgrade
+
+Update `kzarshenas/crazyphp` with Composer and rebuild the frontend assets
+to pick up the browser fixes. No database migration is required.
+
+[Full comparison with v1.4.2](https://github.com/kekefreedog/CrazyPHP/compare/v1.4.2...v1.4.3)
+
+## [1.4.2](https://github.com/kekefreedog/CrazyPHP/compare/v1.4.1...v1.4.2)
+
 - Removed an obsolete absolute symlink that prevented Composer from extracting
   the ZIP on macOS. The framework and generated app still include their
   Handlebars helpers.
