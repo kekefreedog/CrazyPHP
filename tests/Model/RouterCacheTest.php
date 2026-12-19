@@ -19,7 +19,11 @@ use CrazyPHP\Library\Router\Router as LibraryRouter;
 use CrazyPHP\Library\Router\Adapter\FastRoute;
 use Psr\Http\Message\ServerRequestInterface;
 use CrazyPHP\Core\Router as CoreRouter;
+use PHPUnit\Framework\Attributes\TestWith;
+use CrazyPHP\Library\Router\Middleware;
+use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\File\Config;
+use Nyholm\Psr7\ServerRequest;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
@@ -305,6 +309,140 @@ YAML
 
         # Check the API execution order
         self::assertSame($api, $router->callRoute("/api/v2/item"));
+
+    }
+
+    /**
+     * Test Model Middleware Order
+     *
+     * @return void
+     */
+    public function testModelMiddlewareOrder():void {
+
+        # Provide two models with different registry formats
+        file_put_contents($this->_root."/settings/Model.yml", <<<'YAML'
+Model:
+  - name: Task
+    middleware: [second, first]
+  - name: Note
+    middlewares: first
+YAML);
+
+        # Start from an immutable request
+        $request = new ServerRequest("GET", "/api/v2/task");
+
+        # Apply the declared order
+        $task = Middleware::runModelMiddleware($request, "Task");
+
+        # Resolve the entity before dispatch
+        self::assertSame("Task", $task->getAttribute("model.entity"));
+
+        # Preserve both changes in the configured order
+        self::assertSame("21", $task->getAttribute("trace"));
+
+        # Run the legacy single-name declaration
+        $note = Middleware::runModelMiddleware($request, "Note");
+
+        # Resolve the independent chain
+        self::assertSame("1", $note->getAttribute("trace"));
+
+        # Leave the original request unchanged
+        self::assertNull($request->getAttribute("trace"));
+
+    }
+
+    /**
+     * Test Invalid Model Middleware
+     *
+     * @param string $entity Requested resource
+     * @param int $code Expected HTTP code
+     * @return void
+     */
+    #[TestWith([
+        "Missing",
+        404
+    ])]
+    #[TestWith([
+        "Closed",
+        403
+    ])]
+    #[TestWith([
+        "Invalid",
+        500
+    ])]
+    #[TestWith([
+        "Unregistered",
+        500
+    ])]
+    #[TestWith([
+        "WrongResult",
+        500
+    ])]
+    public function testInvalidModelMiddleware(string $entity, int $code):void {
+
+        # Provide isolated model declarations
+        file_put_contents($this->_root."/settings/Model.yml", <<<'YAML'
+Model:
+  - name: Closed
+    api: false
+  - name: Invalid
+    middleware: 7
+  - name: Unregistered
+    middleware: [first, unknown]
+  - name: WrongResult
+    middleware: wrong
+YAML);
+
+        # Register a callable returning an invalid response
+        file_put_contents($this->_root."/settings/Middleware.yml", "\n  - name: wrong\n    script: get_debug_type\n", FILE_APPEND);
+
+        # Reject the request through the framework exception type
+        $this->expectException(CrazyException::class);
+
+        # Distinguish missing resources from access and configuration errors
+        $this->expectExceptionCode($code);
+
+        # Dispatch a request against the configured model
+        Middleware::runModelMiddleware(new ServerRequest("GET", "/"), $entity);
+
+    }
+
+    /**
+     * Test Router Summary
+     *
+     * @return void
+     */
+    public function testRouterSummary():void {
+
+        # Include the static asset group
+        file_put_contents($this->_root."/settings/Router.yml", "\n  asset:\n    - name: Icon\n", FILE_APPEND);
+
+        # Preserve the route group in both machine and human readable values
+        self::assertSame([
+            "app.Page"       =>  "(App) Page",
+            "api.ApiBase"    =>  "(Api) ApiBase",
+            "asset.Icon"     =>  "(Asset) Icon"
+        ], LibraryRouter::getSummary());
+
+        # Ignore absent definitions
+        self::assertSame([], LibraryRouter::parseRouter(null));
+
+        # Ignore unsupported methods
+        self::assertSame([], LibraryRouter::parseRouter([
+            "methods"     =>  "unsupported",
+            "patterns"    =>  "/demo"
+        ]));
+
+        # Require a name before adding a route
+        $this->expectException(CrazyException::class);
+
+        # Explain the missing parameter
+        $this->expectExceptionMessage("Name is missing");
+
+        # Parse a route with no name
+        LibraryRouter::parseRouter([
+            "patterns"    =>  "/demo"
+        ]);
 
     }
 

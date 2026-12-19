@@ -15,7 +15,11 @@ namespace Tests\Library\File;
 /**
  * Dependances
  */
+use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Library\Internet\Firewall;
+use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Library\File\Config;
+use Nyholm\Psr7\ServerRequest;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
 
@@ -101,6 +105,75 @@ class FirewallTest extends TestCase {
 
         # Asset
         $this->assertEquals([], $result);
+
+    }
+
+    /**
+     * Test Excluded Clients
+     *
+     * @param string $address Client address
+     * @param string $rule Exclusion rule
+     * @return void
+     */
+    #[TestWith([
+        "192.0.2.7",
+        "192.0.2.7"
+    ])]
+    #[TestWith([
+        "192.0.2.8",
+        "192.0.2.0/24"
+    ])]
+    #[TestWith([
+        "198.51.100.1",
+        "*"
+    ])]
+    public function testExcludedClients(string $address, string $rule):void {
+
+        # Save the file configuration for subsequent tests
+        $previous = $GLOBALS[Config::PREFIX] ?? [];
+
+        # Isolate the exclusion list
+        try{
+
+            # Use documentation addresses and a local PSR request
+            $GLOBALS[Config::PREFIX]["Firewall"] = [
+                "Firewall"    =>  [
+                    "host"    =>  [
+                        "allowed"     =>  [
+                            "*"
+                        ],
+                        "excluded"    =>  [
+                            "203.0.113.1",
+                            "203.0.113.0/24",
+                            $rule
+                        ]
+                    ]
+                ]
+            ];
+
+            # Prepare the server address
+            $request = new ServerRequest("GET", "/", [], null, "1.1", [
+                "REMOTE_ADDR"    =>  $address
+            ]);
+
+            # Resolve the address from the request
+            $this->assertSame($address, Firewall::getClientIp($request));
+
+            # Require the framework to refuse excluded clients
+            $this->expectException(CrazyException::class);
+
+            # Return the forbidden status
+            $this->expectExceptionCode(403);
+
+            # Apply the configured policy
+            Firewall::check($request);
+
+        }finally{
+
+            # Remove fixture rules
+            $GLOBALS[Config::PREFIX] = $previous;
+
+        }
 
     }
 

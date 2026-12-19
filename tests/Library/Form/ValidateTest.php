@@ -15,6 +15,7 @@ namespace Tests\Library\File;
 /**
  * Dependances
  */
+use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Form\Validate;
 use PHPUnit\Framework\TestCase;
@@ -227,6 +228,119 @@ class ValidateTest extends TestCase{
 
         # Check is false
         $this->assertFalse(Validate::isStaticMethod(""));
+
+    }
+
+    /**
+     * Test Upload Restrictions
+     *
+     * @param string $rule Restriction on file extensions
+     * @param string $extension Accepted or excluded format
+     * @param bool $accepted Expected outcome
+     * @return void
+     */
+    #[TestWith([
+        "extAllow",
+        "JSON",
+        true
+    ])]
+    #[TestWith([
+        "extAllow",
+        "png",
+        false
+    ])]
+    #[TestWith([
+        "extOmit",
+        "json",
+        false
+    ])]
+    #[TestWith([
+        "extOmit",
+        "png",
+        true
+    ])]
+    public function testUploadRestrictions(string $rule, string $extension, bool $accepted):void {
+
+        # Use a real JSON document as the upload source
+        $path = dirname(__DIR__, 3)."/package.json";
+
+        # Construct the standard PHP file record
+        $file = [
+            "name"        =>  "document.json",
+            "type"        =>  "application/json",
+            "tmp_name"    =>  $path,
+            "size"        =>  filesize($path),
+            "error"       =>  UPLOAD_ERR_OK
+        ];
+
+        # Require a framework error when the rule excludes the document
+        if(!$accepted)
+
+            # Verify a controlled rejection
+            $this->expectException(CrazyException::class);
+
+        # Apply the rule using the public form validator
+        $field = (new Validate([
+            "name"     =>  "attachment",
+            "type"     =>  "FILE",
+            "value"    =>  $file,
+            $rule      =>  $extension
+        ]))->getResult();
+
+        # Preserve the accepted upload data
+        $this->assertSame($file, $field["value"]);
+
+    }
+
+    /**
+     * Test Upload Status And Size
+     *
+     * @return void
+     */
+    public function testUploadStatusAndSize():void {
+
+        # Reject malformed and unsuccessful uploads
+        foreach([
+            [],
+            [
+                "error"    =>  []
+            ],
+            [
+                "error"    =>  UPLOAD_ERR_NO_FILE
+            ],
+            [
+                "error"    =>  UPLOAD_ERR_INI_SIZE
+            ],
+            [
+                "error"    =>  UPLOAD_ERR_PARTIAL
+            ],
+            [
+                "error"    =>  UPLOAD_ERR_OK,
+                "size"     =>  1000001
+            ]
+        ] as $file){
+
+            # Return false in non-throwing mode
+            $this->assertFalse(Validate::isValidFile($file));
+
+        }
+
+        # Accept the inclusive limit
+        $this->assertTrue(Validate::isValidFile([
+            "error"    =>  UPLOAD_ERR_OK,
+            "size"     =>  1000000
+        ]));
+
+        # Require an actionable error in strict mode
+        $this->expectException(CrazyException::class);
+
+        # Preserve the upload error message
+        $this->expectExceptionMessage("No file sent");
+
+        # Repeat in strict mode
+        Validate::isValidFile([
+            "error"    =>  UPLOAD_ERR_NO_FILE
+        ], true);
 
     }
 
