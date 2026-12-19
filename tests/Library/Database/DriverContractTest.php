@@ -886,4 +886,52 @@ YAML);
 
     }
 
+    /**
+     * Grant Failure
+     *
+     * Stop provisioning immediately if the database refuses the grant.
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testGrantFailure(string $class):void {
+
+        # Use an isolated driver
+        $driver = new $class();
+
+        # Provide a mock connection
+        $driver->client = $this->createMock(PDO::class);
+
+        # Bind the query manager
+        $driver->manager = new \Envms\FluentPDO\Query($driver->client);
+
+        # Allow the initial statement
+        $create = $this->createStub(PDOStatement::class);
+
+        # Prepare a failed grant
+        $grant = $this->createStub(PDOStatement::class);
+
+        # Simulate the database response
+        $grant->method("execute")->willThrowException(new PDOException("fixture refusal"));
+
+        # Provide both statements in order
+        $driver->client->expects($this->exactly(2))->method("prepare")->willReturn($create, $grant);
+
+        # Skip the success-only flush
+        $driver->client->expects($this->never())->method("exec");
+
+        # Check the operation identified by the error
+        $this->expectExceptionMessage("Error granting privileges: fixture refusal");
+
+        # Request an isolated account
+        $driver->createUser("reader", "example", "demo");
+
+    }
+
 }

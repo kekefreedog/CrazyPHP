@@ -1793,4 +1793,189 @@ class SqlFilterIntegrationTest extends TestCase {
 
     }
 
+    /**
+     * Column Defaults
+     *
+     * Check stored defaults and the actual composite index on the server.
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testColumnDefaults(string $class):void {
+
+        # Open the isolated database
+        $driver = $this->_driver($class);
+
+        # Create a table with grouped lookup keys
+        $driver->createTable("Document", [
+            ["name" => "id", "type" => "INT"],
+            ["name" => "title", "type" => "VARCHAR", "maxlength" => 64, "default" => "L'équipe", "key" => "lookup"],
+            ["name" => "visible", "type" => "BOOL", "required" => true, "default" => false, "key" => "lookup"],
+            ["name" => "created", "type" => "DATETIME", "required" => true, "default" => "2026-01-03 12:00:00"],
+            ["name" => "cost", "type" => "DECIMAL", "required" => true],
+            ["name" => "attachment", "type" => "FILE", "required" => true, "default" => "sample.txt"],
+            ["name" => "settings", "type" => "JSON", "required" => true]
+        ]);
+
+        # Insert only mandatory fields
+        $driver->insertToTable("Document", ["cost" => 12, "settings" => "{}"]);
+
+        # Read server defaults
+        $row = $this->_client->query("SELECT * FROM Document")->fetch(PDO::FETCH_ASSOC);
+
+        # Preserve quoted labels
+        $this->assertSame("L'équipe", $row["title"]);
+
+        # Preserve false
+        $this->assertSame(0, (int)$row["visible"]);
+
+        # Preserve the timestamp
+        $this->assertSame("2026-01-03 12:00:00", $row["created"]);
+
+        # Use the configured file name
+        $this->assertSame("sample.txt", $row["attachment"]);
+
+        # Read the composite index
+        $keys = $this->_client->query("SHOW INDEX FROM Document WHERE Key_name = 'lookup'")->fetchAll(PDO::FETCH_ASSOC);
+
+        # Check column order
+        $this->assertSame(["title", "visible"], array_column($keys, "Column_name"));
+
+    }
+
+    /**
+     * Model Date Values
+     *
+     * Resolve relative DATE and DATETIME values before insertion.
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        MariadbModel::class
+    ])]
+    #[TestWith([
+        SqlModel::class
+    ])]
+    public function testModelDateValues(string $class):void {
+
+        # Use the fixture connection
+        $driver = $this->_driver(Mariadb::class);
+
+        # Define date columns
+        $options = [
+            "table" => "Schedule",
+            "schema" => [
+                ["name" => "id", "type" => "INT"],
+                ["name" => "start", "type" => "DATE"],
+                ["name" => "created", "type" => "DATETIME"],
+                ["name" => "end", "type" => "DATE"],
+                ["name" => "fixed", "type" => "DATETIME"]
+            ]
+        ];
+
+        # Create a new schedule
+        $model = $this->_model($class, $driver, $options);
+
+        # Prepare the table
+        $model->createTable();
+
+        # Record the date before the write
+        $today = date("Y-m-d");
+
+        # Insert the schedule
+        $model->ingestData(["start" => "yesterday()", "created" => "today()", "end" => "tomorrow()", "fixed" => "2025-11-02 14:15:16"])->run();
+
+        # Read the stored schedule
+        $row = $this->_client->query("SELECT * FROM Schedule")->fetch(PDO::FETCH_ASSOC);
+
+        # Allow a date boundary during the request
+        $this->assertContains(substr($row["created"], 0, 10), [$today, date("Y-m-d")]);
+
+        # Verify yesterday
+        $this->assertSame(date("Y-m-d 00:00:00", strtotime("yesterday")), $row["start"]);
+
+        # Verify tomorrow
+        $this->assertSame(date("Y-m-d 00:00:00", strtotime("tomorrow")), $row["end"]);
+
+        # Preserve literal values
+        $this->assertSame("2025-11-02 14:15:16", $row["fixed"]);
+
+    }
+
+    /**
+     * Model Field Lists
+     *
+     * Accept repeated field names on the first read and apply the configured schema.
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        MariadbModel::class
+    ])]
+    #[TestWith([
+        SqlModel::class
+    ])]
+    public function testModelFieldLists(string $class):void {
+
+        # Use the fixture database
+        $driver = $this->_driver(Mariadb::class);
+
+        # Define the public schema
+        $options = ["sanity" => true, "schema" => [["name" => "name", "type" => "VARCHAR"]]];
+
+        # Prepare an isolated read
+        $model = $this->_model($class, $driver, $options);
+
+        # Select a row with an explicit field list
+        $rows = $model->parseId(1, ["fields" => ["name", "name"]])->run();
+
+        # Read the sanitized row
+        $this->assertSame([["name" => "Alpha"]], $rows);
+
+        # Open another read
+        $single = $this->_model($class, $driver, $options);
+
+        # Use a single field name
+        $this->assertSame($rows, $single->parseId(1, ["fields" => "name"])->run());
+
+    }
+
+    /**
+     * Duplicate Row
+     *
+     * Update only allowed columns when the primary key already exists.
+     *
+     * @return void
+     */
+    public function testDuplicateRow():void {
+
+        # Use MariaDB's duplicate handling
+        $driver = $this->_driver(Mariadb::class);
+
+        # Attempt to overwrite the label and score
+        $driver->insertToTable("Fixture", [
+            "id"       =>  1,
+            "name"     =>  "Replacement",
+            "score"    =>  77
+        ], uniquesException: ["id", "name"]);
+
+        # Inspect the row
+        $row = $this->_client->query("SELECT name, score FROM Fixture WHERE id = 1")->fetch(PDO::FETCH_ASSOC);
+
+        # Preserve the excluded label
+        $this->assertSame("Alpha", $row["name"]);
+
+        # Apply the permitted edit
+        $this->assertSame(77, (int)$row["score"]);
+
+    }
+
 }

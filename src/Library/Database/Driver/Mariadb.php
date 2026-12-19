@@ -412,7 +412,7 @@ class Mariadb implements CrazyDatabaseDriver {
                     ? (
                         $attribute['default'] === null 
                             ? "DEFAULT NULL"
-                            : "DEFAULT '{".$attribute['default']."}'"
+                            : "DEFAULT ".$this->client->quote((string)$attribute["default"])
                     ) 
                     : ''
                 ;
@@ -441,7 +441,7 @@ class Mariadb implements CrazyDatabaseDriver {
                     ? (
                         $attribute['default'] === null 
                             ? "DEFAULT NULL"
-                            : "DEFAULT '".$attribute['default']."'"
+                            : "DEFAULT ".$this->client->quote((string)$attribute["default"])
                     ) 
                     : ''
                 ;
@@ -483,7 +483,7 @@ class Mariadb implements CrazyDatabaseDriver {
 
                 # Set default
                 $default = isset($attribute['default']) 
-                    ? "DEFAULT '{".$attribute['default']."}'" 
+                    ? "DEFAULT ".(int)filter_var($attribute["default"], FILTER_VALIDATE_BOOLEAN)
                     : ''
                 ;
 
@@ -507,7 +507,7 @@ class Mariadb implements CrazyDatabaseDriver {
                     ? (
                         $attribute['default'] == "today()"
                             ? "DEFAULT current_timestamp"
-                            : "DEFAULT '{".$attribute['default']."}'" 
+                            : "DEFAULT ".$this->client->quote((string)$attribute["default"])
                     )
                     : ''
                 ;
@@ -530,7 +530,7 @@ class Mariadb implements CrazyDatabaseDriver {
                     ? (
                         $attribute['default'] === null 
                             ? "DEFAULT NULL"
-                            : "DEFAULT '{".$attribute['default']."}'"
+                            : "DEFAULT ".$this->client->quote((string)$attribute["default"])
                     ) 
                     : ''
                 ;
@@ -601,7 +601,7 @@ class Mariadb implements CrazyDatabaseDriver {
                 if(is_string($attribute["key"]) && $attribute["key"]){
 
                     # Set unique
-                    $multipleKeys[$attribute["unique"]][] = $columnName;
+                    $multipleKeys[$attribute["key"]][] = $columnName;
 
                 }
 
