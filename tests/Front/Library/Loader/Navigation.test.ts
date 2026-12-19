@@ -1082,3 +1082,265 @@ it("applies page metadata, mounts scripts and registers a replayable history ent
     assert.deepEqual(entry.state, State.get().page("Reports"));
 
 });
+
+// Serializes legacy query names and nested values without inherited fields
+it("serializes legacy query names and nested values without inherited fields", async() => {
+
+    // Build a request with an inherited field
+    const values = Object.assign(Object.create({skip: 1}), {"tags[]": "a b", active: false, filters: {id: 5}});
+
+    // Check bracket placement for repeated entries
+    assert.deepEqual(Array.from(new URLSearchParams(Crazyrequest.toQueryStringLegacy(values, "task"))), [
+        ["task[tags][]", "a b"],
+        ["task[active]", "false"],
+        ["task[filters][id]", "5"],
+    ]);
+
+    // Retain standalone bracket names
+    assert.equal(Crazyrequest.toQueryStringLegacy({"tags[]": "a"}), "tags%5B%5D=a");
+
+    // Set the application route
+    Crazyurl.set("/task?sort=name&count=2#top");
+
+    // Clear the fragment and query for the base URL
+    assert.equal(Crazyurl.get(true), "https://toolkit.test/task");
+
+    // Read all scalar values as strings
+    assert.deepEqual(Crazyurl.getQueryParametersLegacy(), {sort: "name", count: "2"});
+
+    // Read the selected parameter only
+    assert.deepEqual(Crazyurl.getQueryParametersLegacy(["count"]), {count: "2"});
+
+    // Accept native URL objects
+    Crazyurl.set(new URL("https://toolkit.test/task?keep=1"));
+
+    // Merge ordinary and repeated parameters
+    Crazyurl.addQueryParameters(new URLSearchParams("tag%5B%5D=a&tag%5B%5D=b"));
+
+    // Update a boolean inside a named group
+    Crazyurl.addQueryParameters({active: true}, "filters");
+
+    // Preserve repeated entries
+    assert.deepEqual(new URLSearchParams(window.location.search).getAll("tag[]"), ["a", "b"]);
+
+    // Decode the namespaced parameter
+    assert.equal(new URLSearchParams(window.location.search).get("filters[active]"), "true");
+
+    // Remove nested filter state
+    Crazyurl.removeQueryParameters(["filters.active", "tag"]);
+
+    // Preserve unrelated parameters
+    assert.equal(window.location.search, "?keep=1");
+
+    // Remove the last parameter
+    Crazyurl.removeQueryParameters("keep");
+
+    // Avoid an empty query delimiter
+    assert.equal(Crazyurl.get(), "https://toolkit.test/task");
+
+    // Reject malformed absolute URLs
+    assert.equal(Crazyurl.isSameDomain("invalid"), false);
+
+    // Match only the same origin
+    assert.equal(Crazyurl.isSameDomain("https://toolkit.test/other"), true);
+
+});
+
+// Exercise the browser's real request serialization without sending network traffic
+for(const method of ["post", "put", "delete"] as const){
+
+    // Preserves structured and literal bodies for each HTTP method
+    it("preserves structured and literal bodies for " + method, async() => {
+
+        // Return one fresh response per request
+        const send = mock.method(globalThis, "fetch", async() => Response.json({ok: true}));
+
+        // Include falsy values in the outgoing data
+        const data = {id: 0, active: false};
+
+        // Prepare a JSON request
+        const request = new Crazyrequest("/api/demo", {method, requestType: "json", cache: false});
+
+        // Read the decoded result
+        assert.deepEqual(await request.fetch(data), {ok: true});
+
+        // Inspect the wire representation
+        const wire = send.mock.calls[0].arguments[0] as Request;
+
+        // Preserve the requested method
+        assert.equal(wire.method, method.toUpperCase());
+
+        // Send JSON without dropping values
+        assert.deepEqual(await wire.json(), data);
+
+        // Use another request for literal text
+        await new Crazyrequest("/api/demo", {method, cache: false}).fetch("example");
+
+        // Preserve the exact text
+        assert.equal(await (send.mock.calls[1].arguments[0] as Request).text(), "example");
+
+        // Check both supported binary mutation methods
+        if(method === "post" || method === "put"){
+
+            // Request a compact binary payload
+            await new Crazyrequest("/api/demo", {method, requestType: "msgpack", cache: false}).fetch(data);
+
+            // Read the binary request
+            const binary = send.mock.calls[2].arguments[0] as Request;
+
+            // Verify binary negotiation
+            assert.equal(binary.headers.get("Content-Type"), "application/msgpack");
+
+            // Decode the complete round trip
+            assert.deepEqual(MessagePack.parse(new Uint8Array(await binary.arrayBuffer())), data);
+
+        }
+
+    });
+
+}
+
+// Keeps the most recent history values and resolves one-based positions
+it("keeps the most recent history values and resolves one-based positions", async() => {
+
+    // Use the same bounded history as application hashes
+    const History = (await import("../../../../src/Front/Library/History/History")).default;
+
+    // Create an independent history
+    const history = new History();
+
+    // Choose a small bound
+    history.setLimit(2);
+
+    // Store an initial version
+    history.set("first");
+
+    // Store a numeric value
+    history.set(0);
+
+    // Replace the oldest entry
+    history.set("latest");
+
+    // Read the most recent value
+    assert.equal(history.get(), "latest");
+
+    // Preserve falsy entries
+    assert.equal(history.get(2), 0);
+
+    // Report an evicted item as missing
+    assert.equal(history.get(3), undefined);
+
+    // Filter previous values by type
+    assert.deepEqual(history.getAllPrevious("number"), [0]);
+
+    // Reverse the order without changing storage
+    assert.deepEqual(history.getAllPrevious(null, "older"), [0, "latest"]);
+
+    // Ignore negative limits
+    history.setLimit(-1);
+
+    // Preserve the previous limit
+    assert.equal(history.getLimit(), 2);
+
+    // Disable retention
+    history.setLimit(0);
+
+    // Discard retained entries
+    assert.deepEqual(history.getAllPrevious(), []);
+
+});
+
+// Use real script loading events to check both cache outcomes
+for(const failed of [false, true]){
+
+    // Releases the temporary script URL after a cache load
+    it("releases the temporary script URL after a cache load with fallback " + failed, async(context) => {
+
+        // Set registered HTML and CSS
+        Object.assign(window.Crazyobject, {
+            registerPage: {
+                getRegistered: () => ({
+                    classReference: {
+                        html: "<main>Saved</main>",
+                        css: {default: "main {}"},
+                    },
+                }),
+            },
+        });
+
+        // Create options for an unloaded script
+        const options = {name: "Reports", status: {scriptRegistered: false}} as LoaderPageOptions;
+
+        // Stub only the cache content
+        const cache = {fetch: mock.fn(async() => "/* example */")};
+
+        // Capture the previous shared manager
+        const previous = Reflect.get(Page, "cache");
+
+        // Use the isolated manager
+        Reflect.set(Page, "cache", cache);
+
+        // Restore the manager after the test
+        context.after(() => {
+
+            // Release the fixture
+            Reflect.set(Page, "cache", previous);
+
+        });
+
+        // Capture URL cleanup
+        const revoke = mock.method(URL, "revokeObjectURL");
+
+        // Handle the expected fallback warning
+        const warning = mock.method(console, "warn", () => undefined);
+
+        // Start loading from the cache
+        const loading = Page.loadScript(options);
+
+        // Wait for the asynchronous cache lookup
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Inspect the transient script
+        const script = document.querySelector<HTMLScriptElement>("#script-Reports")!;
+
+        // Use a local blob
+        assert.match(script.src, /^blob:/);
+
+        // Resolve or reject the cached script
+        script.dispatchEvent(new window.Event(failed ? "error" : "load"));
+
+        // Exercise the fallback path
+        if(failed){
+
+            // Wait for the replacement script
+            await new Promise(resolve => setImmediate(resolve));
+
+            // Locate the replacement
+            const fallback = document.querySelector<HTMLScriptElement>("#script-Reports")!;
+
+            // Fetch the original URL with the current version
+            assert.equal(fallback.src, "https://toolkit.test/dist/page/app/Reports.test.js");
+
+            // Complete the fallback
+            fallback.dispatchEvent(new window.Event("load"));
+
+        }
+
+        // Read the registered page metadata
+        const page = await loading;
+
+        // Use the registered view
+        assert.equal(page.content, "<main>Saved</main>");
+
+        // Use its stylesheet
+        assert.equal(page.style, "main {}");
+
+        // Warn only on a failed script
+        assert.equal(warning.mock.callCount(), Number(failed));
+
+        // Release the temporary URL once
+        assert.deepEqual(revoke.mock.calls.map(call => call.arguments[0]), [script.src]);
+
+    });
+
+}

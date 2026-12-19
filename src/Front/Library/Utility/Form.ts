@@ -420,8 +420,8 @@ export default class Form {
                                 items[i].removeAttribute("value");
 
                             else
-                            // Check default value is string
-                            if(defaultValue){
+                            // Keep explicit zero and empty string defaults
+                            if(defaultValue !== false){
 
                                 // Check if date
                                 if(defaultValue instanceof Date){
@@ -471,16 +471,10 @@ export default class Form {
                                 // @ts-ignore
                                 items[i].checked = false;
 
-                            }else
-                            // Check default value is string
-                            if(defaultValue){
+                            }else{
 
-                                // Check html inpit
-                                if(items[i] instanceof HTMLInputElement)
-
-                                    // Set value
-                                    // @ts-ignore
-                                    items[i].checked = defaultValue;
+                                // Restore false as well as true
+                                (items[i] as HTMLInputElement).checked = Boolean(defaultValue);
 
                             }
 
@@ -492,11 +486,8 @@ export default class Form {
 
         }
 
-        // Check if form has value_id
-        if(this._formEl.hasAttribute("value_id"))
-
-            // Reset value
-            this._formEl.removeAttribute("value");
+        // Stop targeting the previously edited record after a reset
+        this._formEl.removeAttribute("value_id");
 
     }
 
