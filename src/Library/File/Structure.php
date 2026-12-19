@@ -730,11 +730,11 @@ class Structure{
                     true
                 );
 
-            # Check permission
-            if($folder['permission'] ?? false)
+            # Apply explicit directory permissions
+            if(isset($folder["permission"]) && !is_link($path))
 
-                # Changer permission
-                chmod($path, 0777/* $folder['permission'] */);
+                # Respect the schema's mode
+                chmod($path, $folder["permission"]);
 
         };
 
@@ -780,11 +780,11 @@ class Structure{
                     $content
                 );
 
-                # Check permission
-                if($folder['permission'] ?? false)
-    
-                    # Changer permission
-                    chmod($path, $file['permission']);
+                # Apply explicit file permissions
+                if(isset($file["permission"]) && !is_link($path))
+
+                    # Respect the schema's mode
+                    chmod($path, $file["permission"]);
 
             }
 
