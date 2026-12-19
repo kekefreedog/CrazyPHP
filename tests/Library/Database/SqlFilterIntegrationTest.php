@@ -21,6 +21,7 @@ use CrazyPHP\Library\Database\Driver\Mariadb;
 use CrazyPHP\Library\Database\Driver\Mysql;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Driver\Model\Sql as SqlModel;
+use Envms\FluentPDO\Query as FluentQuery;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Form\Query;
 use PHPUnit\Framework\TestCase;
@@ -578,17 +579,40 @@ class SqlFilterIntegrationTest extends TestCase {
         # Verify the generated table is visible before inserting fixture rows
         $this->assertTrue($driver->hasTable("Project"));
 
-        # Give two teams the same project name
-        $this->_client->exec("INSERT INTO Team (name) VALUES ('North'), ('South')");
+        # Create two independent teams with generated identifiers
+        $north = (int) $driver->insertToTable("Team", [
+            "name"    =>  "North"
+        ]);
 
-        # Exercise defaults while keeping the parent IDs explicit
-        $this->_client->exec("INSERT INTO Project (team_id, name) VALUES (1, 'Demo'), (2, 'Demo')");
+        # Keep the second team as a control for the cascade
+        $south = (int) $driver->insertToTable("Team", [
+            "name"    =>  "South"
+        ]);
+
+        # Give both teams a project with the same name
+        foreach([
+            $north,
+            $south
+        ] as $team){
+
+            # Leave optional columns to their database defaults
+            $driver->insertToTable("Project", [
+                "team_id"    =>  $team,
+                "name"       =>  "Demo"
+            ]);
+
+        }
 
         # Attempt to reuse the same name within the first team
         try{
 
+            # Check the database constraint independently of the write driver
+            $duplicate = $this->_client->prepare("INSERT INTO Project (team_id, name) VALUES (?, 'Demo')");
+
             # Use a valid parent so only the unique constraint can reject this row
-            $this->_client->exec("INSERT INTO Project (team_id, name) VALUES (1, 'Demo')");
+            $duplicate->execute([
+                $north
+            ]);
 
             # Fail if the composite index was omitted
             $this->fail("Duplicate project name accepted within one team.");
@@ -600,8 +624,28 @@ class SqlFilterIntegrationTest extends TestCase {
 
         }
 
+        # Update one project using its generated ID
+        $project = $driver->find("Project", "", [
+            "filters"    =>  [
+                "team_id"    =>  $south
+            ]
+        ])[0];
+
+        # Store a quoted name and JSON through the write driver
+        $updated = $driver->updateOneToTable(
+            "Project",
+            [
+                "name"       =>  "South's Demo",
+                "details"    =>  '{"status":"approved"}'
+            ],
+            (int) $project["id"]
+        );
+
+        # Require exactly one changed record
+        $this->assertSame(1, $updated);
+
         # Remove one parent to check the scope of the cascade
-        $this->_client->exec("DELETE FROM Team WHERE id = 1");
+        $this->assertSame(1, $driver->deleteOneToCollection("Team", $north));
 
         # Read the surviving project through the framework
         $rows = $driver->find("Project");
@@ -610,7 +654,10 @@ class SqlFilterIntegrationTest extends TestCase {
         $this->assertCount(1, $rows);
 
         # Check that the other team's project survived
-        $this->assertSame(2, (int) $rows[0]["team_id"]);
+        $this->assertSame($south, (int) $rows[0]["team_id"]);
+
+        # Round-trip the apostrophe through the prepared update
+        $this->assertSame("South's Demo", $rows[0]["name"]);
 
         # Check the numeric default
         $this->assertSame(10, (int) $rows[0]["score"]);
@@ -627,8 +674,99 @@ class SqlFilterIntegrationTest extends TestCase {
         # Preserve missing file metadata
         $this->assertNull($rows[0]["attachment"]);
 
-        # Preserve missing JSON data
-        $this->assertNull($rows[0]["details"]);
+        # Read the stored JSON independently of database whitespace
+        $this->assertSame("approved", json_decode($rows[0]["details"], true, flags: JSON_THROW_ON_ERROR)["status"]);
+
+    }
+
+    /**
+     * Test Model Writes
+     *
+     * Read each change through a fresh model to verify persistence and partial updates.
+     *
+     * @param class-string<MariadbModel|SqlModel> $class Model driver to exercise
+     * @return void
+     */
+    #[TestWith([
+        MariadbModel::class
+    ])]
+    #[TestWith([
+        SqlModel::class
+    ])]
+    public function testModelWrites(string $class):void {
+
+        # Share the connection across independent model operations
+        $database = $this->_driver(Mariadb::class);
+
+        # Supply a writable model without changing the existing filter fixtures
+        $arguments = [
+            "table"     =>  "Task",
+            "schema"    =>  [
+                [
+                    "name"    =>  "id",
+                    "type"    =>  "INT"
+                ],
+                [
+                    "name"        =>  "name",
+                    "type"        =>  "VARCHAR",
+                    "required"    =>  true
+                ],
+                [
+                    "name"    =>  "score",
+                    "type"    =>  "INT"
+                ]
+            ]
+        ];
+
+        # Create a task through the model's schema and write paths
+        $created = $this->_model($class, $database, $arguments)
+            ->createTable()
+            ->ingestData([
+                "name"     =>  "Draft",
+                "score"    =>  12
+            ])
+            ->run()
+        ;
+
+        # Expect a generated ID from the insert
+        $this->assertGreaterThan(0, (int) $created[0]);
+
+        # Change only the name of the selected task
+        $updated = $this->_model($class, $database, $arguments)
+            ->parseId($created[0])
+            ->ingestData([
+                "name"    =>  "Approved"
+            ])
+            ->run()
+        ;
+
+        # Require one affected row
+        $this->assertSame(1, $updated[0]);
+
+        # Fetch the task from a fresh model
+        $rows = $this->_model($class, $database, $arguments)
+            ->parseId($created[0])
+            ->run()
+        ;
+
+        # Verify the new name was persisted
+        $this->assertSame("Approved", $rows[0]["name"]);
+
+        # Preserve the omitted score
+        $this->assertSame(12, (int) $rows[0]["score"]);
+
+        # Remove the task through the model
+        $deleted = $this->_model($class, $database, $arguments)
+            ->parseId($created[0])
+            ->pushToTrash()
+            ->run()
+        ;
+
+        # Require one deleted row
+        $this->assertSame(1, $deleted[0]);
+
+        # Verify the deletion independently
+        $this->assertSame(0, $this->_model($class, $database, $arguments)->count());
 
     }
 
@@ -1010,6 +1148,9 @@ class SqlFilterIntegrationTest extends TestCase {
         # Keep all queries on the fixture connection
         $result->client = $this->_client;
 
+        # Bind writes to the same PDO connection used for reads
+        $result->manager = new FluentQuery($this->_client);
+
         # Default unqualified operations to this test's database
         $result->config = [
             "database"    =>  [
@@ -1027,9 +1168,10 @@ class SqlFilterIntegrationTest extends TestCase {
      *
      * @param string $class Production model driver class
      * @param Mariadb $database Isolated database driver
+     * @param array $arguments Optional table and schema overrides
      * @return MariadbModel|SqlModel Model with real parsing and execution methods
      */
-    private function _model(string $class, Mariadb $database):MariadbModel|SqlModel {
+    private function _model(string $class, Mariadb $database, array $arguments = []):MariadbModel|SqlModel {
 
         # Prepare result without invoking application schema setup
         $result = (new ReflectionClass($class))->newInstanceWithoutConstructor();
@@ -1037,10 +1179,17 @@ class SqlFilterIntegrationTest extends TestCase {
         # Inject the isolated database driver
         $result->mariadb = $database;
 
-        # Supply the normal model arguments with a fixture table
-        (new ReflectionClass($class))->getProperty("arguments")->setValue($result, array_replace($class::ARGUMENTS, [
-            "table"    =>  "Fixture"
-        ]));
+        # Keep the read fixtures as the default for filter tests
+        $options = array_replace(
+            $class::ARGUMENTS,
+            [
+                "table"    =>  "Fixture"
+            ],
+            $arguments
+        );
+
+        # Supply the requested model configuration without loading application files
+        (new ReflectionClass($class))->getProperty("arguments")->setValue($result, $options);
 
         # Return result
         return $result;

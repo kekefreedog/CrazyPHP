@@ -45,6 +45,7 @@
         "workerman/workerman": "Required for Workers and WebSockets (^5.0)."
     },
     "require-dev": {
+        "envms/fluentpdo": "^2.2",
         "phpunit/phpunit": "^11",
         "phpstan/phpstan": "2.4.0"
     },

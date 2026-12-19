@@ -987,43 +987,76 @@ class Composer {
     }
 
     /**
-     * Detect Non Commercial Dependecies
-     * 
-     * Detect non-commercial or non-permissive licenses from dependency list
+     * Detect Restricted Dependencies
+     *
+     * Composer lists alternative licenses as separate array entries.
+     * Check each entry as a whole, including any mandatory AND expression.
      *
      * @param string $path Path to composer.lock file
      * @return array
      */
     public static function detectNonCommercialDependecies(string $path = self::PATH["composer.lock"]):array {
 
-        # Set result
+        # Prepare the list of packages flagged by the project policy
         $result = [];
 
-        # Get dependencies
-        $dependencies = static::getDependencies($path);
+        # Evaluate each dependency independently
+        foreach(static::getDependencies($path) as $dependency){
 
-        # Iteration dependencies
-        if(!empty($dependencies)) foreach($dependencies as $dep)
+            # Keep packages without declared licenses out of the keyword report
+            $restricted = false;
 
-            # Iteration licence
-            foreach($dep['license'] ?? [] as $license)
+            # Treat each nonempty entry as one available license choice
+            foreach($dependency["license"] as $license){
 
-                # Iteration non commerical licence
-                foreach(static::NON_COMMERCIAL_LICENSE as $pattern)
+                # Ignore blank entries that do not offer a license
+                if(trim($license) === ""){
 
-                    # Check
-                    if(stripos($license, $pattern) !== false) {
+                    # Check the next declared choice
+                    continue;
 
-                            # Set flag
-                            $result[] = $dep;
+                }
 
-                            # Stop at first match per dependency
-                            break 2; 
-                        
+                # Apply the existing keyword list to the complete entry
+                $restricted = false;
+
+                # Look for a restricted term in this choice
+                foreach(static::NON_COMMERCIAL_LICENSE as $pattern){
+
+                    # Match the configured keywords regardless of case
+                    if(stripos($license, $pattern) !== false){
+
+                        # Record the match for this entry
+                        $restricted = true;
+
+                        # One keyword is sufficient to flag the entry
+                        break;
+
                     }
 
+                }
 
-        # Return result
+                # A single unrestricted choice resolves this package
+                if(!$restricted){
+
+                    # Stop checking alternatives
+                    break;
+
+                }
+
+            }
+
+            # Report a package only when every declared choice matched
+            if($restricted){
+
+                # Preserve the complete dependency metadata
+                $result[] = $dependency;
+
+            }
+
+        }
+
+        # Return the flagged dependencies
         return $result;
 
     }

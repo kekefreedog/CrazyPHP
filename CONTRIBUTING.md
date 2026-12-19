@@ -289,7 +289,9 @@ or database combinations when reviewing image updates.
 The PHP coverage job starts disposable MariaDB 11.4 and PostgreSQL 16
 services. Both the MySQL and MariaDB drivers run against MariaDB. The
 job checks the PHPUnit report for missing or skipped SQL tests. Their
-coverage is part of the existing PHP Clover report.
+coverage is part of the existing PHP Clover report. The framework uses
+FluentPDO as a development dependency to test SQL writes. Generated
+applications keep their existing database-specific dependencies.
 
 Locally, the SQL tests skip by default. To run them, install `pdo_mysql`
 and `pdo_pgsql` and point the following variables at **disposable test
