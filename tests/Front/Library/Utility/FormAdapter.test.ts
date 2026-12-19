@@ -2943,3 +2943,307 @@ it("updates managed masks and restores the default after a native reset", async(
     assert.equal(destroy.mock.callCount(), 1);
 
 });
+
+// Round trips multiple choices and wildcard text without losing other filters
+it("round trips multiple choices and wildcard text without losing other filters", async(context) => {
+
+    // Preserve the URL
+    const previous = window.location.href;
+
+    // Restore history after the test
+    context.after(() => window.history.replaceState({}, "", previous));
+
+    // Open a saved search
+    window.history.replaceState({}, "", "/?filters[board][team][0]=!=&filters[board][team][1]=a&filters[board][team][2]=b&filters[board][title]=*demo*&filters[other][id]=9");
+
+    // Create the filter form
+    const element = document.createElement("form");
+
+    // Use the saved filter scope
+    element.id = "board";
+
+    // Add group and text comparisons
+    element.innerHTML = '<select class="browser-default filter-operator" data-operator-name="team"><option value="*">*</option><option value="!=">Exclude</option></select><select name="team" data-type="radio" multiple><option value="a">Alpha</option><option value="b">Beta</option></select><select class="browser-default filter-operator" data-operator-name="title"><option value="=">Exact</option><option value="*">Contains</option></select><input name="title" data-type="text">';
+
+    // Mount the filter
+    document.body.append(element);
+
+    // Remove the fixture
+    context.after(() => element.remove());
+
+    // Observe filter changes
+    const changed = context.mock.fn();
+
+    // Register the observer
+    element.addEventListener("filterchange", changed);
+
+    // Initialize from the URL
+    const instance = new Form(element, {filter: true});
+
+    // Register cleanup
+    forms.push(instance);
+
+    // Wait for the selectors
+    await instance.ready;
+
+    // Read the team comparison
+    const operator = element.querySelector<HTMLSelectElement>("[data-operator-name=team]")!;
+
+    // Restore the exclusion operator
+    assert.equal(operator.value, "!=");
+
+    // Check the team selection
+    assert.deepEqual(instance.getFormData(element).getAll("team"), ["!=", "a", "b"]);
+
+    // Check the text without wildcards
+    assert.equal(element.querySelector<HTMLInputElement>("[name=title]")!.value, "demo");
+
+    // Select equality
+    operator.value = "=";
+
+    // Apply changes
+    operator.dispatchEvent(new Event("change", {bubbles: true}));
+
+    // Observe the final query
+    const query = new URLSearchParams(window.location.search);
+
+    // Preserve another scope
+    assert.equal(query.get("filters[other][id]"), "9");
+
+    // Keep all selected teams
+    assert.deepEqual([0, 1, 2].map(index => query.get("filters[board][team][" + index + "]")), ["=", "a", "b"]);
+
+    // Check filter notification
+    assert.ok(changed.mock.callCount() >= 2);
+
+});
+
+// Closes an autocomplete when its input becomes readonly and stops observing on cleanup
+it("closes an autocomplete when its input becomes readonly and stops observing on cleanup", async(context) => {
+
+    // Resolve the widget used by the adapter
+    const {Autocomplete} = require("kmaterialize");
+
+    // Track close events
+    const close = context.mock.fn();
+
+    // Track cleanup
+    const destroy = context.mock.fn();
+
+    // Use a controlled widget
+    const initialize = context.mock.method(Autocomplete, "init", () => ({close, destroy}));
+
+    // Create an isolated form
+    const element = document.createElement("form");
+
+    // Provide the limit
+    element.innerHTML = '<input name="search" data-autocomplete-options=\'{"limit":3}\'>';
+
+    // Find the input
+    const input = element.querySelector("input")!;
+
+    // Prepare the adapter
+    const adapter = new Kmaterialize();
+
+    // Release the adapter after the test
+    context.after(() => adapter.destroy());
+
+    // Initialize the input
+    assert.equal(await adapter.initialize(input, element), true);
+
+    // Preserve the options
+    assert.deepEqual(initialize.mock.calls[0].arguments[1], {limit: 3});
+
+    // Disable editing
+    input.readOnly = true;
+
+    // Wait for changes
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Close the widget
+    assert.equal(close.mock.callCount(), 1);
+
+    // Release the adapter
+    adapter.destroy();
+
+    // Trigger a later change
+    input.disabled = true;
+
+    // Wait for observers
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Avoid reopening released widgets
+    assert.equal(close.mock.callCount(), 1);
+
+    // Destroy the widget once
+    assert.equal(destroy.mock.callCount(), 1);
+
+});
+
+// Restores saved radio choices across plain, dropdown and tag values
+it("restores saved radio choices across plain, dropdown and tag values", async(context) => {
+
+    // Load the filter handler
+    const Radio = (await import("../../../../src/Front/Library/Utility/Form/Radio")).default;
+
+    // Use filter mode
+    const field = new Radio({filter: true});
+
+    // Create an isolated form
+    const form = document.createElement("form");
+
+    // Add a named field
+    form.innerHTML = '<input name="team" value="a">';
+
+    // Select the field
+    const input = form.querySelector("input")!;
+
+    // Read a native input
+    assert.deepEqual(field.filterGet(input, form), ["team", ["a"]]);
+
+    // Apply a record identifier for this field only
+    field.filterSet(input, "b", {team: "17"}, form);
+
+    // Check the saved identifier
+    assert.equal(form.getAttribute("value_id"), "17");
+
+    // Simulate legacy dropdown markup
+    Object.assign(input, {M_Dropdown: true, value: "b, c"});
+
+    // Read both legacy values
+    assert.deepEqual(field.getMultiple(input), [["team", ["b", "c"]]]);
+
+    // Attach a tag control
+    const setValue = context.mock.fn();
+
+    // Get the current tags
+    Object.assign(input, {tomselect: {getValue: () => "b", setValue}});
+
+    // Read a single tag
+    assert.deepEqual(field.get(input), ["team", ["b"]]);
+
+    // Restore a pending selection
+    field.filterSet(input, "pending", {$oid: "42"}, form);
+
+    // Deliver the desired selection
+    assert.deepEqual(setValue.mock.calls[0].arguments, ["pending"]);
+
+    // Preserve pending restoration data
+    assert.equal(JSON.parse(input.dataset.selectValueToSet!).value, "pending");
+
+    // Map the object identifier
+    assert.equal(form.getAttribute("value_id"), "42");
+
+});
+
+// Restores saved select values across native, dropdown and tag controls
+it("restores saved select values across native, dropdown and tag controls", async(context) => {
+
+    // Load the selection handler
+    const Select = (await import("../../../../src/Front/Library/Utility/Form/Select")).default;
+
+    // Use filter mode
+    const field = new Select({filter: true});
+
+    // Create an isolated form
+    const form = document.createElement("form");
+
+    // Add formatting attributes
+    form.innerHTML = '<input name="team" data-form-value-prefix="(" data-form-value-suffix=")" value="a">';
+
+    // Select the field
+    const input = form.querySelector("input")!;
+
+    // Apply the display format
+    assert.deepEqual(field.filterGet(input, form), ["team", "(a)"]);
+
+    // Apply a saved selection
+    field.filterSet(input, "b", "17", form);
+
+    // Check the record identifier
+    assert.equal(form.getAttribute("value_id"), "17");
+
+    // Simulate dropdown markup
+    Object.assign(input, {M_Dropdown: true, value: "b, c"});
+
+    // Read both values
+    assert.deepEqual(field.getMultiple(input), [["team", ["b", "c"]]]);
+
+    // Simulate multiple selected tags
+    Object.assign(input, {tomselect: {getValue: () => ["x", "y"], setValue: context.mock.fn()}});
+
+    // Read the selected tags
+    assert.deepEqual(field.filterGetMultiple(input, form), [["team", ["x", "y"]]]);
+
+});
+
+// Keeps rich text synchronized and releases the editor
+it("keeps rich text synchronized and releases the editor", async(context) => {
+
+    // Use the installed adapter interface
+    const {RichTextarea} = require("kmaterialize");
+
+    // Track editor input
+    const setValue = context.mock.fn();
+
+    // Track editor cleanup
+    const destroy = context.mock.fn();
+
+    // Observe editor startup
+    const init = context.mock.method(RichTextarea, "init", () => ({setValue, destroy}));
+
+    // Create the source and editor
+    const form = document.createElement("form");
+
+    // Pair the editor with its native field
+    form.innerHTML = '<input name="note" data-textarea-target="note-editor" value="draft"><textarea id="note-editor" data-editor="quill"></textarea>';
+
+    // Mount the form
+    document.body.append(form);
+
+    // Remove the form
+    context.after(() => form.remove());
+
+    // Locate the submitted field
+    const input = form.querySelector("input")!;
+
+    // Locate the editor
+    const editor = form.querySelector("textarea")!;
+
+    // Set the editor font
+    const adapter = new Kmaterialize({richTextarea: {stylesheet: "/font.css", fontFamily: "Test"}});
+
+    // Remove the test stylesheet
+    context.after(() => document.querySelector("link[data-rich-textarea-font]")?.remove());
+
+    // Register widget cleanup
+    context.after(() => adapter.destroy());
+
+    // Initialize the editor
+    assert.equal(await adapter.initialize(input, form), true);
+
+    // Supply the chosen font
+    assert.deepEqual(init.mock.calls[0].arguments[1], {fontFamily: "Test"});
+
+    // Set the initial value silently
+    assert.deepEqual(setValue.mock.calls[0].arguments, ["draft", false]);
+
+    // Load the requested stylesheet
+    assert.equal(document.querySelector("link[data-rich-textarea-font]")?.getAttribute("href"), "/font.css");
+
+    // Update the visible text
+    editor.value = "ready";
+
+    // Commit the edit
+    editor.dispatchEvent(new Event("change"));
+
+    // Read the submitted value
+    assert.equal(input.value, "ready");
+
+    // Release the adapter
+    adapter.destroy();
+
+    // Release the editor once
+    assert.equal(destroy.mock.callCount(), 1);
+
+});
