@@ -220,26 +220,45 @@ final class OwaspHttpTest extends TestCase {
 
         # Release the process even if a request or assertion fails
         try{
+            # Keep diagnostics that PHP may emit before the startup banner
+            $banner = "";
 
-            # Watch the server's diagnostic pipe for the startup banner
-            $read = [
-                $pipes[2]
-            ];
+            # Set a deadline for the entire startup sequence
+            $deadline = microtime(true) + 5;
 
-            # Ignore write readiness
-            $write = null;
+            # Read available output without waiting for a full line
+            stream_set_blocking($pipes[2], false);
 
-            # Ignore out-of-band events
-            $except = null;
+            # Accept only the local server's startup message
+            while(!preg_match('~Development Server \(http://127\.0\.0\.1:(\d+)\) started~', $banner, $address)){
 
-            # Bound the wait for the server to bind
-            self::assertSame(1, stream_select($read, $write, $except, 5), "PHP server startup timed out");
+                # Stop on timeout or early termination
+                if(microtime(true) >= $deadline || feof($pipes[2]))
 
-            # Read the port chosen by the local server
-            $started = preg_match('~http://127\.0\.0\.1:(\d+)\) started~', (string) fgets($pipes[2]), $address);
+                    # Explain why the test did not send a request
+                    self::fail("PHP did not start its loopback server. ".$banner);
 
-            # Refuse to contact any other endpoint
-            self::assertSame(1, $started, "PHP did not start its loopback server");
+                # Wait for the next diagnostic chunk
+                $read = [
+                    $pipes[2]
+                ];
+
+                # Ignore write readiness
+                $write = null;
+
+                # Ignore out-of-band events
+                $except = null;
+
+                # Read only when the server has produced output
+                if(stream_select($read, $write, $except, 0, 100000))
+
+                    # Handle a banner split across multiple chunks
+                    $banner .= stream_get_contents($pipes[2]);
+
+            }
+
+            # Require a usable port
+            self::assertGreaterThan(0, (int) $address[1]);
 
             # Connect only to the fixture
             $client = curl_init("http://127.0.0.1:".$address[1].$path);
