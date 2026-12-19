@@ -16,6 +16,7 @@ namespace CrazyPHP\Cli;
  * Dependances
  */
 use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Library\Cli\InputReader;
 use CrazyPHP\Library\System\Os;
 use League\CLImate\CLImate;
 
@@ -185,7 +186,7 @@ class Form {
                             ;
 
                             # Append to message
-                            if($value['default'])
+                            if($value['default'] ?? false)
 
                                 # Add default
                                 $windowsQuestion .= " <<b>".array_search($value["default"], $acceptedValues)."</b>> \"".$value["default"]."\"";
@@ -196,7 +197,7 @@ class Form {
                             $accept = array_keys($acceptedValues);
 
                         # Create input
-                        $input = $climate->input($windowsQuestion);
+                        $input = $climate->input($windowsQuestion, new InputReader());
 
                         # Check default
                         if($default !== null)
@@ -321,7 +322,7 @@ class Form {
                     # Parepare the input
                     $input = $value['type'] == "PASSWORD" ?
                         $climate->password($question) :
-                            $climate->input($question);
+                            $climate->input($question, new InputReader());
 
                     # Check if default
                     if($value['default'] ?? false){
