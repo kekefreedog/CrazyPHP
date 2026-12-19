@@ -435,6 +435,57 @@ class SqlOperation extends Operation {
     }
 
     /**
+     * Create Database Statement
+     *
+     * Quote a configured database and accept optional character set and collation clauses.
+     *
+     * @param string $name Database identifier
+     * @param string $option Character set and collation
+     * @return string
+     */
+    public static function createDatabaseStatement(string $name, string $option):string {
+
+        # Prepare result
+        $result = "";
+
+        # Normalize optional surrounding whitespace
+        $option = trim($option);
+
+        # Require a usable database name
+        if($name === "" || str_contains($name, "\0"))
+
+            # Stop before sending a malformed statement
+            throw new CrazyException("Invalid database name.", 400);
+
+        # Limit the suffix to database encoding options
+        if(
+            $option !== "" &&
+            !preg_match(
+                "/\\A(?:(?:DEFAULT\\s+)?CHARACTER\\s+SET(?:\\s*=\\s*|\\s+)[a-z0-9_]+(?:\\s+|$))?(?:(?:DEFAULT\\s+)?COLLATE(?:\\s*=\\s*|\\s+)[a-z0-9_]+)?\\z/i",
+                $option
+            )
+        ){
+
+            # Reject unsupported options
+            throw new CrazyException("Invalid database encoding options.", 400);
+
+        }
+
+        # Quote the entire database name as one identifier
+        $result = "CREATE DATABASE IF NOT EXISTS `".str_replace("`", "``", $name)."`";
+
+        # Include explicit encoding options
+        if($option !== "")
+
+            # Append the validated clauses
+            $result .= " ".$option;
+
+        # Return result
+        return $result;
+
+    }
+
+    /**
      * Quote A Related Table
      *
      * @param string $entity Related model name

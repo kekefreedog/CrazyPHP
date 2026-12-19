@@ -26,6 +26,7 @@ use CrazyPHP\Library\Database\Driver\Mysql;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Driver\Model\Sql as SqlModel;
 use Envms\FluentPDO\Query as FluentQuery;
+use CrazyPHP\Library\File\Docker\Bootstrap;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\File\Config;
 use CrazyPHP\Library\Form\Query;
@@ -1616,6 +1617,177 @@ class SqlFilterIntegrationTest extends TestCase {
 
             # Remove the disposable configuration and cache
             File::removeWithin(dirname($root), basename($root));
+
+        }
+
+    }
+
+    /**
+     * Database Creation
+     *
+     * Reusing a configured database preserves existing fixture rows.
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testDatabaseCreation(string $class):void {
+
+        # Select the driver bound to this test's server
+        $driver = $this->_driver($class);
+
+        # Reuse the database without disturbing existing rows
+        $driver->createDatabase();
+
+        # Check for the table in the configured database
+        $this->assertTrue($driver->hasTable("Fixture"));
+
+        # An empty table name never resolves
+        $this->assertFalse($driver->hasTable(""));
+
+        # Confirm both tables remain discoverable
+        $this->assertEqualsCanonicalizing([
+            "Fixture",
+            "Router"
+        ], $driver->getAllTables());
+
+        # Check row preservation through the explicit query path
+        $rows = $driver->find("Fixture", "", [
+            "query"    =>  "SELECT name FROM Fixture WHERE id = 1"
+        ]);
+
+        # Verify the original data
+        $this->assertSame("Alpha", $rows[0]["name"]);
+
+    }
+
+    /**
+     * Sql Model Options
+     *
+     * Check raw reads and extended projections against isolated fixtures.
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        MariadbModel::class
+    ])]
+    #[TestWith([
+        SqlModel::class
+    ])]
+    public function testSqlModelOptions(string $class):void {
+
+        # Attach the model to the isolated server
+        $driver = $this->_driver(Mariadb::class);
+
+        # Execute a statement through the model
+        $result = $this->_model($class, $driver)
+            ->parseSql("SELECT name FROM Fixture WHERE id = 1")
+            ->run()
+        ;
+
+        # Verify the raw result
+        $this->assertSame("Alpha", $result[0]["name"]);
+
+        # Skip application reference loading for this standalone record
+        $this->_client->exec("UPDATE Fixture SET router_id = NULL WHERE id = 1");
+
+        # Read an extended record
+        $model = $this->_model($class, $driver);
+
+        # Keep the query within the fixture
+        $rows = $model
+            ->parseId(1, [
+                "extended"    =>  true
+            ])
+            ->run()
+        ;
+
+        # Verify record identity
+        $this->assertSame(1, $rows[0]["id"]);
+
+        # Retain the table identifier
+        $this->assertSame("Fixture", $rows[0]["entity"]);
+
+        # Prefix plain values for composition
+        $this->assertSame([
+            "Fixture_name"    =>  "Alpha"
+        ], $model->unflattenProcess([
+            "name"    =>  "Alpha"
+        ]));
+
+    }
+
+    /**
+     * Docker Account
+     *
+     * Initialize a temporary login through the Docker database preparation step.
+     *
+     * @return void
+     */
+    public function testDockerAccount():void {
+
+        # Parse only the host and mapped port of the disposable server
+        parse_str(str_replace(";", "&", substr(getenv("CRAZY_SQL_TEST_DSN"), 6)), $server);
+
+        # Keep each test's database and login unique
+        $login = $this->_database;
+
+        # Generate a password for the lifetime of this test
+        $password = bin2hex(random_bytes(16));
+
+        # Use the mapped service endpoint instead of the container's internal port
+        $service = [
+            "host"        =>  $server["host"],
+            "port"        =>  $server["port"] ?? 3306,
+            "root"        =>  [
+                "password"    =>  getenv("CRAZY_SQL_TEST_PASSWORD")
+            ],
+            "database"    =>  [
+                $this->_database
+            ],
+            "users"       =>  [
+                [
+                    "login"       =>  $login,
+                    "password"    =>  $password
+                ]
+            ]
+        ];
+
+        # Release the generated user even if connection verification fails
+        try{
+
+            # Use the same initialization step as the managed service
+            $bootstrap = new \ReflectionMethod(Bootstrap::class, "_sql");
+
+            # Apply the configuration
+            $bootstrap->invoke(null, "mariadb", $service);
+
+            # Repeat startup with the same account
+            $bootstrap->invoke(null, "mariadb", $service);
+
+            # Connect to the test schema with the new login
+            $client = new PDO(
+                getenv("CRAZY_SQL_TEST_DSN").";dbname=".$this->_database,
+                $login,
+                $password
+            );
+
+            # Verify access to the existing fixture
+            $this->assertSame(3, (int) $client->query("SELECT COUNT(*) FROM Fixture")->fetchColumn());
+
+        }finally{
+
+            # End the application session
+            unset($client);
+
+            # Revoke the temporary account
+            $this->_client->exec("DROP USER IF EXISTS ".$this->_client->quote($login)."@'%'");
 
         }
 

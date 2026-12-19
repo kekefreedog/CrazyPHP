@@ -278,22 +278,13 @@ class Mysql implements CrazyDatabaseDriver {
                 ]
             );
 
-        # Switch to database
-        /** @disregard P1006 */
-        $database = $this->client->{$this->config["database"][0]};
+        # Prepare the configured database and its encoding
+        $query = SqlOperation::createDatabaseStatement($this->config["database"][0] ?? "", $option);
 
-        # Prepare query
-        $query = "CREATE DATABASE IF NOT EXISTS $database";
+        # Translate database errors to the driver's exception format
+        try{
 
-        # Check option
-        if (!empty($options))
-
-            # Append option to query
-            $query .= " $options";
-
-        try {
-
-            /** @disregard P1006 */
+            # Create the database only when it is missing
             $this->client->exec($query);
 
         } catch (PDOException $e) {
