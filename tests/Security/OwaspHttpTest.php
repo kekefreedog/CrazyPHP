@@ -15,8 +15,10 @@ namespace Tests\Security;
 /**
  * Dependances
  */
+use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Library\File\MessagePack;
+use PHPUnit\Runner\CodeCoverage;
 use Symfony\Component\Yaml\Yaml;
 use PHPUnit\Framework\TestCase;
 
@@ -166,9 +168,43 @@ final class OwaspHttpTest extends TestCase {
         # Prepare result
         $result = [];
 
+        # Keep the server environment separate from application settings
+        $environment = [];
+
+        # Start with the same PHP binary as the parent
+        $command = [
+            PHP_BINARY
+        ];
+
+        # Determine whether the suite is collecting PCOV data
+        $runner = CodeCoverage::instance();
+
+        # Include the PHP request handler in coverage runs
+        if($runner->isActive() && $runner->codeCoverage()->driverIsPcov()){
+
+            # Use a private report removed automatically when the stream closes
+            $report = tmpfile();
+
+            # Fail before launching the server if allocation failed
+            self::assertIsResource($report);
+
+            # Share the report path with this request only
+            $environment["CRAZY_CLI_REPORT"] = stream_get_meta_data($report)["uri"];
+
+            # Load the same extension configuration as PHPUnit
+            if(getenv("PHP_INI_SCAN_DIR") !== false)
+
+                # Preserve the local PCOV setup
+                $environment["PHP_INI_SCAN_DIR"] = getenv("PHP_INI_SCAN_DIR");
+
+            # Measure framework code outside the fixture directory
+            array_push($command, "-d", "pcov.directory=".dirname(__DIR__, 2)."/src");
+
+        }
+
         # Bind exclusively to loopback without inheriting application environment variables
         $server = proc_open([
-            PHP_BINARY,
+            ...$command,
             "-S",
             "127.0.0.1:0",
             "router.php"
@@ -177,33 +213,52 @@ final class OwaspHttpTest extends TestCase {
                 "pipe",
                 "w"
             ]
-        ], $pipes, __DIR__."/fixture", []);
+        ], $pipes, __DIR__."/fixture", $environment);
 
         # Fail if the server could not start
         self::assertIsResource($server);
 
         # Release the process even if a request or assertion fails
         try{
+            # Keep diagnostics that PHP may emit before the startup banner
+            $banner = "";
 
-            # Watch the server's diagnostic pipe for the startup banner
-            $read = [
-                $pipes[2]
-            ];
+            # Set a deadline for the entire startup sequence
+            $deadline = microtime(true) + 5;
 
-            # Ignore write readiness
-            $write = null;
+            # Read available output without waiting for a full line
+            stream_set_blocking($pipes[2], false);
 
-            # Ignore out-of-band events
-            $except = null;
+            # Accept only the local server's startup message
+            while(!preg_match('~Development Server \(http://127\.0\.0\.1:(\d+)\) started~', $banner, $address)){
 
-            # Bound the wait for the server to bind
-            self::assertSame(1, stream_select($read, $write, $except, 5), "PHP server startup timed out");
+                # Stop on timeout or early termination
+                if(microtime(true) >= $deadline || feof($pipes[2]))
 
-            # Read the port chosen by the local server
-            $started = preg_match('~http://127\.0\.0\.1:(\d+)\) started~', (string) fgets($pipes[2]), $address);
+                    # Explain why the test did not send a request
+                    self::fail("PHP did not start its loopback server. ".$banner);
 
-            # Refuse to contact any other endpoint
-            self::assertSame(1, $started, "PHP did not start its loopback server");
+                # Wait for the next diagnostic chunk
+                $read = [
+                    $pipes[2]
+                ];
+
+                # Ignore write readiness
+                $write = null;
+
+                # Ignore out-of-band events
+                $except = null;
+
+                # Read only when the server has produced output
+                if(stream_select($read, $write, $except, 0, 100000))
+
+                    # Handle a banner split across multiple chunks
+                    $banner .= stream_get_contents($pipes[2]);
+
+            }
+
+            # Require a usable port
+            self::assertGreaterThan(0, (int) $address[1]);
 
             # Connect only to the fixture
             $client = curl_init("http://127.0.0.1:".$address[1].$path);
@@ -247,6 +302,23 @@ final class OwaspHttpTest extends TestCase {
 
             # Reap the child process
             proc_close($server);
+
+        }
+
+        # Attach executed lines to the current HTTP test
+        if(isset($report)){
+
+            # Decode the request report after shutdown
+            $lines = json_decode(stream_get_contents($report), true, flags: JSON_THROW_ON_ERROR);
+
+            # Release the temporary file
+            fclose($report);
+
+            # Verify that the server emitted the real response
+            self::assertContains(1, $lines[dirname(__DIR__, 2)."/src/Core/Response.php"] ?? []);
+
+            # Apply the same coverage filters as the library suite
+            $runner->codeCoverage()->append(RawCodeCoverageData::fromXdebugWithoutPathCoverage($lines));
 
         }
 

@@ -19,6 +19,7 @@ use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Exception\CatchState;
 use CrazyPHP\Library\File\Config;
 use CrazyPHP\Library\State\Page;
+use CrazyPHP\Library\State\Api;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
 use RuntimeException;
@@ -455,6 +456,79 @@ class PageTest extends TestCase{
 
             # Resume normal rendering
             Env::remove(Page::ENV_CATCH_STATE);
+
+        }
+
+    }
+
+    /**
+     * Test API Output
+     *
+     * @return void
+     */
+    public function testApiOutput():void {
+
+        # Prepare independent public and diagnostic output
+        $result = [
+            "total"    =>  0
+        ];
+
+        # Keep metadata private by default
+        $this->assertSame($result, (new Api())->pushResults($result)->render());
+
+        # Preserve the surrounding cookies
+        $cookies = $_COOKIE;
+
+        # Limit the opt-in diagnostic context to the fixture
+        try{
+
+            # Supply a test preference
+            $_COOKIE = [
+                "theme"    =>  "dark"
+            ];
+
+            # Combine grouped results, errors and requested metadata
+            $data = (new Api([
+                "cookie"    =>  true,
+                "config"    =>  "Middleware"
+            ]))
+                ->pushResults($result, "reports")
+                ->pushContext()
+                ->pushErrors([
+                    [
+                        "code"    =>  403
+                    ],
+                    []
+                ])
+                ->pushException(new RuntimeException("Report missing", 404))
+                ->render()
+            ;
+
+            # Keep the named result
+            $this->assertSame($result, $data["reports"]);
+
+            # Retain the order of valid errors
+            $this->assertSame([
+                403,
+                404
+            ], array_column($data["errors"], "code"));
+
+            # Preserve the exception message
+            $this->assertSame("Report missing", $data["errors"][1]["detail"]);
+
+            # Add the requested context
+            $this->assertArrayHasKey("_context", $data);
+
+            # Include only the selected configuration
+            $this->assertSame(Config::get("Middleware"), $data["_config"]);
+
+            # Capture the cookie snapshot
+            $this->assertSame($_COOKIE, $data["_cookies"]);
+
+        }finally{
+
+            # Restore caller state
+            $_COOKIE = $cookies;
 
         }
 
