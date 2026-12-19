@@ -15,6 +15,10 @@ namespace Tests\Library\File;
 /**
  * Dependances
  */
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use Tests\Library\File\Fixtures\Commands;
+use CrazyPHP\Library\File\Front;
 use CrazyPHP\Model\Extension\Create as InstallExtension;
 use CrazyPHP\Model\Extension\Delete as RemoveExtension;
 use CrazyPHP\Model\RouterType\Delete as RemoveRouterType;
@@ -1942,6 +1946,499 @@ SH
 
         # Attempt to open the missing file
         new CoreFile($path);
+
+    }
+
+    /**
+     * Test Configuration Timestamps
+     *
+     * Compare siblings in both timestamp orders without relying on scan order.
+     *
+     * @return void
+     */
+    public function testConfigurationTimestamps():void {
+
+        # Use the standard configuration directory
+        Env::remove("config_location");
+
+        # Create two documents describing the same configuration
+        $first = $this->_root."/config/Front.yml";
+
+        # Use a second supported extension
+        $second = $this->_root."/config/Front.json";
+
+        # Check both possible directory scan orders
+        foreach([
+            $first     =>  $second,
+            $second    =>  $first
+        ] as $older => $newer){
+
+            # Make one document older than the other
+            touch($older, 1700000000);
+
+            # Give the newest document a deterministic time
+            touch($newer, 1700000010);
+
+            # Discard metadata from the previous request
+            clearstatcache();
+
+            # Return the newest timestamp even for a nested key
+            self::assertSame(1700000010, Config::getLastModified("Front.bundler")->getTimestamp());
+
+        }
+
+    }
+
+    /**
+     * Test Unchanged Configuration
+     *
+     * An absent nested key and an empty write must not modify the source.
+     *
+     * @return void
+     */
+    public function testUnchangedConfiguration():void {
+
+        # Select the application configuration
+        $path = $this->_root."/config/App.json";
+
+        # Write a working document
+        file_put_contents($path, '{"App":{"public":"www"}}');
+
+        # Preserve its original bytes
+        $original = file_get_contents($path);
+
+        # Ignore an empty write
+        Config::set();
+
+        # Ignore an absent leaf
+        Config::removeValue("App.absent");
+
+        # Verify that no rewrite occurred
+        self::assertSame($original, file_get_contents($path));
+
+        # Reject empty names
+        self::assertFalse(Config::exists());
+
+        # Ignore missing configuration directories
+        self::assertFalse(Config::exists("App", "@app_root/missing"));
+
+        # No script discovery is possible without a hash
+        self::assertSame([], Front::getScripts(""));
+
+        # No build directory exists yet
+        self::assertSame([], Front::getScripts("test"));
+
+    }
+
+    /**
+     * Test Null Documents
+     *
+     * Reject a valid JSON null document before writing a nested value.
+     *
+     * @param string $operation API and operation to exercise
+     * @return void
+     */
+    #[TestWith([
+        "config-set"
+    ])]
+    #[TestWith([
+        "config-remove"
+    ])]
+    #[TestWith([
+        "composer-set"
+    ])]
+    #[TestWith([
+        "composer-remove"
+    ])]
+    public function testNullDocuments(string $operation):void {
+
+        # Choose an isolated manifest
+        $path = $this->_root.(str_starts_with($operation, "config") ? "/config/App.json" : "/composer.json");
+
+        # Write a JSON value that is not an object or array
+        file_put_contents($path, "null");
+
+        try{
+
+            # Apply the selected mutation
+            match($operation){
+                "config-set"         => Config::setValue("App.root", "www"),
+                "config-remove"      => Config::removeValue("App.root"),
+                "composer-set"       => Composer::setValue("require.php", "8.3"),
+                "composer-remove"    => Composer::removeValue("require.php")
+            };
+
+            # Require a validation failure
+            self::fail("A null document cannot accept nested edits");
+
+        }catch(CrazyException $exception){
+
+            # Confirm the validation cause across both handlers
+            self::assertStringContainsStringIgnoringCase("array", $exception->getMessage());
+
+            # Keep the original file untouched
+            self::assertSame("null", file_get_contents($path));
+
+        }
+
+    }
+
+    /**
+     * Test Long Port Mappings
+     *
+     * Resolve TCP publications independently from UDP and unbound ports.
+     *
+     * @return void
+     */
+    public function testLongPortMappings():void {
+
+        # Publish TCP and UDP on different external ports
+        file_put_contents($this->_root."/docker-compose.yml", <<<'YAML'
+services:
+  webserver:
+    ports:
+      - {target: 80, protocol: udp, published: 8081}
+      - {target: 80, published: "8080"}
+      - {target: 443}
+YAML
+        );
+
+        # Resolve the default target
+        self::assertSame(8080, Docker::getLocalHostPort());
+
+        # Leave an unbound publication unresolved
+        self::assertNull(Docker::getLocalHostPort("443"));
+
+    }
+
+    /**
+     * Test Manifest Defaults
+     *
+     * Preserve the supported PHP floor and production dependencies.
+     *
+     * @return void
+     */
+    public function testManifestFallbacks():void {
+
+        # Prepare a project with an older runtime
+        file_put_contents($this->_root."/composer.json", '{"require":{"php":"^7.4"}}');
+
+        # Require a named lookup
+        self::assertNull(Composer::get());
+
+        # Verify nested reads with slash separators
+        self::assertSame("^7.4", Composer::get("require/php"));
+
+        # Retain the package minimum
+        self::assertSame(Composer::DEFAULT_PHP_VERSION, Composer::getPhpVersion());
+
+        # Reject an empty package search before invoking Composer
+        self::assertFalse(Composer::checkPackageExists());
+
+        # Prepare a project without any scripts
+        file_put_contents($this->_root."/package.json", "{}");
+
+        # Ignore a missing scripts section
+        self::assertNull(Package::getScriptsName());
+
+        # Reject an unnamed script
+        self::assertFalse(Package::hasScript());
+
+        # Request the default release as a runtime dependency
+        Package::setCrazyphpPackage("", false);
+
+        # Verify the production dependency section
+        self::assertSame(Package::CRAZYPHP_PACKAGE_VALUE_DEFAULT, Package::read("dependencies")["crazyphp"]);
+
+    }
+
+    /**
+     * Test Invalid Npm Defaults
+     *
+     * @param string $bundler Requested compiler
+     * @param string $reason Expected failure description
+     * @return void
+     */
+    #[TestWith([
+        "missing",
+        "unsupported bundler"
+    ])]
+    #[TestWith([
+        "vite",
+        "Invalid npm dependency"
+    ])]
+    public function testInvalidNpmDefaults(string $bundler, string $reason):void {
+
+        # Resolve only the test defaults
+        Env::set([
+            "crazyphp_root"    =>  $this->_root
+        ]);
+
+        # Supply a numeric dependency constraint instead of a string
+        File::create(Package::DEFAULT_DEPENDENCIES_FILE, "Package:\n  devDependencies: {}\n  bundlers:\n    vite: {tool: 3}\n");
+
+        # Require a controlled failure
+        $this->expectException(CrazyException::class);
+
+        # Verify the offending input was identified
+        $this->expectExceptionMessage($reason);
+
+        # Read defaults before any installation
+        Package::getDefaultDevDependencies($bundler);
+
+    }
+
+    /**
+     * Test Windows Compose Environment
+     *
+     * Share project environment values between startup and shutdown.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testWindowsComposeEnvironment():void {
+
+        # Intercept both Compose invocations
+        require __DIR__."/fixtures/Commands.php";
+
+        # Select Windows without changing the parent process
+        putenv("WINDIR=C:\\Windows");
+
+        # Prepare a project variable with spaces
+        file_put_contents($this->_root."/project.env", "PROJECT=\"Demo project\"\n");
+
+        # Start without detaching
+        Docker::up(false, "@app_root/project.env");
+
+        # Stop the same project
+        self::assertSame(0, Docker::down("@app_root/project.env"));
+
+        # Compare the complete command lines
+        self::assertSame([
+            'set PWD=%CD% & set PROJECT="Demo project" & docker compose up',
+            'set PWD=%CD% & set PROJECT="Demo project" & docker compose down'
+        ], Commands::$calls);
+
+    }
+
+    /**
+     * Test Container Package Commands
+     *
+     * Keep npm and Composer in their respective configured services.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testContainerPackageCommands():void {
+
+        # Capture commands without starting containers or downloading packages
+        require __DIR__."/fixtures/Commands.php";
+
+        # Simulate execution from the host
+        putenv("CRAZYPHP_DOCKER");
+
+        # Configure application paths and the two services
+        file_put_contents($this->_root."/config/App.json", '{"App":{"root":"/app","local":{"npm":false}}}');
+
+        # Use independent PHP and Node services
+        file_put_contents($this->_root."/config/Docker.json", '{"Docker":{"runtime":{"service":"runtime"},"frontend":{"service":"front"}}}');
+
+        # Prepare an empty project manifest
+        file_put_contents($this->_root."/composer.json", '{"require":{}}');
+
+        # Ignore unnamed package edits
+        Package::addDependency();
+
+        # Ignore unnamed updates
+        Package::updateDependency();
+
+        # Ignore unnamed removals
+        Package::removeDependencies();
+
+        # Avoid invoking a package manager on empty input
+        self::assertSame([], Commands::$calls);
+
+        # Request the frontend installation
+        Package::installDependencies();
+
+        # Record automatic Composer updates for each manifest edit
+        Composer::requirePackage("vendor/first", false);
+
+        # Require a pinned version of another package
+        Composer::requirePackageWithSpecificVersion("vendor/second", "^2.0", false);
+
+        # Drop only the first requirement
+        Composer::removePackage("vendor/first");
+
+        # Verify the surviving version
+        self::assertSame([
+            "vendor/second"    =>  "^2.0"
+        ], Composer::get("require"));
+
+        # Check both service selections and each requested update
+        self::assertSame([
+            "docker compose run --rm --no-deps 'front' npm --prefix /app i",
+            "docker compose exec -T 'runtime' composer u",
+            "docker compose exec -T 'runtime' composer u",
+            "docker compose exec -T 'runtime' composer u"
+        ], Commands::$calls);
+
+        # Simulate an unsuccessful update
+        Commands::$status = 2;
+
+        # Include a diagnostic from the command
+        Commands::$output = "dependency conflict";
+
+        # Require the caller to receive an exception
+        $this->expectException(CrazyException::class);
+
+        # Preserve the diagnostic
+        $this->expectExceptionMessage("dependency conflict");
+
+        # Request error checking explicitly
+        Composer::exec("update");
+
+    }
+
+    /**
+     * Test Unsupported Npm Action
+     *
+     * @return void
+     */
+    public function testUnsupportedNpmAction():void {
+
+        # Keep a sample project name
+        $inputs = [
+            "name"    =>  "Démo Project"
+        ];
+
+        # Normalize the package identifier
+        Package::process($inputs);
+
+        # Preserve the normalized name
+        self::assertSame("demo_project", $inputs["name"]);
+
+        # Reject unrecognized operations before command construction
+        $this->expectException(CrazyException::class);
+
+        # Check the unsupported operation
+        $this->expectExceptionMessage("unknown-action");
+
+        # Exercise the command allowlist
+        Package::exec("unknown-action");
+
+    }
+
+    /**
+     * Test Alternative Structure Schemas
+     *
+     * Read the same layout in both formats and restore a missing root during removal.
+     *
+     * @return void
+     */
+    public function testAlternativeStructureSchemas():void {
+
+        # Define a layout under the disposable application
+        $yaml = $this->_root."/layout.yml";
+
+        # Use a project-relative path in YAML
+        file_put_contents($yaml, "Structure:\n  '@app_root/build': {}\n");
+
+        # Prepare an equivalent PHP document
+        $php = $this->_root."/layout.php";
+
+        # Keep the PHP file entirely within the test fixture
+        file_put_contents($php, <<<'PHP'
+<?php
+# Supply the equivalent project layout
+return [
+    "Structure"    =>  [
+        "@app_root/build"    =>  []
+    ]
+];
+PHP
+        );
+
+        # Compare previews without creating directories
+        self::assertSame(Structure::create($yaml, [], true), Structure::create($php, [], true));
+
+        # Confirm preview has no side effects
+        self::assertDirectoryDoesNotExist($this->_root."/build");
+
+        # Remove a layout whose root has already been deleted
+        Structure::remove($yaml);
+
+        # Keep the root available for future generations
+        self::assertDirectoryExists($this->_root."/build");
+
+    }
+
+    /**
+     * Test Legacy Template Sources
+     *
+     * Restore a bundled fallback and tolerate absent sources during regeneration.
+     *
+     * @return void
+     */
+    public function testLegacyTemplateSources():void {
+
+        # Keep relative vendor paths inside this application
+        $previous = getcwd();
+
+        # Generate a unique source identifier
+        $source = "/fixture-".bin2hex(random_bytes(6));
+
+        # Prepare the bundled source only
+        File::create($this->_root."/vendor/kekefreedog/luckyphp".$source, "fallback");
+
+        # Describe an optional file and a bundled one
+        $tree = [
+            "generated"    =>  [
+                "files"    =>  [
+                    "optional.txt"    =>  [
+                        "source"    =>  $source.".missing"
+                    ],
+                    "template.txt"    =>  [
+                        "source"    =>  $source
+                    ]
+                ]
+            ]
+        ];
+
+        try{
+
+            # Enter the temporary application
+            self::assertTrue(chdir($this->_root));
+
+            # Exercise the legacy generator
+            Structure::treeFolderGenerator($tree, $this->_root);
+
+            # Verify only the bundled source is copied
+            self::assertSame("fallback", file_get_contents($this->_root."/generated/template.txt"));
+
+            # Skip the unavailable template
+            self::assertFileDoesNotExist($this->_root."/generated/optional.txt");
+
+            # Add nested output outside the template definition
+            File::create($this->_root."/generated/extra/output.txt", "artifact");
+
+            # Remove the generated tree including its unlisted children
+            Structure::treeFolderDeletion($tree, $this->_root."/", true);
+
+            # Repeated cleanup should tolerate an absent folder
+            Structure::treeFolderDeletion($tree, $this->_root."/", true);
+
+            # Confirm complete removal
+            self::assertDirectoryDoesNotExist($this->_root."/generated");
+
+        }finally{
+
+            # Restore path resolution
+            chdir($previous);
+
+        }
 
     }
 

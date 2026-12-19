@@ -139,6 +139,31 @@ class BootstrapTest extends TestCase {
             ], Yaml::open($root."/docker/config/Database.yml"));
             $this->assertFileDoesNotExist($root."/config/Database.yml");
 
+            # Prepare an external endpoint and a disabled driver
+            $external = [
+                "Database"    =>  [
+                    "collection"    =>  [
+                        "mysql"      =>  false,
+                        "mongodb"    =>  [
+                            "host"    =>  "external.test",
+                            "port"    =>  27019
+                        ]
+                    ]
+                ]
+            ];
+
+            # Supply the local configuration
+            mkdir($root."/config", 0700);
+
+            # Persist the external endpoint
+            Yaml::create($root."/config/Database.yml", $external);
+
+            # Skip initialization for unmanaged drivers
+            Bootstrap::run();
+
+            # Copy external settings into the runtime configuration
+            self::assertSame($external, Yaml::open($root."/docker/config/Database.yml"));
+
         }finally{
 
             # Remove only the fixture and restore framework path resolution

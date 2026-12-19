@@ -15,6 +15,9 @@ namespace Tests\Library\System;
 /**
  * Dependances
  */
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use Tests\Library\File\Fixtures\Commands;
 use CrazyPHP\Exception\CrazyException;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Library\System\Os;
@@ -66,6 +69,15 @@ class OsTest extends TestCase {
 
             # Clear the Windows hint
             putenv("WINDIR");
+
+            # Supply a macOS editor path without a user agent
+            putenv("VSCODE_GIT_ASKPASS_NODE=/fixture/MacOS/node");
+
+            # Identify the editor runtime
+            self::assertTrue(Os::isMac());
+
+            # Remove the editor hint
+            putenv("VSCODE_GIT_ASKPASS_NODE");
 
             # Simulate a Mac browser
             putenv("HTTP_USER_AGENT=Macintosh");
@@ -152,6 +164,108 @@ class OsTest extends TestCase {
 
         # Read the deleted fixture
         $hosts::isInHostsFile("127.0.0.1", "local");
+
+    }
+
+    /**
+     * Test Platform Commands
+     *
+     * Record host updates and processor queries without accessing the system.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testPlatformCommands():void {
+
+        # Capture command execution in this process only
+        require __DIR__."/../File/fixtures/Commands.php";
+
+        # Use a fixture path on all platforms
+        $platform = new class extends Os {
+
+            /** @var string $platform Selected operating system */
+            public static string $platform = "linux";
+
+            /**
+             * Get OS
+             *
+             * @return string Selected platform
+             */
+            public static function getOs():string {
+
+                # Resolve the fixture platform
+                $result = self::$platform;
+
+                # Return the platform
+                return $result;
+
+            }
+
+            /**
+             * Get Host Path
+             *
+             * @return string Fixture hosts path
+             */
+            public static function getHostPath():string {
+
+                # Use a synthetic file name
+                $result = "hosts.fixture";
+
+                # Return the fixture path
+                return $result;
+
+            }
+
+        };
+
+        # Simulate the output of the platform utility
+        Commands::$output = "8\n";
+
+        # Parse a positive Linux processor count
+        self::assertSame(8, $platform::getCpuNumber());
+
+        # Check the Linux utility
+        self::assertSame("nproc", Commands::$calls[0]);
+
+        # Report a successful Unix update
+        self::assertTrue($platform::appendToHostsFile("127.0.0.1", "demo.test"));
+
+        # Confirm both the alias and the selected hosts file
+        self::assertSame("echo '127.0.0.1\tdemo.test' | sudo tee -a hosts.fixture", Commands::$calls[1]);
+
+        # Simulate an empty response
+        Commands::$output = "";
+
+        # Select the macOS command
+        $platform::$platform = "mac";
+
+        # Keep at least one processor available
+        self::assertSame(1, $platform::getCpuNumber());
+
+        # Check the macOS utility
+        self::assertSame("sysctl -n hw.ncpu", Commands::$calls[2]);
+
+        # Simulate Windows
+        $platform::$platform = "windows";
+
+        # Supply a Windows line ending
+        Commands::$output = "12\r\n";
+
+        # Parse the returned count
+        self::assertSame(12, $platform::getCpuNumber());
+
+        # Verify the Windows processor query
+        self::assertStringContainsString("wmic cpu", Commands::$calls[3]);
+
+        # Simulate a write denial
+        Commands::$status = 1;
+
+        # Propagate the failed shell status
+        self::assertFalse($platform::appendToHostsFile("127.0.0.1", "demo.test"));
+
+        # Use Windows redirection
+        self::assertSame("echo 127.0.0.1\tdemo.test >> hosts.fixture", Commands::$calls[4]);
 
     }
 

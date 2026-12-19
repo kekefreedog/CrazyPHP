@@ -11,6 +11,10 @@
 namespace Tests\Library\Cache;
 
 /** Dependencies */
+use Phpfastcache\Core\Pool\ExtendedCacheItemPoolInterface;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use Tests\Library\Cache\Fixtures\RemotePool;
 use Phpfastcache\Drivers\Redis\Config as RedisConfig;
 use Phpfastcache\Config\ConfigurationOption;
 use CrazyPHP\Exception\CrazyException;
@@ -466,6 +470,137 @@ class RedisCacheTest extends TestCase {
             $observer->close();
 
         }
+
+    }
+
+    /**
+     * Test Remote Pool Selection
+     *
+     * Verify the settings handed to both optional backends without connecting.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testRemotePoolSelection():void {
+
+        # Require a fresh process before registering the pool recorder
+        self::assertFalse(class_exists("Phpfastcache\\CacheManager", false));
+
+        # Keep all remote pool creation inside this process
+        require __DIR__."/fixtures/RemotePool.php";
+
+        # Supply an inert pool to the real PSR adapter
+        RemotePool::$pool = $this->createStub(ExtendedCacheItemPoolInterface::class);
+
+        # Prepare a project with an explicitly configured database user
+        Yaml::create($this->_root."/config/Database.yml", [
+            "Database"    =>  [
+                "collection"    =>  [
+                    "mongodb"    =>  [
+                        "host"     =>  "mongo.test",
+                        "port"     =>  27019,
+                        "users"    =>  [
+                            [
+                                "login"       =>  "cache",
+                                "password"    =>  "fixture"
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]);
+
+        # Initialize the database cache
+        $cache = new Cache("Mongodb");
+
+        # Keep file paths private to the Files driver
+        self::assertNull($cache->getFileCacheDirectory());
+
+        # Check the driver options at the factory boundary
+        self::assertEquals([
+            "setHost"                =>  "mongo.test",
+            "setPort"                =>  27019,
+            "setUsername"            =>  "cache",
+            "setPassword"            =>  "fixture",
+            "setDatabaseName"        =>  "crazy_db",
+            "setCollectionName"      =>  "cache",
+            "setItemDetailedDate"    =>  true
+        ], RemotePool::$options["Mongodb"]->values);
+
+        # Select the runtime with Redis installed
+        RemotePool::$redis = true;
+
+        # Supply an explicit configuration
+        $options = new RedisConfig();
+
+        # Pass it through the adapter
+        new Cache("Redis", $options);
+
+        # Preserve its identity
+        self::assertSame($options, RemotePool::$options["Redis"]);
+
+        # Simulate the same deployment without the Redis extension
+        RemotePool::$redis = false;
+
+        # Require a controlled failure
+        $this->expectException(CrazyException::class);
+
+        # Identify the missing native dependency
+        $this->expectExceptionMessage("requires the PHP redis extension");
+
+        # Request the same backend again
+        new Cache("Redis", $options);
+
+    }
+
+    /**
+     * Test Explicit Files Directory
+     *
+     * Keep independent caches under their selected roots.
+     *
+     * @return void
+     */
+    public function testExplicitFilesDirectory():void {
+
+        # Choose a cache outside the default location
+        $directory = $this->_root."/custom";
+
+        # Use the public factory
+        $cache = Cache::files($directory);
+
+        # Save an isolated entry
+        self::assertTrue($cache->set("value", "sample"));
+
+        # Confirm a second client can read it
+        self::assertSame("sample", Cache::files($directory)->get("value"));
+
+        # Keep the default pool separate
+        self::assertFalse(Cache::files()->has("value"));
+
+        # An empty context must not produce a separator
+        self::assertSame("", Cache::getCacheName());
+
+    }
+
+    /**
+     * Test Unknown Cache Driver
+     *
+     * @return void
+     */
+    public function testUnknownCacheDriver():void {
+
+        # Capture the rejected driver name
+        $this->expectOutputString("Unsupported");
+
+        # Reject the unrecognized backend
+        $this->expectException(CrazyException::class);
+
+        # Check the failing driver in the diagnostic
+        $this->expectExceptionMessage('Driver "Unsupported"');
+
+        # Validate before accessing a pool
+        $this->_reader->getConfiguration("Unsupported");
 
     }
 
