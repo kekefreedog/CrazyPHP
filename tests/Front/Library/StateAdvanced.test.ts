@@ -7,6 +7,7 @@
 /**
  * Dependances
  */
+import {equal, read, snapshot} from "../../../src/Front/Library/stateValues";
 import Crazypage from "../../../src/Front/Library/Crazypage";
 import State from "../../../src/Front/Library/State";
 import {afterEach, it, mock} from "node:test";
@@ -545,5 +546,87 @@ it("shares edits after caught inner errors and compares once against committed d
 
     // Use the pre-batch value as the previous snapshot
     assert.deepEqual(callback.mock.calls[0].arguments, [{id: 3}, {id: 1}]);
+
+});
+
+// Isolates snapshots of collections, regular expressions and binary ranges
+it("isolates snapshots of collections, regular expressions and binary ranges", async() => {
+
+    // Start with a byte range that does not begin at zero
+    const bytes = new Uint8Array([9, 1, 2, 9]);
+
+    // Prepare mixed state values
+    const state = {map: new Map([["active", {count: 2}]]), selected: new Set([{id: 1}]), pattern: /test/gi, bytes: bytes.subarray(1, 3), buffer: bytes.buffer};
+
+    // Copy the stored values
+    const copy = snapshot(state);
+
+    // Check deep equality
+    assert.equal(equal(state, copy), true);
+
+    // Distinguish a shared entry from a copied object
+    assert.equal(equal(state.map, copy.map, false), false);
+
+    // Compare collection entries by key
+    assert.equal(equal(state.map, new Map([["inactive", {count: 2}]])), false);
+
+    // Compare regular expression flags
+    assert.equal(equal(state.pattern, /test/g), false);
+
+    // Compare only visible bytes
+    assert.equal(equal(state.bytes, new Uint8Array([1, 2])), true);
+
+    // Modify the original buffer
+    bytes[1] = 4;
+
+    // Detect the changed bytes
+    assert.equal(equal(state.bytes, copy.bytes), false);
+
+    // Retain original bytes
+    assert.deepEqual(Array.from(copy.bytes), [1, 2]);
+
+    // Modify the original entry
+    state.map.get("active")!.count = 3;
+
+    // Preserve the snapshot
+    assert.equal(copy.map.get("active")!.count, 2);
+
+    // Compare typed arrays by type
+    assert.equal(equal(copy.bytes, new Int8Array([1, 2])), false);
+
+});
+
+// Preserves sparse indices and reads only own state keys
+it("preserves sparse indices and reads only own state keys", async() => {
+
+    // Keep a missing array entry distinct from undefined
+    const items = new Array(2);
+
+    // Add an explicit undefined entry
+    items[1] = undefined;
+
+    // Verify the copied structure
+    assert.equal(equal(items, snapshot(items)), true);
+
+    // Distinguish a dense array
+    assert.equal(equal(items, [undefined, undefined]), false);
+
+    // Parse a key with a special JavaScript spelling
+    const data = JSON.parse('{"__proto__":{"label":"own"},"count":0}');
+
+    // Copy the value
+    const copy = snapshot(data);
+
+    // Keep the normal object prototype
+    assert.equal(Object.getPrototypeOf(copy), Object.prototype);
+
+    // Read the own property
+    assert.equal(read(copy, ["__proto__", "label"]), "own");
+
+    // Preserve zero
+    assert.equal(read(copy, ["count"]), 0);
+
+    // Ignore inherited properties
+    assert.equal(read(copy, ["toString"]), null);
 
 });

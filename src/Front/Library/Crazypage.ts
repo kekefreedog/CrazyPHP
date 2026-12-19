@@ -123,7 +123,7 @@ export default abstract class Crazypage {
      * 
      * @return string
      */
-    public static getClassName = ():string => {
+    public static getClassName():string {
 
         // Return name
         return this.className;
@@ -357,7 +357,8 @@ export default abstract class Crazypage {
             // Check if reverse
             if(reverse)
 
-                partials = partials.reverse();
+                // Search a copy to preserve the mounted partial order
+                partials = partials.slice().reverse();
 
             // Filter
             let filtered = Arrays.filterByKey(partials, "name", name);
@@ -386,8 +387,8 @@ export default abstract class Crazypage {
         // Prepare result
         let result:RegisterPartialScanned|null = null;
 
-        // Check name
-        if(id){
+        // Include the first partial when IDs start at zero
+        if(Number.isInteger(id)){
 
             // Get partials
             let partials = this.getAllPartials();
