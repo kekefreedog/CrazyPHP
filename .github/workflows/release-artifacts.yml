@@ -43,6 +43,8 @@ jobs:
       - name: Test release versions and Composer tag discovery
         if: github.event_name == 'pull_request'
         run: bash tests/Release/versions.sh
+      - name: Check Composer ZIP extraction and Handlebars helpers
+        run: bash tests/Release/archive.sh
       - name: Build and verify the exact event commit
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
