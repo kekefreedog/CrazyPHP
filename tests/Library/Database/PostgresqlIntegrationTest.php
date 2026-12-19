@@ -225,6 +225,12 @@ class PostgresqlIntegrationTest extends TestCase {
         # Verify the replacement session is cached
         $this->assertSame($client, PostgresqlConnection::getInstance());
 
+        # Explicitly reconnect using the default credentials
+        PostgresqlConnection::connect();
+
+        # Replace the cached session
+        $this->assertNotSame($client, PostgresqlConnection::getInstance());
+
     }
 
     /**

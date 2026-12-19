@@ -279,12 +279,6 @@ parameters:
 			path: src/Library/Cache/Cache.php
 
 		-
-			message: '#^Variable \$mongodbConfig might not be defined\.$#'
-			identifier: variable.undefined
-			count: 4
-			path: src/Library/Cache/Cache.php
-
-		-
 			message: '#^Constructor of class CrazyPHP\\Library\\Database\\Database has an unused parameter \$options\.$#'
 			identifier: constructor.unusedParameter
 			count: 1
