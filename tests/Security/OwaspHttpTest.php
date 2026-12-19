@@ -900,4 +900,40 @@ final class OwaspHttpTest extends TestCase {
 
     }
 
+    /**
+     * Exception Rendering
+     *
+     * Check the public response and whether execution resumes after rendering.
+     *
+     * @param string $path Local exception endpoint
+     * @param string $body Expected output including any continuation marker
+     * @return void
+     */
+    #[TestWith([
+        "/exception/exit",
+        "Forbidden"
+    ])]
+    #[TestWith([
+        "/exception/continue",
+        "Forbidden|continued"
+    ])]
+    public function testExceptionRendering(string $path, string $body):void {
+
+        # Request the plain text fallback
+        $response = $this->_request($path, "application/octet-stream");
+
+        # Preserve the status
+        self::assertSame(403, $response["status"]);
+
+        # Check the response format
+        self::assertSame("text/plain", $response["type"]);
+
+        # Check the public error and continuation behavior
+        self::assertSame($body, $response["body"]);
+
+        # Keep diagnostics out of the headers
+        self::assertStringNotContainsString("PRIVATE_FIXTURE_DIAGNOSTIC", $response["headers"]);
+
+    }
+
 }
