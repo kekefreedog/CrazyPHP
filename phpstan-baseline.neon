@@ -327,12 +327,6 @@ parameters:
 			path: src/Library/Database/Driver/Mangodb.php
 
 		-
-			message: '#^Undefined variable\: \$options$#'
-			identifier: variable.undefined
-			count: 1
-			path: src/Library/Database/Driver/Mariadb.php
-
-		-
 			message: '#^Variable \$columns in empty\(\) always exists and is not falsy\.$#'
 			identifier: empty.variable
 			count: 1
@@ -345,31 +339,13 @@ parameters:
 			path: src/Library/Database/Driver/Mariadb.php
 
 		-
-			message: '#^Variable \$options in empty\(\) is never defined\.$#'
-			identifier: empty.variable
-			count: 1
-			path: src/Library/Database/Driver/Mariadb.php
-
-		-
 			message: '#^Variable \$required might not be defined\.$#'
 			identifier: variable.undefined
 			count: 1
 			path: src/Library/Database/Driver/Mariadb.php
 
 		-
-			message: '#^Undefined variable\: \$options$#'
-			identifier: variable.undefined
-			count: 1
-			path: src/Library/Database/Driver/Mysql.php
-
-		-
 			message: '#^Variable \$columns in empty\(\) always exists and is not falsy\.$#'
-			identifier: empty.variable
-			count: 1
-			path: src/Library/Database/Driver/Mysql.php
-
-		-
-			message: '#^Variable \$options in empty\(\) is never defined\.$#'
 			identifier: empty.variable
 			count: 1
 			path: src/Library/Database/Driver/Mysql.php

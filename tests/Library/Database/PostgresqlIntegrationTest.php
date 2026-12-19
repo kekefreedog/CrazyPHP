@@ -17,6 +17,7 @@ namespace Tests\Library\Database;
  */
 use CrazyPHP\Library\Database\Singleton\PostgresqlConnection;
 use CrazyPHP\Library\Database\Driver\Postgresql;
+use CrazyPHP\Library\File\Docker\Bootstrap;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\File\Config;
 use PHPUnit\Framework\TestCase;
@@ -544,4 +545,243 @@ class PostgresqlIntegrationTest extends TestCase {
         ]));
 
     }
+    /**
+     * Provisioning
+     *
+     * Create an isolated database and role twice, then exercise the granted privileges.
+     *
+     * @return void
+     */
+    public function testProvisioning():void {
+
+        # Use a unique database and role for this test only
+        $name = "crazy_init_".bin2hex(random_bytes(8));
+
+        # Leave the per-test transaction before running PostgreSQL database DDL
+        $this->_client->rollBack();
+
+        # Preserve the disposable service settings
+        $settings = $GLOBALS[Config::PREFIX]["Database"]["Database"]["collection"]["postgresql"];
+
+        # Use the integration account for administrative work
+        $admin = $settings["users"][0];
+
+        # Configure a fresh login for the new database
+        $GLOBALS[Config::PREFIX]["Database"]["Database"]["collection"]["postgresql"] = [
+            "root"        =>  $admin,
+            "database"    =>  [
+                $name
+            ],
+            "users"       =>  [
+                [
+                    "login"       =>  $name,
+                    "password"    =>  bin2hex(random_bytes(16))
+                ]
+            ]
+        ] + $settings;
+
+        # Always remove the isolated resources
+        try{
+
+            # Create a database and an application account
+            Postgresql::setup();
+
+            # Reuse both on repeated initialization
+            Postgresql::setup();
+
+            # Reuse the same resources through the Docker bootstrap with the mapped test port
+            $bootstrap = new \ReflectionMethod(Bootstrap::class, "_sql");
+
+            # Supply the admin account first as required by the container configuration
+            $service = $GLOBALS[Config::PREFIX]["Database"]["Database"]["collection"]["postgresql"];
+
+            # Keep the application role alongside the admin
+            array_unshift($service["users"], $admin);
+
+            # Verify repeatable Docker preparation without touching application files
+            $bootstrap->invoke(null, "postgresql", $service);
+
+            # Connect as the new role
+            $connection = PostgresqlConnection::getInstance();
+
+            # Confirm the target database
+            $this->assertSame($name, $connection->query("SELECT current_database()")->fetchColumn());
+
+            # Confirm the user
+            $this->assertSame($name, $connection->query("SELECT current_user")->fetchColumn());
+
+            # Verify the schema grants
+            $connection->exec("CREATE TABLE sample (id INT)");
+
+            # Inspect the new table through the driver
+            $this->assertTrue((new Postgresql())->hasTable("sample"));
+
+        }finally{
+
+            # Release the application connection
+            unset($connection);
+
+            # Clear the application pool
+            PostgresqlConnection::disconnect();
+
+            # Clear the admin connection to this database
+            PostgresqlConnection::disconnect([
+                "user"        =>  "root",
+                "database"    =>  $name
+            ]);
+
+            # Restore the original server settings
+            $GLOBALS[Config::PREFIX]["Database"]["Database"]["collection"]["postgresql"] = $settings;
+
+            # Drop only the database created for this test
+            $this->_client->exec("DROP DATABASE IF EXISTS ".$name);
+
+            # Remove its generated login
+            $this->_client->exec("DROP ROLE IF EXISTS ".$name);
+
+        }
+
+    }
+
+    /**
+     * Model Sql And Projection
+     *
+     * Check positional parameters, returning clauses and model metadata.
+     *
+     * @return void
+     */
+    public function testModelSqlAndProjection():void {
+
+        # Load the model and create its table
+        $team = new Model("Team");
+
+        # Create a row through the SQL facade
+        $created = $team->createWithSql(
+            'INSERT INTO "Teams" ("name") VALUES (?) RETURNING "id", "name"',
+            [
+                "Studio"
+            ]
+        );
+
+        # Verify the returned value
+        $this->assertSame("Studio", $created[0]["name"]);
+
+        # Update the same record with bound values
+        $updated = $team->updateWithSql(
+            'UPDATE "Teams" SET "name" = ? WHERE "id" = ? RETURNING "name"',
+            [
+                "Edited",
+                $created[0]["id"]
+            ]
+        );
+
+        # Check the updated record
+        $this->assertSame("Edited", $updated[0]["name"]);
+
+        # Read a projection without exposing unrelated columns
+        $rows = $team->readWithFilters(options: [
+            "summary"    =>  [
+                "name"
+            ]
+        ]);
+
+        # Match the returned projection
+        $this->assertSame($updated, $rows);
+
+        # Request detailed fields instead of a flat record
+        $details = $team->readWithFilters(options: [
+            "summary"    =>  false
+        ]);
+
+        # Verify the field values
+        $this->assertContains("Edited", array_column($details[0], "value"));
+
+        # Request nested values with the primary key retained
+        $extended = $team->readWithFilters(options: [
+            "extended"    =>  true
+        ]);
+
+        # Retain the entity and record identity
+        $this->assertSame("Teams", $extended[0]["entity"]);
+
+        # Group values under the table key
+        $this->assertSame("Edited", $extended[0]["Teams"]["name"]);
+
+        # Remove the row through the SQL facade
+        $deleted = $team->deleteWithSql('DELETE FROM "Teams" RETURNING "name"');
+
+        # Verify the removed record
+        $this->assertSame($updated, $deleted);
+
+        # Verify the field summary after deletion
+        $this->assertSame("VARCHAR", $team->readAttributes()->readWithFilters()["name"]);
+
+    }
+
+    /**
+     * Column Types And Single Row Changes
+     *
+     * Check structured values and the update and delete shortcuts.
+     *
+     * @return void
+     */
+    public function testColumnTypesAndSingleRowChanges():void {
+
+        # Use the connection bound to the fixture schema
+        $driver = new Postgresql();
+
+        # Include the supported numeric, identifier and timestamp variants
+        $attributes = [];
+
+        # Prepare independent columns
+        foreach([
+            "SMALLINT",
+            "FLOAT",
+            "NUMERIC",
+            "TEXT",
+            "UUID",
+            "DATETIME",
+            "TIMESTAMPTZ"
+        ] as $type){
+
+            # Make the column type visible in its name
+            $attributes[] = [
+                "name"    =>  "col_".strtolower($type),
+                "type"    =>  $type
+            ];
+
+        }
+
+        # Create the metadata fixture
+        $driver->createTable("Example", $attributes);
+
+        # Add a new record
+        $id = $driver->insertToTable("Example", [
+            "col_text"    =>  "Draft"
+        ]);
+
+        # Update one row
+        $this->assertSame(1, $driver->updateOneToTable("Example", [
+            "col_text"    =>  "Ready"
+        ], $id));
+
+        # Read the changed row with a bound argument
+        $rows = $driver->find("Example", "", [
+            "query"         =>  'SELECT col_text FROM "Example" WHERE id = ?',
+            "parameters"    =>  [
+                $id
+            ]
+        ]);
+
+        # Verify the updated record
+        $this->assertSame("Ready", $rows[0]["col_text"]);
+
+        # Delete exactly one record
+        $this->assertSame(1, $driver->deleteOneToCollection("Example", $id));
+
+        # Repeated deletion leaves the table unchanged
+        $this->assertSame(0, $driver->deleteOneToCollection("Example", $id));
+
+    }
+
 }

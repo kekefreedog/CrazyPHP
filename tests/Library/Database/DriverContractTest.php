@@ -473,6 +473,18 @@ class DriverContractTest extends TestCase {
         # Verify the application account
         $this->assertSame("reader", $database->commands[0]["createUser"]);
 
+        # Create a database-specific user through the public driver method
+        $driver->createUser("editor", "fixture", "demo", [
+            "roles"    =>  [
+                "read"
+            ]
+        ]);
+
+        # Keep the supplied role instead of applying the default
+        $this->assertSame([
+            "read"
+        ], $database->commands[1]["roles"]);
+
         # Check the default role
         $this->assertSame([
             "readWrite"
@@ -758,6 +770,119 @@ YAML);
 
         # Return result
         return $result;
+
+    }
+
+    /**
+     * Database Options
+     *
+     * Keep database identifiers quoted and reject unsupported encoding clauses.
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testDatabaseOptions(string $class):void {
+
+        # Prepare a connection without any network side effects
+        $driver = new $class();
+
+        # Use a valid name with a hyphen
+        $driver->config["database"] = [
+            "test-project"
+        ];
+
+        # Capture the database statement
+        $driver->client = $this->createMock(PDO::class);
+
+        # Allow only the validated encoding to reach the database
+        $driver->client
+            ->expects($this->once())
+            ->method("exec")
+            ->with("CREATE DATABASE IF NOT EXISTS `test-project` CHARACTER SET utf8mb4")
+            ->willReturn(0)
+        ;
+
+        # Apply the explicit encoding
+        $driver->createDatabase("CHARACTER SET utf8mb4");
+
+        # Reject unsupported clauses before execution
+        $this->expectException(CrazyException::class);
+
+        # Report invalid input
+        $this->expectExceptionCode(400);
+
+        # Supply an unsupported option
+        $driver->createDatabase("unknown");
+
+    }
+
+    /**
+     * Provisioning Failures
+     *
+     * Translate PDO failures and keep the operation identifiable.
+     *
+     * @param string $class Driver class
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testProvisioningFailures(string $class):void {
+
+        # Set up a fixture that refuses database operations
+        $driver = new $class();
+
+        # Supply the default schema
+        $driver->config["database"] = [
+            "demo"
+        ];
+
+        # Use an isolated PDO double
+        $driver->client = $this->createStub(PDO::class);
+
+        # Bind the driver manager to the same client
+        $driver->manager = new \Envms\FluentPDO\Query($driver->client);
+
+        # Refuse schema changes
+        $driver->client->method("exec")->willThrowException(new PDOException("not permitted"));
+
+        # Refuse table metadata reads
+        $driver->client->method("prepare")->willThrowException(new PDOException("not permitted"));
+
+        # Verify each exception independently
+        foreach([
+            "createDatabase"    =>  "creating database",
+            "getAllTables"      =>  "retrieving tables",
+            "hasTable"          =>  "checking table existence",
+            "createUser"        =>  "User parameter is empty"
+        ] as $method => $message){
+
+            # Exercise the public operation
+            try{
+
+                # Only the existence check needs a table name
+                $method === "hasTable" ? $driver->hasTable("Task") : $driver->$method();
+
+                # Require the driver to signal failure
+                $this->fail("Expected a driver exception for ".$method);
+
+            }catch(CrazyException $exception){
+
+                # Preserve the operation in the error message
+                $this->assertStringContainsString($message, $exception->getMessage());
+
+            }
+
+        }
 
     }
 
