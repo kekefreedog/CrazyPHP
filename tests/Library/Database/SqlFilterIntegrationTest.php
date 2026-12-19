@@ -16,10 +16,11 @@ namespace Tests\Library\Database;
  * Dependances
  */
 use CrazyPHP\Driver\Model\Mariadb as MariadbModel;
-use CrazyPHP\Library\Database\Driver\Mariadb;
-use CrazyPHP\Driver\Model\Sql as SqlModel;
-use CrazyPHP\Library\Database\Driver\Mysql;
 use PHPUnit\Framework\Attributes\DataProvider;
+use CrazyPHP\Library\Database\Driver\Mariadb;
+use CrazyPHP\Library\Database\Driver\Mysql;
+use PHPUnit\Framework\Attributes\TestWith;
+use CrazyPHP\Driver\Model\Sql as SqlModel;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Form\Query;
 use PHPUnit\Framework\TestCase;
@@ -141,18 +142,8 @@ class SqlFilterIntegrationTest extends TestCase {
         # Exercise alternate SQL quoting rules
         $this->_client->exec("SET SESSION sql_mode = '".$mode."'");
 
-        # Instantiate the real driver without loading application connections
-        $driver = (new ReflectionClass($driverClass))->newInstanceWithoutConstructor();
-
-        # Supply only the disposable database connection
-        $driver->client = $this->_client;
-
-        # Supply only the disposable database name
-        $driver->config = [
-            "database"    =>  [
-                $this->_database
-            ]
-        ];
+        # Use the same connection that owns the selected SQL mode
+        $driver = $this->_driver($driverClass);
 
         # Define supported query behavior
         $cases = [
@@ -499,24 +490,258 @@ class SqlFilterIntegrationTest extends TestCase {
     }
 
     /**
+     * Test Project Schema
+     *
+     * Verify generated defaults, composite uniqueness and cascading deletes
+     * using records stored on the disposable MariaDB server.
+     *
+     * @param class-string<Mariadb|Mysql> $class Database driver to exercise
+     * @return void
+     */
+    #[TestWith([
+        Mariadb::class
+    ])]
+    #[TestWith([
+        Mysql::class
+    ])]
+    public function testProjectSchema(string $class):void {
+
+        # Connect the driver to this test's disposable schema
+        $driver = $this->_driver($class);
+
+        # Define the generated primary key shared by both tables
+        $id = [
+            "name"    =>  "id",
+            "type"    =>  "INT"
+        ];
+
+        # Create the parent before registering the foreign key
+        $driver->createTable("Team", [
+            $id,
+            [
+                "name"        =>  "name",
+                "type"        =>  "VARCHAR",
+                "required"    =>  true,
+                "unique"      =>  true
+            ]
+        ]);
+
+        # Confirm discovery uses the same default database as creation
+        $this->assertContains("Team", $driver->getAllTables());
+
+        # Define a project name that must be unique within its team
+        $driver->createTable("Project", [
+            $id,
+            [
+                "name"         =>  "team_id",
+                "type"         =>  "INT",
+                "reference"    =>  "Team",
+                "required"     =>  true,
+                "unique"       =>  "team_project"
+            ],
+            [
+                "name"        =>  "name",
+                "type"        =>  "VARCHAR",
+                "required"    =>  true,
+                "unique"      =>  "team_project"
+            ],
+            [
+                "name"       =>  "score",
+                "type"       =>  "INT",
+                "default"    =>  10,
+                "key"        =>  true
+            ],
+            [
+                "name"       =>  "budget",
+                "type"       =>  "DECIMAL",
+                "default"    =>  12.5
+            ],
+            [
+                "name"       =>  "created",
+                "type"       =>  "DATETIME",
+                "default"    =>  "today()"
+            ],
+            [
+                "name"    =>  "active",
+                "type"    =>  "BOOLEAN"
+            ],
+            [
+                "name"    =>  "attachment",
+                "type"    =>  "FILE"
+            ],
+            [
+                "name"    =>  "details",
+                "type"    =>  "JSON"
+            ]
+        ]);
+
+        # Verify the generated table is visible before inserting fixture rows
+        $this->assertTrue($driver->hasTable("Project"));
+
+        # Give two teams the same project name
+        $this->_client->exec("INSERT INTO Team (name) VALUES ('North'), ('South')");
+
+        # Exercise defaults while keeping the parent IDs explicit
+        $this->_client->exec("INSERT INTO Project (team_id, name) VALUES (1, 'Demo'), (2, 'Demo')");
+
+        # Attempt to reuse the same name within the first team
+        try{
+
+            # Use a valid parent so only the unique constraint can reject this row
+            $this->_client->exec("INSERT INTO Project (team_id, name) VALUES (1, 'Demo')");
+
+            # Fail if the composite index was omitted
+            $this->fail("Duplicate project name accepted within one team.");
+
+        }catch(\PDOException $exception){
+
+            # Confirm MariaDB reported a duplicate key
+            $this->assertSame(1062, $exception->errorInfo[1]);
+
+        }
+
+        # Remove one parent to check the scope of the cascade
+        $this->_client->exec("DELETE FROM Team WHERE id = 1");
+
+        # Read the surviving project through the framework
+        $rows = $driver->find("Project");
+
+        # Require exactly one surviving record
+        $this->assertCount(1, $rows);
+
+        # Check that the other team's project survived
+        $this->assertSame(2, (int) $rows[0]["team_id"]);
+
+        # Check the numeric default
+        $this->assertSame(10, (int) $rows[0]["score"]);
+
+        # Preserve both fractional digits in the stored decimal
+        $this->assertSame("12.50", $rows[0]["budget"]);
+
+        # Require the database to supply the creation timestamp
+        $this->assertNotEmpty($rows[0]["created"]);
+
+        # Leave optional flags unset
+        $this->assertNull($rows[0]["active"]);
+
+        # Preserve missing file metadata
+        $this->assertNull($rows[0]["attachment"]);
+
+        # Preserve missing JSON data
+        $this->assertNull($rows[0]["details"]);
+
+    }
+
+    /**
+     * Test Page State Records
+     *
+     * Preserve row identity and nested fields for detail and list responses.
+     *
+     * @param class-string<MariadbModel|SqlModel> $class Model driver to exercise
+     * @return void
+     */
+    #[TestWith([
+        MariadbModel::class
+    ])]
+    #[TestWith([
+        SqlModel::class
+    ])]
+    public function testPageStateRecords(string $class):void {
+
+        # Restrict both reads to the fixture database
+        $database = $this->_driver(Mariadb::class);
+
+        # Request nested model fields inside the page state envelope
+        $options = [
+            "sqlPrefix"           =>  true,
+            "unflatten"           =>  true,
+            "pageStateProcess"    =>  true
+        ];
+
+        # Load the detail view using an ID supplied as a string
+        $detail = $this->_model($class, $database)
+            ->parseId("2", $options)
+            ->run()
+        ;
+
+        # Only one row should match the requested ID
+        $this->assertSame(1, $detail["_metadata"]["records_total"]);
+
+        # Keep the model identity accessible to page consumers
+        $this->assertSame("Fixture", $detail["records"][0]["entity"]);
+
+        # Preserve ordinary fields under the model name
+        $this->assertSame("Beta", $detail["records"][0]["Fixture"]["name"]);
+
+        # Load the same records as a list in descending score order
+        $list = $this->_model($class, $database)
+            ->parseSort("-score", $options)
+            ->run()
+        ;
+
+        # The detail lookup must not constrain the new list
+        $this->assertSame(3, $list["_metadata"]["records_total"]);
+
+        # Preserve identifiers outside the nested field collection
+        $this->assertSame([
+            3,
+            2,
+            1
+        ], array_map("intval", array_column($list["records"], "id")));
+
+        # Check that the selected record has the same fields in both views
+        $this->assertSame($detail["records"][0], $list["records"][1]);
+
+    }
+
+    /**
+     * Test Pagination With An Offset
+     *
+     * Keep the total independent from the number of records on the last page.
+     *
+     * @return void
+     */
+    public function testPaginationWithOffset():void {
+
+        # Prepare an unfiltered model on the isolated database
+        $model = $this->_model(MariadbModel::class, $this->_driver(Mariadb::class));
+
+        # Start on the second page after skipping the first record
+        $page = $model
+            ->parseSort("id", [
+                "pageStateProcess"    =>  true,
+                "limit"               =>  1,
+                "page"                =>  2,
+                "offset"              =>  1
+            ])
+            ->run()
+        ;
+
+        # Match the SQL offset with the position returned in metadata
+        $this->assertSame(2, $page["_metadata"]["page_offset"]);
+
+        # Keep the requested page number
+        $this->assertSame(2, $page["_metadata"]["page"]);
+
+        # Include the rows outside this page in the total
+        $this->assertSame(3, $page["_metadata"]["records_total"]);
+
+        # Require only the final record in the response
+        $this->assertSame([
+            "Gamma"
+        ], array_column($page["records"], "name"));
+
+    }
+
+    /**
      * Test Model Query Parsing And Metadata
      *
      * @return void
      */
     public function testModelQueryParsing():void {
 
-        # Create the real database driver without application configuration
-        $database = (new ReflectionClass(Mariadb::class))->newInstanceWithoutConstructor();
-
-        # Inject the isolated PDO connection
-        $database->client = $this->_client;
-
-        # Inject the isolated database name
-        $database->config = [
-            "database"    =>  [
-                $this->_database
-            ]
-        ];
+        # Restrict both model entrypoints to the disposable database
+        $database = $this->_driver(Mariadb::class);
 
         # Exercise both existing SQL model entrypoints
         foreach([
@@ -616,18 +841,8 @@ class SqlFilterIntegrationTest extends TestCase {
      */
     public function testModelRejectsMalformedInput():void {
 
-        # Create the production database driver without application configuration
-        $database = (new ReflectionClass(Mariadb::class))->newInstanceWithoutConstructor();
-
-        # Inject the fixture connection
-        $database->client = $this->_client;
-
-        # Inject the fixture database
-        $database->config = [
-            "database"    =>  [
-                $this->_database
-            ]
-        ];
+        # Check rejected inputs against the same seeded records
+        $database = $this->_driver(Mariadb::class);
 
         # Prepare fields, sort expressions and malformed relations
         $inputs = [
@@ -777,6 +992,35 @@ class SqlFilterIntegrationTest extends TestCase {
     /** Private Methods
      ******************************************************
      */
+
+    /**
+     * Prepare Isolated SQL Driver
+     *
+     * Bypass the application configuration and use only this test's connection.
+     *
+     * @template T of Mariadb|Mysql
+     * @param class-string<T> $class Database driver to exercise
+     * @return T
+     */
+    private function _driver(string $class):Mariadb|Mysql {
+
+        # Avoid loading application credentials in the constructor
+        $result = (new ReflectionClass($class))->newInstanceWithoutConstructor();
+
+        # Keep all queries on the fixture connection
+        $result->client = $this->_client;
+
+        # Default unqualified operations to this test's database
+        $result->config = [
+            "database"    =>  [
+                $this->_database
+            ]
+        ];
+
+        # Return the isolated driver
+        return $result;
+
+    }
 
     /**
      * Prepare Isolated Model Driver
