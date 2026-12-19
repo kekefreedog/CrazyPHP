@@ -23,6 +23,7 @@ use CrazyPHP\Library\System\Server;
 use CrazyPHP\Library\Time\DateTime;
 use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\File\Yaml;
+use CrazyPHP\Library\File\Json;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
@@ -83,6 +84,9 @@ class StorageTest extends TestCase {
      * @param class-string $format Document handler
      * @return void
      */
+    #[TestWith([
+        Json::class
+    ])]
     #[TestWith([
         Yaml::class
     ])]
@@ -448,6 +452,286 @@ class StorageTest extends TestCase {
 
             # Remove the temporary transfer
             unlink($copy);
+
+        }
+
+    }
+
+    /**
+     * Environment Defaults
+     *
+     * Keep explicitly configured values when loading defaults.
+     *
+     * @return void
+     */
+    public function testEnvironmentDefaults():void {
+
+        # Seed a custom default
+        Env::setDefault(["example_editor" => "vim"]);
+
+        # Read the variable using a placeholder
+        $this->assertSame("vim", Env::get("@example_editor"));
+
+        # Keep the existing root
+        $this->assertSame($this->_root, Env::get("app_root"));
+
+        # Clear application settings only
+        Env::reset(true);
+
+        # Retain root variables
+        $this->assertSame($this->_root, Env::get("APP_ROOT"));
+
+        # Drop the editor setting
+        $this->assertNull(Env::get("example_editor", true));
+
+        # Require a declared variable by default
+        $this->expectException(CrazyException::class);
+
+        # Request an unknown variable
+        Env::get("example_editor");
+
+    }
+
+    /**
+     * Invalid Environment Name
+     *
+     * Reject numeric names before writing any defaults.
+     *
+     * @return void
+     */
+    public function testInvalidEnvironmentName():void {
+
+        # Expect an invalid variable name
+        $this->expectException(CrazyException::class);
+
+        # Submit an indexed list
+        Env::setDefault(["invalid"]);
+
+    }
+
+    /**
+     * Empty Documents
+     *
+     * Check absent document paths and scalar conversions.
+     *
+     * @return void
+     */
+    public function testEmptyDocuments():void {
+
+        # Avoid writing to an empty path
+        $this->assertNull(Json::create());
+
+        # Skip a missing YAML path
+        $this->assertNull(Yaml::create());
+
+        # Skip a missing binary path
+        $this->assertNull(MessagePack::create());
+
+        # Read no JSON data
+        $this->assertNull(Json::open(""));
+
+        # Read no YAML data
+        $this->assertSame([], Yaml::open(""));
+
+        # Reject structured input during syntax checks
+        $this->assertFalse(Json::check([]));
+
+        # Leave serialized text alone
+        $this->assertFalse(Json::isConvertible("text"));
+
+        # Leave numeric YAML values alone
+        $this->assertFalse(Yaml::isConvertible(3));
+
+        # Keep scalar JSON values in a list
+        $this->assertSame("[false]", Json::encode(false));
+
+        # Check a scalar YAML entry
+        $this->assertTrue(Yaml::check(Yaml::encode("entry")));
+
+        # Substitute invalid bytes before returning JSON
+        $this->assertTrue(Json::check(Json::encode("\xFF")));
+
+        # Avoid adding a header to JSON
+        $this->assertSame("", Json::extractHeader());
+
+        # Reject a non-string compressed message
+        $this->assertFalse(MessagePack::check([], true));
+
+    }
+
+    /**
+     * Malformed Document
+     *
+     * Report a malformed document rather than loading partial settings.
+     *
+     * @return void
+     */
+    public function testMalformedDocument():void {
+
+        # Resolve the document path
+        $path = $this->_root."/broken.json";
+
+        # Write an incomplete document
+        file_put_contents($path, "{");
+
+        # Expect a parsing error
+        $this->expectException(CrazyException::class);
+
+        # Read the invalid JSON
+        Json::open($path);
+
+    }
+
+    /**
+     * Missing Document
+     *
+     * Report missing documents separately.
+     *
+     * @return void
+     */
+    public function testMissingDocument():void {
+
+        # Expect the missing filename
+        $this->expectExceptionMessage("missing.json");
+
+        # Read a missing file
+        Json::open($this->_root."/missing.json");
+
+    }
+
+    /**
+     * Temporary Download
+     *
+     * Copy a local resource and collect errors for an absent resource.
+     *
+     * @return void
+     */
+    public function testTemporaryDownload():void {
+
+        # Create a local source
+        $source = $this->_root."/source.txt";
+
+        # Write a sample payload
+        file_put_contents($source, "example");
+
+        # Collect errors from both operations
+        $errors = [];
+
+        # Copy the sample file
+        $copy = File::downloadToTmp("file://".$source, "test", $errors);
+
+        try {
+
+            # Verify the copied bytes
+            $this->assertSame("example", file_get_contents($copy));
+
+            # Check the success path
+            $this->assertSame([], $errors);
+
+        }finally{
+
+            # Remove the temporary copy
+            unlink($copy);
+
+        }
+
+        # Request an absent file
+        $missing = File::downloadToTmp("file://".$source.".missing", "", $errors);
+
+        try {
+
+            # Report the failed read
+            $this->assertSame("file-002", $errors[0][2]["custom_code"]);
+
+        }finally{
+
+            # Remove the empty copy
+            unlink($missing);
+
+        }
+
+    }
+
+    /**
+     * Tree Cleanup
+     *
+     * Keep files owned by the application during generated tree removal.
+     *
+     * @return void
+     */
+    public function testTreeCleanup():void {
+
+        # Create a nested source directory
+        mkdir($this->_root."/original");
+
+        # Prepare a generated file
+        file_put_contents($this->_root."/original/app.txt", "copy");
+
+        # Copy the generated tree
+        $this->assertTrue(File::copy($this->_root."/original", $this->_root."/nested/output"));
+
+        # Add a custom file
+        file_put_contents($this->_root."/nested/output/custom.txt", "keep");
+
+        # Describe the generated content
+        $tree = ["files" => ["app.txt" => null]];
+
+        # Remove only generated files
+        File::removeStructure($this->_root."/nested", ["folders" => ["output" => $tree]]);
+
+        # Check the generated file
+        $this->assertFileDoesNotExist($this->_root."/nested/output/app.txt");
+
+        # Check the retained file
+        $this->assertSame("keep", file_get_contents($this->_root."/nested/output/custom.txt"));
+
+        # Reject an empty root
+        $this->expectException(CrazyException::class);
+
+        # Avoid a relative deletion
+        File::removeWithin("", "output");
+
+    }
+
+    /**
+     * Iframe Metadata
+     *
+     * Distinguish embedded requests from normal same-origin navigation.
+     *
+     * @return void
+     */
+    public function testIframeMetadata():void {
+
+        # Save request headers
+        $previous = $_SERVER;
+
+        try{
+
+            # Prepare a same-origin request
+            $_SERVER = ["HTTP_HOST" => "example.test", "HTTP_SEC_FETCH_MODE" => "navigate", "HTTP_REFERER" => "https://example.test/"];
+
+            # Check ordinary navigation
+            $this->assertFalse(Server::isIframe());
+
+            # Supply an explicit destination
+            $_SERVER["HTTP_SEC_FETCH_DEST"] = "iframe";
+
+            # Recognize the embedded page
+            $this->assertTrue(Server::isIframe());
+
+            # Remove the destination
+            unset($_SERVER["HTTP_SEC_FETCH_DEST"]);
+
+            # Simulate an explicit frame context
+            $_SERVER["HTTP_X_FRAME_CONTEXT"] = "true";
+
+            # Recognize the explicit header
+            $this->assertTrue(Server::isIframe());
+
+        }finally{
+
+            # Restore the original request
+            $_SERVER = $previous;
 
         }
 
