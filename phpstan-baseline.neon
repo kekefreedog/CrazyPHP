@@ -627,12 +627,6 @@ parameters:
 			path: src/Library/Form/Validate.php
 
 		-
-			message: '#^Variable \$input might not be defined\.$#'
-			identifier: variable.undefined
-			count: 4
-			path: src/Library/Form/Validate.php
-
-		-
 			message: '#^Parameter &\$input by\-ref type of method CrazyPHP\\Library\\Html\\Structure\:\:_setHash\(\) expects string, string\|null given\.$#'
 			identifier: parameterByRef.type
 			count: 1
