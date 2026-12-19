@@ -9,6 +9,12 @@
 # #
 name: E2E
 on:
+  workflow_call:
+    inputs:
+      creation_only:
+        description: Run the default project through creation without building a Docker stack
+        type: boolean
+        required: true
   workflow_dispatch:
   release:
     types:
@@ -21,7 +27,7 @@ jobs:
   project-creation:
     name: Crazy PHP | Project Creation (E2E)
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: ${{ inputs.creation_only && 30 || 360 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +37,7 @@ jobs:
         with:
           php-version: "8.5"
           extensions: mbstring, curl, pdo_mysql, pdo_pgsql
+          coverage: pcov
           tools: composer
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -40,10 +47,35 @@ jobs:
         run: composer install --no-interaction
       - name: Install framework frontend dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Project Creation Tests
-        run: composer test:e2e
+      # Manual and release runs keep the full Docker lifecycle for each wizard choice.
+      - name: Run project creation tests with generator coverage
         env:
-          CRAZY_E2E_STRATEGY: each
+          CRAZY_E2E_STRATEGY: ${{ inputs.creation_only && 'default' || 'each' }}
+          CRAZY_E2E_PHASE: ${{ inputs.creation_only && 'created' || 'running' }}
+        run: |
+          composer test:e2e -- --fail-on-empty-test-suite --fail-on-phpunit-warning --coverage-clover .cache/coverage/e2e.xml
+          # Check methods executed only in the child processes, even if PHPUnit skipped a scenario.
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+
+          report = ET.parse(".cache/coverage/e2e.xml")
+          expected = {"App/Create.php": "runComposer"}
+          if os.environ["CRAZY_E2E_PHASE"] == "running":
+              expected["Docker/Install.php"] = "runDockerConfig"
+          for source, method in expected.items():
+              path = os.path.abspath("src/Model/" + source)
+              entry = report.find(f".//file[@name='{path}']/line[@type='method'][@name='{method}']")
+              if entry is None or int(entry.get("count", "0")) < 1:
+                  raise SystemExit(f"Missing E2E coverage for {source} {method}")
+          PY
+      - name: Save project creation coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-coverage
+          path: .cache/coverage/e2e.xml
+          include-hidden-files: true
+          if-no-files-found: error
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

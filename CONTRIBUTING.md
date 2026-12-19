@@ -298,18 +298,48 @@ TypeScript together and GitHub Actions separately. Review the pull request
 checks and [code scanning alerts](https://github.com/kekefreedog/CrazyPHP/security/code-scanning).
 Both CodeQL and PHPStan run on pull requests, pushes to `main` and weekly.
 
-### Coverage and other scans
+### Project creation coverage
 
-The [Testing workflow](.github/workflows/testing.yml) saves the Clover and LCOV
-reports as `php-coverage` and `frontend-coverage` artifacts on GitHub. After
-the tests pass, a separate job uses GitHub OIDC to send both reports and
+The [Testing workflow](.github/workflows/testing.yml) saves the library Clover
+and frontend LCOV reports as `php-coverage` and `frontend-coverage`. Pushes
+to `main` and internal pull requests also run the default project through
+the `created` phase. This generates an application and builds its frontend
+without starting a Docker stack. GitHub saves the resulting Clover report
+as `e2e-coverage`.
+
+To reproduce the creation check, enable PCOV in the PHP CLI configuration
+so both PHPUnit and the PHP processes it starts load the extension. Use
+PHP 8.5, Composer, Node.js, npm, curl and the Docker CLI.
+
+```sh
+CRAZY_E2E_STRATEGY=default CRAZY_E2E_PHASE=created composer test:e2e -- \
+  --fail-on-empty-test-suite --fail-on-phpunit-warning --coverage-clover .cache/coverage/e2e.xml
+```
+
+The [E2E workflow](.github/workflows/e2e.yml) uses the `each` strategy and
+starts Docker stacks on releases and manual runs. Its separate GitHub
+artifact includes the Docker generator. Check the PHPUnit summary for
+scenarios skipped because of missing database extensions.
+
+Each generator runs in its own PHP process. With PCOV active, the test
+imports the executed lines into the current PHPUnit scenario before cleanup.
+The report covers the framework's PHP code on the host. It excludes PHP
+executed inside containers and JavaScript executed by the generated app.
+
+### Coverage on Codecov
+
+After the tests pass, a separate job uses GitHub OIDC to send all three
+reports from the Testing workflow and the corresponding
 commit metadata to [Codecov](https://app.codecov.io/gh/kekefreedog/CrazyPHP/tree/main)
 on pushes to `main` and internal pull requests. Fork and Dependabot pull
-requests keep their reports on GitHub and skip the upload.
+requests retain the library and frontend reports on GitHub and skip both
+the creation scenario and the upload.
 
 The README badge shows combined coverage on `main`. The TypeScript report
 includes only files loaded by the tests. For a pull request, check its
-own commit on Codecov or download the two artifacts from the workflow run.
+own commit on Codecov or download the artifacts from the workflow run.
+
+### Other scans
 
 The [Security workflow](.github/workflows/security.yml)
 checks pull requests, pushes to `main` and a weekly schedule. It audits
