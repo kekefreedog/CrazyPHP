@@ -127,4 +127,30 @@ class StringTest extends TestCase{
      ******************************************************
      */
 
+    /**
+     * Hash Inputs
+     *
+     * Preserve Unicode, path separators and numeric types in cache keys.
+     *
+     * @return void
+     */
+    public function testHashInputs():void {
+
+        # Hash a structured value
+        $hash = Strings::hash("café/東京", 1.0);
+
+        # Verify the serialized bytes
+        $this->assertSame(hash("sha256", '["café/東京",1.0]'), $hash);
+
+        # Keep integers distinct
+        $this->assertNotSame($hash, Strings::hash("café/東京", 1));
+
+        # Reject invalid Unicode
+        $this->expectException(\JsonException::class);
+
+        # Pass an invalid byte
+        Strings::hash("\xff");
+
+    }
+
 }

@@ -42,32 +42,35 @@ class Language {
      */
     public static function get(bool $shortResponse = true):string {
 
-        # Set result
+        # Keep the application default when no concrete language is requested
         $result = $shortResponse ? "en" : "en-US";
 
-        # Get header
-        $acceptLanguageRaw = Header::getValue("Accept-Language");
-        
-        # Check accept
-        if($acceptLanguageRaw){
-            
-            # Check if separator
-            if(strpos($acceptLanguageRaw, Header::CLEAN_EXCEPTION["Accept-Language"]["separator"]) !== false)
+        # Ignore languages explicitly excluded by the browser
+        $best = 0.0;
 
-                # Get first part
-                $acceptLanguageRaw = explode(Header::CLEAN_EXCEPTION["Accept-Language"]["separator"], $acceptLanguageRaw)[0];
+        # Read the available language ranges
+        $header = Header::getValue("Accept-Language") ?? "";
 
-            # Check if coma
-            if(strpos($acceptLanguageRaw, ",") !== false){
+        # Preserve the browser's order for equally preferred languages
+        foreach(explode(",", $header) as $range){
 
-                # Explode accept langiage
-                $acceptLanguage = explode(",", $acceptLanguageRaw);
+            # Skip wildcards and malformed preferences
+            if(!preg_match('/^([a-z]{1,8}(?:-[a-z0-9]{1,8})*)(?:\s*;\s*q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/iD', trim($range), $match))
 
-                # Set result
-                $result = $shortResponse
-                    ? $acceptLanguage[1]
-                    : $acceptLanguage[0]
-                ;
+                # Continue with the next language
+                continue;
+
+            # The default weight is one
+            $weight = (float) ($match[2] ?? 1);
+
+            # Replace only a lower preference
+            if($weight > $best){
+
+                # Retain the winning preference
+                $best = $weight;
+
+                # Derive the short form from the same language tag
+                $result = $shortResponse ? strtolower(explode("-", $match[1], 2)[0]) : $match[1];
 
             }
 

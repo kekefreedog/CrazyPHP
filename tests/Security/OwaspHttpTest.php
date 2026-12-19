@@ -164,6 +164,8 @@ final class OwaspHttpTest extends TestCase {
      * @param string|null $body Encoded payload
      * @param string $expected Expected results as JSON
      * @param string $type Request media type
+     * @param callable|null $probe Additional checks against the server
+     * @param string $language Preferred response languages
      * @param callable|null $probe Additional checks on the active loopback server
      * @return void
      */
@@ -422,7 +424,7 @@ final class OwaspHttpTest extends TestCase {
      * @param string $type Request media type
      * @return array HTTP status, media type, headers and body
      */
-    private function _request(string $path, string $accept, string $method = "GET", ?string $body = null, string $type = "application/json", ?callable $probe = null):array {
+    private function _request(string $path, string $accept, string $method = "GET", ?string $body = null, string $type = "application/json", ?callable $probe = null, string $language = ""):array {
 
         # Prepare result
         $result = [];
@@ -560,7 +562,8 @@ final class OwaspHttpTest extends TestCase {
                 CURLOPT_CUSTOMREQUEST            =>  $method,
                 CURLOPT_HTTPHEADER               =>  [
                     "Content-Type: ".$type,
-                    "Accept: ".$accept
+                    "Accept: ".$accept,
+                    "Accept-Language: ".$language
                 ]
             ]));
 
@@ -609,8 +612,11 @@ final class OwaspHttpTest extends TestCase {
             # Release the temporary file
             fclose($report);
 
-            # Verify that the server emitted the real response
-            self::assertContains(1, $lines[dirname(__DIR__, 2)."/src/Core/Response.php"] ?? []);
+            # Identify the component that emits the response
+            $source = str_starts_with($path, "/browser/dist/") ? "Core" : "Response";
+
+            # Verify that the server executed the expected component
+            self::assertContains(1, $lines[dirname(__DIR__, 2)."/src/Core/$source.php"] ?? []);
 
             # Apply the same coverage filters as the library suite
             $runner->codeCoverage()->append(RawCodeCoverageData::fromXdebugWithoutPathCoverage($lines));
@@ -831,6 +837,66 @@ final class OwaspHttpTest extends TestCase {
 
         # Prevent shared caching
         self::assertStringContainsString("private, no-store", $response["headers"]);
+
+    }
+
+    /**
+     * Page Script
+     *
+     * Serve the current build for a stale page script URL.
+     *
+     * @return void
+     */
+    public function testPageScript():void {
+
+        # Use a previous build hash
+        $response = $this->_request("/browser/dist/page/app/Board.old.js", "application/javascript");
+
+        # Serve the requested script
+        self::assertSame("board();", $response["body"]);
+
+        # Set the JavaScript media type
+        self::assertSame("application/javascript", $response["type"]);
+
+    }
+
+    /**
+     * Preferred Language
+     *
+     * Preserve regional tags and derive the primary language from the preferred locale.
+     *
+     * @return void
+     */
+    public function testPreferredLanguage():void {
+
+        # Check full and short language forms
+        foreach([
+
+            ["", "en", "en-US"],
+
+            ["fr-CA", "fr", "fr-CA"],
+
+            ["de-DE, en;q=0.5", "de", "de-DE"],
+
+            ["it;q=0.3, pt-BR;q=0.8", "pt", "pt-BR"],
+
+            ["*;q=0.9, es;q=0", "en", "en-US"]
+
+        ] as [$language, $short, $locale]){
+
+            # Request the locale
+            $response = $this->_request("/metadata", "application/json", language: $language);
+
+            # Read response metadata
+            $data = json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR);
+
+            # Check the language code
+            self::assertSame($short, $data["short"], $language);
+
+            # Check the complete tag
+            self::assertSame($locale, $data["locale"], $language);
+
+        }
 
     }
 
