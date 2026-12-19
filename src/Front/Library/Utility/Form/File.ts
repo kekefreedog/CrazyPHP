@@ -240,10 +240,11 @@ export default class FileType extends FormType implements FormInputType {
             // Check pond el
             if(pondEl instanceof HTMLDivElement){
 
-                let key:string = itemEl.name as string;
+                // Find the FilePond widget
+                const pondInstance = FilePond?.find(pondEl);
 
-                // Get pond instance
-                let pondInstance = FilePond?.find(pondEl);
+                // FilePond removes the browser input name while it holds files
+                const key = itemEl.name || pondInstance?.name || "";
 
                 // Get files
                 let files = pondInstance?.getFiles() ?? [];
@@ -303,10 +304,11 @@ export default class FileType extends FormType implements FormInputType {
             // Check pond el
             if(pondEl instanceof HTMLDivElement){
 
-                let key:string = itemEl.name as string;
+                // Find the FilePond widget
+                const pondInstance = FilePond?.find(pondEl);
 
-                // Get pond instance
-                let pondInstance = FilePond?.find(pondEl);
+                // FilePond removes the browser input name while it holds files
+                const key = itemEl.name || pondInstance?.name || "";
 
                 // FilePond wraps each selected file in an item
                 for(const item of pondInstance?.getFiles() ?? []){

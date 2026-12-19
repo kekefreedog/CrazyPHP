@@ -1622,6 +1622,9 @@ describe("Field values and filters", () => {
         // Wait until FilePond has wrapped both files
         await input.pondInstance!.addFiles([first, second]);
 
+        // Reproduce FilePond removing the browser name after a selection
+        browser.removeAttribute("name");
+
         // Return a file instead of the widget wrapper
         assert.deepEqual(field.filterGet(browser, form), ["photos", first]);
 

@@ -246,23 +246,26 @@ class Validate {
                 ]
             );
 
-        # Check process
-        if(!empty($input['process'] ?? null))
+        # Run configured validators on nonempty values
+        if($input["value"] !== "" && !empty($input["process"]))
 
-            # Iteration process
-            foreach($input['process'] as $process){
+            # Handle only known rules with a field validator
+            foreach($input["process"] as $process){
 
-                # Prepare method name
-                $methodName = "_is".ucfirst($process);
+                # Skip processing callbacks
+                if(!in_array($process, $this->dispatch["VARCHAR"], true))
 
-                # Check methods exists
-                if(
-                    method_exists($this, $methodName) && 
-                    in_array($process, $this->dispatch['VARCHAR'])
-                )
+                    # Continue with the next rule
+                    continue;
 
-                    # Process value
-                    $input['value'] = $this->{$methodName}($input);
+                # Resolve the validator name without repeating the is prefix
+                $methodName = "_".$process;
+
+                # Check that the field validator is available
+                if(method_exists($this, $methodName))
+
+                    # Preserve the value on successful validation
+                    $this->{$methodName}($input);
 
             }
 
@@ -310,30 +313,43 @@ class Validate {
     /**
      * Action for boolean
      * 
-     * @return array
+     * @return void
      */
-    private function _actionBool(array &$input = []){
+    private function _actionBool(array &$input = []):void {
 
-        # Check value is same type
-        if(!is_bool(filter_var($input['value'], FILTER_VALIDATE_BOOLEAN)))
+        # Resolve absent input before validation
+        $this->_applyRequiredDefault($input);
+
+        # Distinguish invalid boolean strings from explicit false values
+        if(filter_var($input["value"] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === null)
 
             # New Exception
             throw new CrazyException(
-                "Value of \"".$input["name"]."\" isn't an boolean...",
+                "Invalid boolean for field \"".$input["name"]."\".",
                 500,
                 [
                     "custom_code"    =>  "validate-040",
                 ]
             );
 
-        # Check if required
-        if(($input["required"] ?? false ) && !$input['value'])
+    }
 
-            # If default value
-            if($input['default'] ?? false)
+    /**
+     * Apply Required Default
+     *
+     * @param array $input Field definition and submitted value
+     * @return void
+     */
+    private function _applyRequiredDefault(array &$input):void {
 
-                # Set default value
-                $input['value'] = Process::setDefault($input["default"]);
+        # Treat zero and false as explicit input
+        $missing = !isset($input["value"]) || $input["value"] === "";
+
+        # Apply a configured default only when required
+        if($missing && ($input["required"] ?? false) && isset($input["default"]))
+
+            # Keep false and zero defaults
+            $input["value"] = Process::setDefault($input["default"]);
 
     }
 
@@ -469,12 +485,15 @@ class Validate {
      */
     private function _actionJson(array &$input = []):void {
 
-        # Check value is same type
-        if(!is_string($input['value']) && Json::check($input["value"]))
+        # Resolve absent input before checking the JSON text
+        $this->_applyRequiredDefault($input);
 
-            # New Exception
+        # Preserve already decoded values and optional empty fields
+        if(is_string($input["value"] ?? null) && $input["value"] !== "" && !Json::check($input["value"]))
+
+            # Report malformed JSON without echoing the payload
             throw new CrazyException(
-                "Value of \”".$input["name"]."\” isn't a correct json...",
+                "Invalid JSON for field \"".$input["name"]."\".",
                 500,
                 [
                     "custom_code"    =>  "validate-020",
@@ -500,15 +519,6 @@ class Validate {
                     $input['value'] = $this->{$methodName}($input);
 
             }
-
-        # Check if required
-        if( ( $input["required"] ?? false ) && !$input['value'])
-
-            # If default value
-            if($input['default'] ?? false)
-
-                # Set default value
-                $input['value'] = Process::setDefault($input["default"]);
 
     }
 
@@ -770,11 +780,12 @@ class Validate {
      */
     private function _isEmail(array &$input = []):void {
 
-        if(!filter_var($input['value'], FILTER_VALIDATE_EMAIL))
+        # Verify the submitted address
+        if(!filter_var($input["value"], FILTER_VALIDATE_EMAIL))
 
-            # New Exception
+            # Identify the field without exposing personal data
             throw new CrazyException(
-                "\”".$input["value"]."\” isn't a valid email...",
+                "Invalid email for field \"".$input["name"]."\".",
                 500,
                 [
                     "custom_code"    =>  "validate-070",
