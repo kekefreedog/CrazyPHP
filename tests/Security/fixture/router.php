@@ -296,6 +296,27 @@ YAML
 
     }
 
+}else if($path === "/exception/exit" || $path === "/exception/continue"){
+
+    # Keep the original diagnostic private
+    $exception = new CrazyException("PRIVATE_FIXTURE_DIAGNOSTIC", 403);
+
+    # Exercise the default termination behavior
+    if($path === "/exception/exit"){
+
+        # End the request after sending the public response
+        $exception->render();
+
+    }else{
+
+        # Allow the caller to continue
+        $exception->render(false);
+
+    }
+
+    # Identify requests that returned to the caller
+    echo "|continued";
+
 }else if($path === "/error" || $path === "/forbidden"){
 
     # Send a controlled error through the real exception renderer
