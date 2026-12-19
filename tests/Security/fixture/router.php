@@ -20,6 +20,8 @@ use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\State\Page;
 use CrazyPHP\Library\File\Header;
+use CrazyPHP\Library\String\Language;
+use CrazyPHP\Core\Core;
 use CrazyPHP\Library\String\Url;
 use CrazyPHP\Core\ApiResponse;
 use CrazyPHP\Core\Controller as CoreController;
@@ -91,7 +93,9 @@ if($path === "/cookie"){
         "origin"    =>  Url::getCurrent(),
         "accept"    =>  Header::getValue("Accept"),
         "type"      =>  Header::getAllValues()["Content-Type"] ?? null,
-        "absent"    =>  Header::getValue("X-Missing")
+        "absent"    =>  Header::getValue("X-Missing"),
+        "short"     =>  Language::get(),
+        "locale"    =>  Language::get(false)
     ])->send();
 
 }else if(str_starts_with($path, "/browser/") && getenv("CRAZY_HTTP_ROOT")){
@@ -105,6 +109,29 @@ if($path === "/cookie"){
         "cache_driver"       =>  "Files",
         "config_location"    =>  $root."/config"
     ]);
+
+    # Resolve a stale script URL against the current build
+    if($path === "/browser/dist/page/app/Board.old.js"){
+
+        # Load the generated application kernel
+        require_once dirname(__DIR__, 3)."/resources/Php/app/Core/Kernel.php";
+
+        # Work only in this request's temporary directory
+        chdir($root);
+
+        # Prepare the compiled pages
+        mkdir("dist/page/app", 0700, true);
+
+        # Supply an unrelated page
+        file_put_contents("dist/page/app/Other.new.js", "other();");
+
+        # Supply the current build
+        file_put_contents("dist/page/app/Board.new.js", "board();");
+
+        # Dispatch the requested script through the application kernel
+        new Core();
+
+    }
 
     # Create the application configuration
     mkdir($root."/config", 0700);

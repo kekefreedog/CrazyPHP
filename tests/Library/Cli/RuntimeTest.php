@@ -14,6 +14,7 @@ namespace Tests\Library\Cli;
  * Dependencies
  */
 use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Library\Cli\Command;
 use CrazyPHP\Library\Cli\Runtime;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
@@ -376,6 +377,41 @@ class ProbedRuntime extends Runtime {
 
         # Return the selected probe result
         return $this->status;
+
+    }
+
+    /**
+     * Command Results
+     *
+     * Check lookup, output lines and a failing exit status without invoking Docker.
+     *
+     * @return void
+     */
+    public function testCommandResults():void {
+
+        # Reject an empty lookup
+        $this->assertFalse(Command::exists());
+
+        # Skip an empty command
+        $this->assertNull(Command::exec());
+
+        # Locate the PHP executable
+        $this->assertTrue(Command::exists("php"));
+
+        # Run a deterministic child process
+        $result = Command::exec(escapeshellarg(PHP_BINARY), "-r ".escapeshellarg('echo "first\nsecond\n"; exit(7);'));
+
+        # Keep both output lines
+        $this->assertSame([
+
+            "first",
+
+            "second"
+
+        ], $result["output"]);
+
+        # Keep the exit status
+        $this->assertSame(7, $result["result_code"]);
 
     }
 
