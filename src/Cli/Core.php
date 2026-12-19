@@ -1293,8 +1293,8 @@ class Core extends CLI {
             ->out("🚀 Run stop websocket")->br()
         ;
 
-        # Run websocket
-        (new Websocket)->run();
+        # Stop the websocket service
+        (new Websocket)->stop();
 
         # Success message
         $climate

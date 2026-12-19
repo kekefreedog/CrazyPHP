@@ -729,12 +729,6 @@ parameters:
 			path: src/Model/Context.php
 
 		-
-			message: '#^Variable \$name in empty\(\) always exists and is not falsy\.$#'
-			identifier: empty.variable
-			count: 1
-			path: src/Model/Context.php
-
-		-
 			message: '#^Constructor of class CrazyPHP\\Model\\Docker\\Delete has an unused parameter \$inputs\.$#'
 			identifier: constructor.unusedParameter
 			count: 1
