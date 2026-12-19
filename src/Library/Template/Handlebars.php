@@ -355,57 +355,52 @@ class Handlebars {
     }
 
     /**
-     * get Key
-     * 
-     * Get key of layout or multiple layouts
+     * Get Key
+     *
+     * Combine template filenames into a cache key.
+     *
+     * @param string|array $inputs Template paths in rendering order
+     * @param string $prefix Optional cache namespace
+     * @return string
      */
     public static function getKey(string|array $inputs = "", $prefix = ""):string {
 
-        # Declare result
-        $result = "";
+        # Preserve empty strings and the literal filename zero
+        $result = is_string($inputs) ? $inputs : "";
 
-        # Check inputs
-        if(empty($inputs))
-            return $inputs;
+        # Skip the prefix when no templates are provided
+        if(!empty($inputs)){
 
-        # Check inputs is array
-        if(!is_array($inputs))
+            # Collect the nonempty basenames in order
+            $names = [];
 
-            # Convert inputs to array
-            $inputs = [
-                $inputs
-            ];
+            # Accept a single template or a list of paths
+            foreach((array) $inputs as $path){
 
-        # Process inputs
-        $inputs = array_map(
-            # Process value
-            fn($v) => $v ? pathinfo($v, PATHINFO_BASENAME) : "",
-            $inputs
-        );
+                # Extract the filename
+                $name = $path ? pathinfo($path, PATHINFO_BASENAME) : "";
 
-        # Filter inputs
-        $inputs = array_filter($inputs);
+                # Ignore empty components
+                if($name)
 
-        # Implode inputs
-        $inputs = implode(".", $inputs);
+                    # Append the basename
+                    $names[] = $name;
 
-        # Check $inputs
-        if($inputs)
+            }
 
-            # Push in result
-            $result = $inputs;
+            # Normalize reserved characters in the namespace and key
+            $result = str_replace([
+                "{",
+                "}",
+                "(",
+                ")",
+                "/",
+                "\\",
+                "@",
+                ":"
+            ], ".", $prefix.implode(".", $names));
 
-        # Replace {}()/\@: by dot
-        $result = str_replace([
-            "{",
-            "}",
-            "(",
-            ")",
-            "/",
-            "\\",
-            "@",
-            ":"
-        ], ".", $prefix.$result);
+        }
 
         # Return result
         return $result;

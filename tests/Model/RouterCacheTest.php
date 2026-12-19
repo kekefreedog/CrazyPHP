@@ -726,4 +726,207 @@ YAML);
 
     }
 
+    /**
+     * Unavailable Router
+     *
+     * Report the missing router at each dispatch stage.
+     *
+     * @param string $stage Kernel method
+     * @return void
+     */
+    #[TestWith([
+        "runRoutersPreparation"
+    ])]
+    #[TestWith([
+        "runMiddlewaresPreparation"
+    ])]
+    #[TestWith([
+        "runRouterRedirection"
+    ])]
+    public function testUnavailableRouter(string $stage):void {
+
+        # Load the generated kernel
+        require_once dirname(__DIR__, 2)."/resources/Php/app/Core/Kernel.php";
+
+        # Create the kernel
+        $core = new Core();
+
+        # Simulate incomplete initialization
+        $core->instance = null;
+
+        # Require a framework exception
+        $this->expectException(CrazyException::class);
+
+        # Check the diagnostic
+        $this->expectExceptionMessage("router instance");
+
+        # Execute the requested stage
+        $core->{$stage}();
+
+    }
+
+    /**
+     * Invalid Cache Request
+     *
+     * Distinguish empty cache keys from missing route collections.
+     *
+     * @param string $operation Cache method
+     * @param string $key Requested key
+     * @param string $message Expected diagnostic
+     * @return void
+     */
+    #[TestWith([
+        "dumpOnCache",
+        "",
+        "Key of the cache"
+    ])]
+    #[TestWith([
+        "loadFromCache",
+        "",
+        "Key of the cache"
+    ])]
+    #[TestWith([
+        "loadFromCache",
+        "not-present",
+        "Cached router collection"
+    ])]
+    public function testInvalidCacheRequest(string $operation, string $key, string $message):void {
+
+        # Prepare the adapter
+        $router = new CoreRouter(new FastRoute());
+
+        # Use the isolated file cache
+        $router->cache = new \CrazyPHP\Library\Cache\Cache();
+
+        # Require the public exception
+        $this->expectException(CrazyException::class);
+
+        # Check the diagnostic
+        $this->expectExceptionMessage($message);
+
+        # Run the cache operation
+        $router->{$operation}($key);
+
+    }
+
+    /**
+     * Duplicate Route Names
+     *
+     * Detect collisions within and across route groups.
+     *
+     * @param string $source Configuration file
+     * @param string $name Existing route name
+     * @return void
+     */
+    #[TestWith([
+        "Router",
+        "ApiBase"
+    ])]
+    #[TestWith([
+        "Api",
+        "Item"
+    ])]
+    public function testDuplicateRouteNames(string $source, string $name):void {
+
+        # Reuse an existing page name
+        $this->_replaceConfig($source, "name: ".$name, "name: Page");
+
+        # Reject ambiguous names
+        $this->expectException(CrazyException::class);
+
+        # Explain the duplicate
+        $this->expectExceptionMessage("already exists");
+
+        # Build the shared collection
+        LibraryRouter::dumpOnCache();
+
+    }
+
+    /**
+     * Unknown Route
+     *
+     * Report an unregistered route without silently using a fallback.
+     *
+     * @return void
+     */
+    public function testUnknownRoute():void {
+
+        # Require a routing error
+        $this->expectException(CrazyException::class);
+
+        # Identify the missing page
+        $this->expectExceptionMessage("Absent");
+
+        # Resolve the page
+        LibraryRouter::getByName("Absent");
+
+    }
+
+    /**
+     * Empty Collection
+     *
+     * Reject an empty external route file.
+     *
+     * @return void
+     */
+    public function testEmptyCollection():void {
+
+        # Create a separate configuration
+        $path = $this->_root."/settings/Other.yml";
+
+        # Declare no pages
+        file_put_contents($path, "Router: {}\n");
+
+        # Initialize a routing adapter
+        $router = new CoreRouter(new FastRoute());
+
+        # Require a routing error
+        $this->expectException(CrazyException::class);
+
+        # Check the diagnostic
+        $this->expectExceptionMessage("No page is declared");
+
+        # Load the empty file
+        $router->pushCollection($path);
+
+    }
+
+    /**
+     * Controller Registration
+     *
+     * Forward route registration and action discovery through the core router.
+     *
+     * @return void
+     */
+    public function testControllerRegistration():void {
+
+        # Prepare the core router
+        $router = new CoreRouter(new FastRoute());
+
+        # Add the read action
+        $router->addGetRoute("entry", $this, "actionReadItem");
+
+        # Add the write action
+        $router->addPostRoute("entry", $this, "actionWriteItem");
+
+        # Discover the controller actions
+        $router->fetchActions($this, [
+            "ReadItem"     =>  "GET",
+            "WriteItem"    =>  "POST"
+        ]);
+
+        # Dispatch the explicit read route
+        $this->assertSame("read", $router->callRoute("entry"));
+
+        # Switch to POST
+        $_SERVER["REQUEST_METHOD"] = "POST";
+
+        # Dispatch the explicit write route
+        $this->assertSame("write", $router->callRoute("entry"));
+
+        # Dispatch the discovered action
+        $this->assertSame("write", $router->callRoute("write-item"));
+
+    }
+
 }
