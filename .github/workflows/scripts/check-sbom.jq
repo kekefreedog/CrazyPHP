@@ -2,11 +2,11 @@
 def package_name: [.group, .name] | map(select(. != null and . != "")) | join("/");
 def package_id: package_name + "@" + (.version | ltrimstr("v"));
 
-# The Composer lock separates development packages. npm resolved a runtime-only manifest.
+# Check runtime components against the original locks, including optional npm packages.
 (if $ecosystem == "composer" then
     [$lock[0].packages[] | package_id]
 else
-    [$lock[0].packages | to_entries[] | select(.key != "") |
+    [$lock[0].packages | to_entries[] | select(.key != "" and .value.dev != true) |
         {name: (.value.name // (.key | split("node_modules/") | last)), version: .value.version} | package_id]
 end | unique) as $expected |
 ([.components[] | package_id] | unique) as $actual |

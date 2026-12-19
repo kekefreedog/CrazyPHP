@@ -62,9 +62,9 @@ jobs:
             exit 1
           fi
 
-          git add -- composer.json package.json
+          git add -- composer.json package.json package-lock.json
           if git diff --cached --quiet; then
-            echo "Both manifests already match $RELEASE_TAG on main."
+            echo "Both manifests and the npm lockfile already match $RELEASE_TAG on main."
             exit 0
           fi
 
@@ -93,4 +93,4 @@ jobs:
 
           gh pr create --base main --head "$branch" \
             --title "Prepare package versions for $RELEASE_TAG" \
-            --body "Set composer.json and package.json to $version. Review both changes and approve the checks if prompted. After the checks pass, merge this PR and create $RELEASE_TAG on the merged commit."
+            --body "Set composer.json, package.json and the npm lockfile root versions to $version. Review the version changes and approve the checks if prompted. After the checks pass, merge this PR and create $RELEASE_TAG on the merged commit."

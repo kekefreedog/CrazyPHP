@@ -35,16 +35,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      # The library does not commit lockfiles. Audit a fresh resolution.
+      # Composer resolves fresh versions. npm uses the same lockfile as the tests.
       - name: Audit Composer dependencies
         run: |
           composer update --no-install --no-plugins --no-scripts --no-interaction --no-audit
           composer audit --locked --no-plugins
-      - name: Audit npm dependencies
+      - name: Audit locked npm dependencies
         if: ${{ !cancelled() }}
-        run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm audit
+        run: npm audit --package-lock-only
 
   owasp:
     name: OWASP HTTP checks

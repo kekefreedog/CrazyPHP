@@ -31,7 +31,7 @@ and Node.js 24 with npm are a suitable local setup.
 
 ```sh
 composer install
-npm install
+npm ci --ignore-scripts
 composer analyse
 composer test
 composer test:owasp
@@ -82,8 +82,8 @@ The [build script](.github/workflows/scripts/build-release.sh) archives the
 committed tree at `HEAD` and creates two CycloneDX reports in the output
 directory. It installs its Composer report generator in a temporary directory.
 To check a tagged build, check out that tag and set `RELEASE_TAG` to its name
-when running the script. The build verifies both archived package versions
-before resolving dependencies. Only the publication job signs files.
+when running the script. The build verifies both manifests and the npm
+lockfile against the release version. Only the publication job signs files.
 
 ## Prepare a pull request
 
@@ -120,15 +120,16 @@ and link to the comparison with the previous tag.
 
 1. In GitHub Actions, choose [Prepare release](.github/workflows/publishing.yml)
    and **Run workflow** on `main`. Enter the planned tag, for example `v1.4.1`.
-   The workflow strips the optional `v` and proposes `1.4.1` in both
-   `composer.json` and `package.json` on `automation/release-1.4.1`. It
-   refuses an existing tag. If both files already match, no PR is needed.
-2. Review the two version fields, approve workflow runs if prompted and merge
-   after all checks pass. The release preview compares both versions with the
+   The workflow strips the optional `v` and proposes `1.4.1` in `composer.json`,
+   `package.json` and both root version fields in `package-lock.json` on
+   `automation/release-1.4.1`. It refuses an existing tag. If all three files
+   already match, no PR is needed.
+2. Check that only the project versions changed, approve runs if prompted and merge
+   after all checks pass. The release preview checks all three files against the
    version in the preparation branch name.
 3. Check out the merged commit and run
    `php .github/workflows/scripts/update-versions.php v1.4.1 --check` with
-   your planned tag. This checks both versions without writing files.
+   your planned tag. This checks all project versions without writing files.
 4. Create that tag on the verified commit and publish the GitHub release.
    Verify the signed assets and confirm the new version appears on
    [Packagist](https://packagist.org/packages/kzarshenas/crazyphp).
@@ -152,11 +153,12 @@ verifies them and attaches seven files to the release. Check that the job
 succeeds before announcing the release. If an upload is interrupted, review
 any existing assets before retrying. The workflow refuses to overwrite them.
 
-The source archive contains tracked files from the tag. The two CycloneDX
-software bills of materials (SBOMs) describe runtime dependencies resolved
-at build time for Composer and npm. CrazyPHP ships without lockfiles, so an
-application may resolve different versions. A mismatch between either package
-version and the release tag stops the build before signing or upload.
+The source archive contains tracked files from the tag. The Composer CycloneDX
+report describes runtime dependencies resolved at build time. The npm report
+uses the archived lockfile offline and includes runtime peers and optional
+packages across platforms. Applications resolve their own dependency versions.
+A mismatch between the project versions and the release tag stops the build
+before signing or upload.
 
 ## Verify a release
 
@@ -206,10 +208,9 @@ compatible version range, identify the code that uses it and test that path.
   `file:./vendor/kzarshenas/crazyphp`. Review the generated manifests and
   [bundler package lists](resources/Yml/Package.yml) separately when changing
   templates. Test the generated build with its development dependencies installed.
-- The library tracks constraints in Git. [Security CI](.github/workflows/security.yml)
-  audits fresh Composer and npm resolutions. The release reports capture the
-  runtime versions resolved for that build. Applications should retain their
-  own lockfiles and audit the versions they deploy.
+- The framework tracks [package-lock.json](package-lock.json) for its own
+  tests, audits and release reports. Applications should retain their own
+  lockfiles and audit the versions they deploy.
 
 ## Review dependency updates
 
@@ -219,6 +220,12 @@ weekly. Composer, npm and GitHub Actions each group minor and patch updates
 and propose major upgrades individually. Dockerfiles and Compose have separate
 groups for eligible image updates. Docker major and minor migrations remain
 manual. These groups apply to version updates only.
+
+For npm dependency changes, update the lockfile with npm 11 using
+`npm install --package-lock-only --ignore-scripts`. Review the resolved
+versions, registry URLs and integrity hashes. Commit the lockfile alongside
+any manifest changes. Run `npm ci --ignore-scripts`, `TZ=UTC npm test` and
+`npm audit --package-lock-only` before submitting the change.
 
 Review the upstream changes and test the affected runtime before merging. When changing
 an image tag or digest, verify the registry index supports Linux on both amd64
@@ -237,7 +244,7 @@ or database combinations when reviewing image updates.
 | `composer test:coverage`       | PHP library tests against PHP files in `src/`. Requires PCOV or Xdebug with `XDEBUG_MODE=coverage`. Writes `.cache/coverage/php/clover.xml`.   |
 | `TZ=UTC npm run test:coverage` | Node.js coverage for TypeScript files loaded by the tests under `src/Front/`. Unloaded files are omitted. Writes `.cache/coverage/front.info`. |
 | `composer audit --locked`      | Known advisories for the local Composer lockfile.                                                                                              |
-| `npm audit`                    | Known advisories for the local npm dependency tree.                                                                                            |
+| `npm audit --package-lock-only` | Known advisories for the locked npm dependency tree.                                                                                           |
 
 ### Static analysis
 
@@ -257,8 +264,8 @@ Both CodeQL and PHPStan run on pull requests, pushes to `main` and weekly.
 
 The [Testing workflow](.github/workflows/testing.yml) uploads the two coverage
 reports as separate artifacts. The [Security workflow](.github/workflows/security.yml)
-checks pull requests, pushes to `main` and a weekly schedule. It resolves
-dependencies afresh because the library ignores both lockfiles. It also runs
+checks pull requests, pushes to `main` and a weekly schedule. It audits
+a fresh Composer resolution and the committed npm lockfile. It also runs
 Semgrep's `p/ci` rules on `src`, `bin` and `resources`, failing on error-level
 findings. Run the same scan locally with Semgrep installed.
 
