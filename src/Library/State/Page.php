@@ -299,22 +299,11 @@ class Page {
         # Get id
         $formId = $form->getId();
 
-        # Check id
-        if(!$formId)
+        # Assign an available key to anonymous forms
+        if($formId === "")
 
-            # Set from id
-            $formId = empty($this->ui["forms"])
-                ? "A"
-                : (
-                    is_string($lastKey = array_key_last($this->ui["forms"]))
-                        ? $lastKey++
-                        : (
-                            is_int($lastKey)
-                                ? strval($lastKey++)
-                                : "A"
-                        )
-                )
-            ;
+            # Keep any explicitly named forms
+            $formId = $this->_nextUiKey($this->ui["forms"] ?? []);
 
         # Push in ui
         $this->pushUiContent("forms.$formId", $formRender);
@@ -388,22 +377,11 @@ class Page {
      */
     public function pushPartialState(string $partialId = "", mixed $data = []):self {
 
-        # Check id
-        if(!$partialId)
+        # Assign an available key to anonymous partials
+        if($partialId === "")
 
-            # Set from id
-            $partialId = empty($this->ui["partials"])
-                ? "A"
-                : (
-                    is_string($lastKey = array_key_last($this->ui["partials"]))
-                        ? $lastKey++
-                        : (
-                            is_int($lastKey)
-                                ? strval($lastKey++)
-                                : "A"
-                        )
-                )
-            ;
+            # Preserve named partials
+            $partialId = $this->_nextUiKey($this->ui["partials"] ?? []);
 
         # Push in ui
         $this->pushUiContent("partials.$partialId", $data);
@@ -964,7 +942,13 @@ class Page {
             method_exists("App\Controller\App\\".$classname, "get")
         ){
 
-            # Try
+            # Preserve the enclosing request during nested page rendering
+            $previous = [
+                static::ENV_CATCH_STATE      =>  Env::get(static::ENV_CATCH_STATE, true),
+                "parameters_url_override"    =>  Env::get("parameters_url_override", true)
+            ];
+
+            # Render with the requested arguments
             try{
 
                 # Current request data
@@ -983,17 +967,28 @@ class Page {
                 # Execute method
                 $method([]);
 
-                # Clean env
-                Env::remove("parameters_url_override");
-
-            # Catch state
             }catch(CatchState $e){
 
-                # Set result
+                # Capture the state returned by the rendered page
                 $result = $e->getState();
 
-                # Clean env
-                Env::remove("parameters_url_override");
+            }finally{
+
+                # Restore both settings even when a controller fails
+                foreach($previous as $key => $value){
+
+                    # Remove settings introduced for this request
+                    if($value === null)
+
+                        # Restore an absent setting
+                        Env::remove($key);
+
+                    else
+
+                        # Restore the previous value
+                        Env::set([$key => $value]);
+
+                }
 
             }
 
@@ -1027,5 +1022,29 @@ class Page {
 
     /** @var string COOKIE_UUID_STATE  */
     public const COOKIE_UUID_STATE = "crazy_state_uuid";
+
+    /**
+     * Next UI Key
+     *
+     * Select the first unused alphabetical key for an anonymous entry.
+     *
+     * @param array $entries Existing entries
+     * @return string
+     */
+    private function _nextUiKey(array $entries):string {
+
+        # Start with the first anonymous key
+        $result = "A";
+
+        # Skip keys already assigned to named or anonymous entries
+        while(array_key_exists($result, $entries))
+
+            # Advance from Z to AA when needed
+            $result = str_increment($result);
+
+        # Return result
+        return $result;
+
+    }
 
 }

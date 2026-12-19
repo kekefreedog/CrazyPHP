@@ -1531,4 +1531,27 @@ class HandlebarsHelpersTest extends TestCase {
 
     }
 
+    /**
+     * Calendar Dates
+     *
+     * Return real zero-padded dates through the last day of the month.
+     *
+     * @return void
+     */
+    public function testCalendarDates():void {
+
+        # Read a leap month
+        $dates = Helpers::daysOfMonth(2024, 2, []);
+
+        # Verify the first date
+        $this->assertSame("2024-02-01", $dates[0]);
+
+        # Verify the extra day
+        $this->assertSame("2024-02-29", end($dates));
+
+        # Check a common year
+        $this->assertCount(28, Helpers::daysOfMonth(2023, 2, []));
+
+    }
+
 }
