@@ -27,7 +27,7 @@ let Form:typeof FormType;
 let dom:JSDOM;
 const forms:FormType[] = [];
 const descriptors = new Map<string, PropertyDescriptor|undefined>();
-const TIMER_KEYS = new Set(["setTimeout", "clearTimeout", "setInterval", "clearInterval", "setImmediate", "clearImmediate", "queueMicrotask"]);
+const TIMER_KEYS = new Set(["performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "setImmediate", "clearImmediate", "queueMicrotask"]);
 
 /** Lifecycle
  ******************************************************
@@ -1434,6 +1434,76 @@ describe("Field values and filters", () => {
 
     });
 
+    // Mount the enhanced input in an attached form
+    it("initializes the upload widget with the configured file limits", {timeout: 5000}, async(context) => {
+
+        // Supply browser feature checks unavailable in jsdom
+        const url = window.URL;
+
+        // Preserve the native CSS object
+        const css = window.CSS;
+
+        // Provide the required capability flags without resolving any URLs
+        Object.assign(window, {URL: class extends url { static createObjectURL = () => "blob:test"; }, CSS: {...css, supports: () => true}});
+
+        // Create the attachment form
+        const form = document.createElement("form");
+
+        // Install the upload control
+        form.innerHTML = '<input type="file" id="report_photos" name="photos" class="filepond" multiple data-max-files="3" accept="image/png">';
+
+        // Attach the fixture before mounting
+        document.body.append(form);
+
+        // Locate the original input
+        const input = form.querySelector("input")!;
+
+        // Release the widget and restore browser APIs even on failure
+        context.after(() => {
+
+            // Disconnect browser listeners
+            input.pondInstance?.destroy();
+
+            // Remove the test form
+            form.remove();
+
+            // Restore the feature checks
+            Object.assign(window, {URL: url, CSS: css});
+
+        });
+
+        // Load the field within the browser environment
+        const FileType = (await import("../../../../src/Front/Library/Utility/Form/File")).default;
+
+        // Build the field
+        const field = new FileType();
+
+        // Wait for the upload widget to render its replacement control
+        const ready = new Promise<void>(resolve => form.addEventListener("FilePond:init", () => resolve(), {once: true}));
+
+        // Attach the enhanced upload control
+        await field.init(input, form, helpers);
+
+        // Wait for the widget's asynchronous initialization
+        await ready;
+
+        // Use the configured limit
+        assert.equal(input.pondInstance?.maxFiles, 3);
+
+        // Support reordering multiple attachments
+        assert.equal(input.pondInstance?.allowReorder, true);
+
+        // Locate the replacement browser control
+        const browser = form.querySelector<HTMLInputElement>(".filepond--browser")!;
+
+        // Preserve the submitted field name
+        assert.deepEqual(field.get(browser), ["photos", ""]);
+
+        // Avoid adding an empty file to the multiple selection
+        assert.equal(field.getMultiple(browser), null);
+
+    });
+
     // Verify native file uploads without sending a request
     it("preserves file identity and order for single and multiple reads", async() => {
 
@@ -1858,5 +1928,256 @@ describe("Color controls", () => {
         assert.equal(container.lastElementChild!.hasAttribute("style"), false);
 
     });
+
+});
+
+// Check the browser events emitted by real widgets and forms
+describe("Linked editors", () => {
+
+    // Keep the named field in sync with its visible editor
+    it("synchronizes textarea changes, locking and cleanup", async() => {
+
+        // Supply a plain editor and its submitted field
+        const {element, instance} = create(
+            '<input type="hidden" name="body" value="Draft" data-textarea-target="editor"><textarea id="editor"></textarea>',
+            {adapter: "kmaterialize"}
+        );
+
+        // Wait for input bindings
+        await instance.ready;
+
+        // Read the two sides of the binding
+        const input = element.querySelector("input")!;
+
+        // Resolve the editor
+        const editor = element.querySelector("textarea")!;
+
+        // Show the saved value
+        assert.equal(editor.value, "Draft");
+
+        // Track the target of the forwarded change
+        const targets:EventTarget[] = [];
+
+        // Observe the event seen by consumers
+        element.addEventListener("change", event => targets.push(event.target!));
+
+        // Update the visible value
+        editor.value = "Final";
+
+        // Commit the edit
+        editor.dispatchEvent(new Event("change", {bubbles: true}));
+
+        // Forward exactly once through the submitted control
+        assert.deepEqual(targets, [input]);
+
+        // Read the submitted result
+        assert.equal(instance.getFormData(element).get("body"), "Final");
+
+        // Apply readonly state externally
+        input.readOnly = true;
+
+        // Wait for the mutation observer
+        await Promise.resolve();
+
+        // Mirror the lock
+        assert.ok(editor.readOnly);
+
+        // Release all bindings
+        instance.destroy();
+
+        // Simulate a later edit
+        editor.value = "Detached";
+
+        // Dispatch the edit after cleanup
+        editor.dispatchEvent(new Event("input", {bubbles: true}));
+
+        // Keep the original result
+        assert.equal(input.value, "Final");
+
+    });
+
+    // Verify that tag creation and validation use the named field
+    it("deduplicates tags and mirrors readonly and required state", async() => {
+
+        // Build a required tag field with a duplicate
+        const {element, instance} = create(
+            '<select id="tags" class="tomselected no-autoinit" multiple data-select-tag><option selected>a</option><option selected>b</option></select>' +
+            '<input type="hidden" name="tags" data-type="text" data-chips-target="tags" data-chips-required value=\'["a","a","b"]\' default=\'["a","b"]\'>',
+            {adapter: "kmaterialize"}
+        );
+
+        // Wait for Tom Select
+        await instance.ready;
+
+        // Locate the submitted value
+        const input = element.querySelector("input[name=tags]") as HTMLInputElement;
+
+        // Obtain the public widget instance
+        const select = (element.querySelector("select") as HTMLSelectElement & {tomselect: TomSelect}).tomselect;
+
+        // Show each tag once
+        assert.deepEqual(select.items, ["a", "b"]);
+
+        // Clear all selections
+        select.clear();
+
+        // Synchronize the JSON value
+        assert.equal(input.value, "[]");
+
+        // Mark the empty control as invalid
+        assert.equal(select.control_input.checkValidity(), false);
+
+        // Restore a new tag from the backend
+        input.value = '["draft"]';
+
+        // Lock the saved selection
+        input.readOnly = true;
+
+        // Wait for both mutations
+        await Promise.resolve();
+
+        // Add missing choices and select the new value
+        assert.deepEqual(select.items, ["draft"]);
+
+        // Mirror readonly state
+        assert.ok(select.isLocked);
+
+        // Make the field editable
+        input.readOnly = false;
+
+        // Wait for the lock to be removed
+        await Promise.resolve();
+
+        // Permit new entries
+        assert.equal(select.isLocked, false);
+
+        // Clear the required warning
+        assert.ok(select.control_input.checkValidity());
+
+    });
+
+});
+
+// Exercise the request boundary with a simulated HTTP service
+describe("Form submission", () => {
+
+    // Verify each public submission mode
+    for(const [operation, method, path] of [
+        ["create", "POST", "/api/v2/report/create"],
+        ["update", "PUT", "/api/v2/report/update/17"],
+        ["post", "POST", "/save"],
+        ["delete", "DELETE", "/api/v2/report/delete/17"],
+    ]){
+
+        // Submit with the same event a browser would dispatch
+        it("handles " + operation + " requests and unlocks the editor", async(context) => {
+
+            // Match the browser's resolution of relative API addresses
+            const RequestClass = globalThis.Request;
+
+            // Restore the original constructor after this submission
+            context.after(() => {
+
+                // Release the browser request implementation
+                globalThis.Request = RequestClass;
+
+            });
+
+            // Preserve the request body and method while resolving the address
+            globalThis.Request = class extends RequestClass {
+
+                // Accept the same inputs as the browser
+                constructor(input:RequestInfo|URL, init?:RequestInit){
+
+                    // Resolve relative URLs against the active document
+                    super(typeof input === "string" ? new URL(input, document.baseURI) : input, init);
+
+                }
+
+            };
+
+            // Capture the data supplied to hooks
+            const values:string[] = [];
+
+            // Return a server-normalized value
+            const request = context.mock.method(globalThis, "fetch", async() => Response.json({
+                results: [{_id: "17", title: "Saved"}],
+            }));
+
+            // Install the form hooks
+            const {element, instance} = create('<input name="title" value="Draft"><button type="submit">Save</button>', {
+                onBeforeSubmit: (entity, data) => {
+
+                    // Capture the requested update or deletion
+                    values.push(entity + ":" + data.get(operation === "delete" ? "id" : "title"));
+
+                    // Use the provided data
+                    return data;
+
+                },
+            });
+
+            // Wait for handlers to attach
+            await instance.ready;
+
+            // Select the operation
+            if(operation === "post")
+                element.setAttribute("post", "/save");
+            else
+                element.setAttribute("entity", "report");
+
+            // Supply a stored identifier for an existing record
+            if(operation === "update" || operation === "delete")
+                element.setAttribute("value_id", "17");
+
+            // Capture the user-facing event before the request
+            const observed:string[] = [];
+
+            // Listen for normal submissions
+            instance.setOnSubmit(event => observed.push(event.type));
+
+            // Listen for deletions through the reset handler
+            instance.setOnReset(event => observed.push(event.type));
+
+            // Choose the correct browser event
+            const type = operation === "delete" ? "reset" : "submit";
+
+            // Prevent native form navigation
+            assert.equal(element.dispatchEvent(new Event(type, {cancelable: true})), false);
+
+            // Protect the editor during the pending request
+            assert.ok(element.querySelector("button")!.disabled);
+
+            // Let the response and callback chain finish
+            await new Promise(resolve => setImmediate(resolve));
+
+            // Send a single request
+            assert.equal(request.mock.callCount(), 1);
+
+            // Inspect the outgoing request
+            const sent = request.mock.calls[0].arguments[0] as Request;
+
+            // Use the correct method
+            assert.equal(sent.method, method);
+
+            // Preserve the record address
+            assert.equal(new URL(sent.url).pathname, path);
+
+            // Notify the registered observer once
+            assert.deepEqual(observed, [type]);
+
+            // Pass the right input to the entity hook
+            assert.deepEqual(values, operation === "post" ? [] : [operation === "delete" ? "report:17" : "report:Draft"]);
+
+            // Restore the submit button
+            assert.equal(element.querySelector("button")!.disabled, false);
+
+            // Apply the normalized value returned by creation
+            if(operation === "create")
+                assert.equal(element.querySelector("input")!.value, "Saved");
+
+        });
+
+    }
 
 });
