@@ -152,6 +152,259 @@ final class OwaspHttpTest extends TestCase {
 
     }
 
+    /**
+     * Model Responses
+     *
+     * Exercise model queries and pass each request body through the real HTTP parser.
+     *
+     * @param string $path Controller fixture
+     * @param string $method Request verb
+     * @param string|null $body Encoded payload
+     * @param string $expected Expected results as JSON
+     * @param string $type Request media type
+     * @return void
+     */
+    #[TestWith([
+        "all",
+        "GET",
+        null,
+        '[{"name":"Home","path":"/"},{"name":"Help","path":"/help"}]'
+    ])]
+    #[TestWith([
+        "last",
+        "GET",
+        null,
+        '[{"name":"Help","path":"/help"}]'
+    ])]
+    #[TestWith([
+        "fields",
+        "GET",
+        null,
+        '{"name":"VARCHAR","path":"VARCHAR"}'
+    ])]
+    #[TestWith([
+        "filter",
+        "GET",
+        null,
+        '[{"name":"Home","path":"/"},{"name":"Help","path":"/help"}]'
+    ])]
+    #[TestWith([
+        "count",
+        "GET",
+        null,
+        "2"
+    ])]
+    #[TestWith([
+        "id",
+        "GET",
+        null,
+        '{"id":"Home"}'
+    ])]
+    #[TestWith([
+        "create",
+        "POST",
+        '{"name":"Sample"}',
+        '{"data":{"name":"Sample"}}'
+    ])]
+    #[TestWith([
+        "create",
+        "POST",
+        '{"name":"Sample"}',
+        '{"data":{"name":"Sample"}}',
+        "application/json; charset=utf-8"
+    ])]
+    #[TestWith([
+        "update",
+        "PUT",
+        '{"name":"Sample"}',
+        '{"id":"Home","data":{"name":"Sample"}}'
+    ])]
+    #[TestWith([
+        "update",
+        "PUT",
+        "name=Sample",
+        '{"id":"Home","data":{"name":"Sample"}}',
+        "application/x-www-form-urlencoded"
+    ])]
+    #[TestWith([
+        "update",
+        "PUT",
+        "--sample\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nSample\r\n--sample--\r\n",
+        '{"id":"Home","data":{"name":"Sample"}}',
+        "multipart/form-data; boundary=sample"
+    ])]
+    #[TestWith([
+        "delete",
+        "DELETE",
+        null,
+        '{"id":"Home","delete":true}'
+    ])]
+    #[TestWith([
+        "batch",
+        "POST",
+        '[{"type":"create","entity":"Note","body":{"name":"Sample"}},{"type":"update","entity":"Note","id":4,"body":{"name":"Edited"}},{"type":"delete","entity":"Note","id":"abc"}]',
+        '{"Note":[{"data":{"name":"Sample"}},{"id":4,"data":{"name":"Edited"}},{"id":"abc","delete":true}]}'
+    ])]
+    public function testModelResponses(
+        string $path,
+        string $method,
+        ?string $body,
+        string $expected,
+        string $type = "application/json"
+    ):void {
+
+        # Request the selected model operation
+        $response = $this->_request("/model/".$path, "application/json", $method, $body, $type);
+
+        # Require a successful HTTP status
+        self::assertSame(200, $response["status"], $response["body"]);
+
+        # Verify the negotiated media type
+        self::assertSame("application/json", $response["type"], $response["body"]);
+
+        # Check the response envelope and the arguments passed to the model
+        self::assertJsonStringEqualsJsonString('{"results":'.$expected.'}', $response["body"]);
+
+    }
+
+    /**
+     * Rejected Batches
+     *
+     * Reject invalid requests before returning any successful results.
+     *
+     * @param string $body JSON batch
+     * @param int $status Expected status
+     * @return void
+     */
+    #[TestWith([
+        "{",
+        400
+    ])]
+    #[TestWith([
+        "[]",
+        400
+    ])]
+    #[TestWith([
+        '[{"type":"invalid","entity":"Note"}]',
+        400
+    ])]
+    #[TestWith([
+        '[{"type":"update","entity":"Note","body":{"name":"Sample"}}]',
+        400
+    ])]
+    #[TestWith([
+        '[{"type":"create","entity":"Note","body":{"name":"Sample"}},{"type":"delete","entity":"Private","id":3}]',
+        403
+    ])]
+    #[TestWith([
+        '[{"type":"delete","entity":"Missing","id":3}]',
+        404
+    ])]
+    public function testRejectedBatches(string $body, int $status):void {
+
+        # Send a batch with invalid content or an inaccessible model
+        $response = $this->_request("/model/batch", "application/json", "POST", $body);
+
+        # Check the error status
+        self::assertSame($status, $response["status"], $response["body"]);
+
+        # Decode the public error
+        $payload = json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR);
+
+        # Return the matching error code
+        self::assertSame($status, $payload["errors"][0]["code"]);
+
+        # Never return partial results from an unauthorized batch
+        self::assertArrayNotHasKey("results", $payload);
+
+    }
+
+    /**
+     * Model Visibility
+     *
+     * Ensure discovery omits models disabled for API use.
+     *
+     * @return void
+     */
+    public function testModelVisibility():void {
+
+        # List public models
+        $response = $this->_request("/model/list", "application/json");
+
+        # Decode the response
+        $payload = json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR);
+
+        # Keep private models out of discovery
+        self::assertSame([
+            "Router",
+            "Note"
+        ], array_column($payload["results"], "name"));
+
+    }
+
+    /**
+     * Redirect Event
+     *
+     * Keep the SPA redirect target and query together.
+     *
+     * @return void
+     */
+    public function testRedirectEvent():void {
+
+        # Request a redirect event
+        $response = $this->_request("/redirect", "application/json");
+
+        # Verify the event payload
+        self::assertJsonStringEqualsJsonString(
+            '{"results":null,"_events":[{"type":"redirect","name":"Help","arguments":[],"query":{"mode":"compact"}}]}',
+            $response["body"]
+        );
+
+    }
+
+    /**
+     * Invalid Model Input
+     *
+     * Reject scalar payloads without exposing a server error.
+     *
+     * @param string $path API operation
+     * @param string $method Request verb
+     * @param string $body Serialized input
+     * @return void
+     */
+    #[TestWith([
+        "create",
+        "POST",
+        '"sample"'
+    ])]
+    #[TestWith([
+        "update",
+        "PUT",
+        '"sample"'
+    ])]
+    #[TestWith([
+        "update",
+        "PUT",
+        "null"
+    ])]
+    #[TestWith([
+        "update",
+        "PUT",
+        "{"
+    ])]
+    public function testInvalidModelInput(string $path, string $method, string $body):void {
+
+        # Send a scalar or invalid JSON document
+        $response = $this->_request("/model/".$path, "application/json", $method, $body);
+
+        # Reject the payload as a client error
+        self::assertSame(400, $response["status"], $response["body"]);
+
+        # Keep server details out of the response
+        self::assertStringNotContainsString("TypeError", $response["body"]);
+
+    }
+
     /** Private Methods | Loopback server
      ******************************************************
      */
@@ -161,9 +414,12 @@ final class OwaspHttpTest extends TestCase {
      *
      * @param string $path Local fixture path
      * @param string $accept Requested representation
+     * @param string $method HTTP verb
+     * @param string|null $body Serialized request body
+     * @param string $type Request media type
      * @return array HTTP status, media type, headers and body
      */
-    private function _request(string $path, string $accept):array {
+    private function _request(string $path, string $accept, string $method = "GET", ?string $body = null, string $type = "application/json"):array {
 
         # Prepare result
         $result = [];
@@ -263,14 +519,24 @@ final class OwaspHttpTest extends TestCase {
             # Connect only to the fixture
             $client = curl_init("http://127.0.0.1:".$address[1].$path);
 
+            # Send the supplied payload without forcing a body for reads
+            if($body !== null)
+
+                # Preserve the exact request bytes
+                self::assertTrue(curl_setopt($client, CURLOPT_POSTFIELDS, $body));
+
             # Disable proxies and redirects and bound the request
             self::assertTrue(curl_setopt_array($client, [
-                CURLOPT_PROXY             =>  "",
-                CURLOPT_FOLLOWLOCATION    =>  false,
-                CURLOPT_TIMEOUT           =>  5,
-                CURLOPT_RETURNTRANSFER    =>  true,
-                CURLOPT_HEADER            =>  true,
-                CURLOPT_HTTPHEADER        =>  [
+                CURLOPT_PROXY                    =>  "",
+                CURLOPT_FOLLOWLOCATION           =>  false,
+                CURLOPT_TIMEOUT                  =>  5,
+                CURLOPT_RETURNTRANSFER           =>  true,
+                CURLOPT_HEADER                   =>  true,
+                # Wait for the loopback server to finish shutdown callbacks and close the connection
+                CURLOPT_IGNORE_CONTENT_LENGTH    =>  true,
+                CURLOPT_CUSTOMREQUEST            =>  $method,
+                CURLOPT_HTTPHEADER               =>  [
+                    "Content-Type: ".$type,
                     "Accept: ".$accept
                 ]
             ]));

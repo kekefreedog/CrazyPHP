@@ -41,7 +41,7 @@ class ApiV2Create extends Controller {
 
         # Declare content
         $content = self::Model()
-            ->create(Controller::getHttpRequestData())
+            ->create(self::_getModelRequestData())
         ;
 
         # Set response

@@ -16,7 +16,11 @@ namespace Tests\Security;
  * Dependances
  */
 use CrazyPHP\Library\Exception\ExceptionResponse;
+use CrazyPHP\Exception\CrazyException;
+use Nyholm\Psr7\ServerRequest;
 use CrazyPHP\Core\Response;
+use CrazyPHP\Core\Router;
+use CrazyPHP\Controller;
 use CrazyPHP\Model\Context;
 use CrazyPHP\Model\Env;
 use RuntimeException;
@@ -73,6 +77,68 @@ if($path === "/cookie"){
         ->setContent("ok")
         ->send()
     ;
+
+}else if($path === "/redirect"){
+
+    # Exercise the JSON redirect event
+    Router::redirectTo("Help", [], [
+        "mode"    =>  "compact"
+    ]);
+
+}else if(str_starts_with($path, "/model/")){
+
+    # Provide the parameters normally assigned by the route matcher
+    $GLOBALS[Context::PREFIX]["ROUTES"]["CURRENT"]["PARAMETERS"] = [
+        "entity"    =>  "Router",
+        "count"     =>  "1",
+        "id"        =>  "Home"
+    ];
+
+    # Record writes locally while retaining the standard configuration driver for reads
+    if(in_array($path, [
+        "/model/id",
+        "/model/create",
+        "/model/update",
+        "/model/delete",
+        "/model/batch"
+    ], true)){
+
+        # Use the model with a recording driver
+        $GLOBALS[Context::PREFIX]["ROUTES"]["CURRENT"]["PARAMETERS"]["entity"] = "Note";
+
+        # Load the test application driver
+        require __DIR__."/RequestLog.php";
+
+    }
+
+    # Use a PSR request for middleware
+    $request = new ServerRequest($_SERVER["REQUEST_METHOD"], $path);
+
+    # Restrict dispatch to the fixture's configuration driver
+    try{
+
+        # Run the actual API controller
+        match($path){
+            "/model/id"        =>  Controller\ApiV2Id::get($request),
+            "/model/all"       =>  Controller\ApiV2All::get($request),
+            "/model/last"      =>  Controller\ApiV2Last::get($request),
+            "/model/list"      =>  Controller\ApiV2List::get($request),
+            "/model/count"     =>  Controller\ApiV2Count::get($request),
+            "/model/fields"    =>  Controller\ApiV2Fields::get($request),
+            "/model/filter"    =>  Controller\ApiV2Filter::get($request),
+            "/model/create"    =>  Controller\ApiV2Create::post($request),
+            "/model/update"    =>  Controller\ApiV2Update::put($request),
+            "/model/delete"    =>  Controller\ApiV2Delete::delete($request),
+            "/model/batch"     =>  Controller\ApiV2Batch::post($request),
+            default            =>  http_response_code(404)
+        };
+
+    }catch(CrazyException $exception){
+
+        # Render the public exception response
+        new ExceptionResponse($exception);
+
+    }
 
 }else if($path === "/error" || $path === "/forbidden"){
 
