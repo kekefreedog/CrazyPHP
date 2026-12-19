@@ -16,19 +16,26 @@ namespace Tests\Core;
  * Dependencies
  */
 use CrazyPHP\Library\Time\DateTime as FrameworkDateTime;
+use Nyholm\Psr7\Response as HttpResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Library\File\MessagePack;
 use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Exception\CatchState;
+use CrazyPHP\Library\Html\Cookie;
+use CrazyPHP\Library\State\Page;
 use CrazyPHP\Library\File\Config;
 use CrazyPHP\Library\File\File;
 use CrazyPHP\Library\File\Json;
 use CrazyPHP\Library\File\Yaml;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Core\ApiResponse;
+use CrazyPHP\Core\Controller;
+use Nyholm\Psr7\ServerRequest;
 use CrazyPHP\Core\Response;
 use CrazyPHP\Model\Context;
 use CrazyPHP\Model\Env;
+use Nyholm\Psr7\Stream;
 use ErrorException;
 use DateTimeZone;
 use DateTime;
@@ -792,6 +799,317 @@ class ResponseTest extends TestCase {
 
         # Return independently named cases for useful regression failures
         return $cases;
+
+    }
+
+    /**
+     * Test Controller Context
+     *
+     * Resolve route parameters and conditional request headers.
+     *
+     * @return void
+     */
+    public function testControllerContext():void {
+
+        # Provide a route with a modification timestamp
+        Context::set([
+            "parameters"    =>  [
+                "id"    =>  7
+            ],
+            "headers"       =>  [
+                "if-modified-since"    =>  "Mon, 02 Feb 2026 10:00:00 GMT"
+            ]
+        ], "routes.current");
+
+        # Read the complete parameter map
+        $this->assertSame([
+            "id"    =>  7
+        ], Controller::getParametersUrl());
+
+        # Read a single parameter
+        $this->assertSame(7, Controller::getParametersUrl("id"));
+
+        # Confirm where request headers are read
+        $this->assertSame(Controller::getContext("routes.current.headers"), Controller::getHeadersFromRequest());
+
+        # Read a named header
+        $this->assertSame("Mon, 02 Feb 2026 10:00:00 GMT", Controller::getHeaderFromRequest("if-modified-since"));
+
+        # Treat unversioned content as fresh
+        $this->assertTrue(Controller::clientIsNotUpToDate(null));
+
+        # Avoid transferring older content
+        $this->assertFalse(Controller::clientIsNotUpToDate(new DateTime("2026-02-01 UTC")));
+
+        # Send newer content
+        $this->assertTrue(Controller::clientIsNotUpToDate(new DateTime("2026-02-03 UTC")));
+
+        # Supply alternate parameters for an internal request
+        Env::set([
+            "parameters_url_override"    =>  [
+                "slug"    =>  "current"
+            ]
+        ]);
+
+        # Prefer the overridden parameters
+        $this->assertSame("current", Controller::getParametersUrl("slug"));
+
+        # Keep the original route private to the outer request
+        $this->assertNull(Controller::getParametersUrl("id"));
+
+        # Read all override entries
+        $this->assertSame([
+            "slug"    =>  "current"
+        ], Controller::getParametersUrl());
+
+        # Resolve the selected configuration
+        $this->assertSame("test", Controller::getConfig("Front")["Front"]["lastBuild"]["hash"]);
+
+        # Skip empty configuration selections
+        $this->assertNull(Controller::getConfig());
+
+    }
+
+    /**
+     * Test Request Data
+     *
+     * Keep query values, posted data and file uploads scoped to their HTTP methods.
+     *
+     * @return void
+     */
+    public function testRequestData():void {
+
+        # Preserve PHP's request globals
+        $original = [
+            $_SERVER,
+            $_GET,
+            $_POST,
+            $_FILES
+        ];
+
+        # Simulate several requests in one worker
+        try{
+
+            # Prepare a read request
+            $_SERVER["REQUEST_METHOD"] = "GET";
+
+            # Supply an explicit zero
+            $_GET = [
+                "page"    =>  "0"
+            ];
+
+            # Read the raw query
+            $this->assertSame($_GET, Controller::getHttpRequestData());
+
+            # Simulate a form upload
+            $_SERVER["REQUEST_METHOD"] = "POST";
+
+            # Supply ordinary form data
+            $_POST = [
+                "name"    =>  "Draft"
+            ];
+
+            # Supply the associated upload
+            $_FILES = [
+                "attachment"    =>  [
+                    "name"    =>  "note.txt"
+                ]
+            ];
+
+            # Preserve posted fields alongside the upload
+            $this->assertSame($_POST + $_FILES, Controller::getHttpRequestData());
+
+            # Exercise methods with no body
+            foreach([
+                "HEAD",
+                "OPTIONS",
+                "PUT",
+                "DELETE",
+                "PATCH"
+            ] as $method){
+
+                # Set the verb
+                $_SERVER["REQUEST_METHOD"] = $method;
+
+                # Ignore unrelated form data
+                $_SERVER["CONTENT_TYPE"] = "application/json";
+
+                # Require an empty payload
+                $this->assertSame([], Controller::getHttpRequestData(), $method);
+
+            }
+
+        }finally{
+
+            # Reinstate the surrounding request
+            [$_SERVER, $_GET, $_POST, $_FILES] = $original;
+
+        }
+
+    }
+
+    /**
+     * Test Cookie Lifecycle
+     *
+     * Overlay requested cookies with response changes and expire all values.
+     *
+     * @return void
+     */
+    public function testCookieLifecycle():void {
+
+        # Seed the incoming request
+        $request = (new ServerRequest("GET", "https://example.test/"))->withCookieParams([
+            "language"    =>  "en",
+            "theme"       =>  "dark"
+        ]);
+
+        # Keep a reference to the immutable original response
+        $original = new HttpResponse();
+
+        # Attach the incoming request
+        $cookies = new Cookie($original, $request);
+
+        # Read a request cookie
+        $this->assertSame("en", $cookies->get("language"));
+
+        # Apply an explicit fallback
+        $this->assertSame("light", $cookies->get("unknown", "light"));
+
+        # Replace one value and add a name requiring encoding
+        $cookies
+            ->add("language", "fr")
+            ->add("display mode", "A+B", [
+                "expires"     =>  new DateTime("2027-01-01 UTC"),
+                "max-age"     =>  3600,
+                "path"        =>  "/reports",
+                "domain"      =>  "example.test",
+                "secure"      =>  true,
+                "samesite"    =>  "strict"
+            ])
+        ;
+
+        # Read the updated value immediately
+        $this->assertSame("fr", $cookies->get("language"));
+
+        # Preserve the incoming cookie collection
+        $this->assertSame("en", $request->getCookieParams()["language"]);
+
+        # Keep previous response instances unchanged
+        $this->assertFalse($original->hasHeader("Set-Cookie"));
+
+        # Confirm both headers and all requested flags
+        $this->assertSame([
+            "language=fr; Path=/; HttpOnly",
+            "display%20mode=A%2BB; Expires=Fri, 01 Jan 2027 00:00:00 GMT; Max-Age=3600; Path=/reports; Domain=example.test; Secure; HttpOnly; SameSite=Strict"
+        ], $cookies->getResponse()->getHeader("Set-Cookie"));
+
+        # Expire each distinct cookie once
+        $cookies->deleteAll();
+
+        # Collect only the expiration headers
+        $expired = array_slice($cookies->getResponse()->getHeader("Set-Cookie"), 2);
+
+        # Include the unchanged request cookie
+        $this->assertCount(3, $expired);
+
+        # Check each removal
+        foreach($expired as $header)
+
+            # Require immediate expiration
+            $this->assertStringContainsString("Max-Age=0", $header);
+
+    }
+
+    /**
+     * Test Response Bodies
+     *
+     * Read PSR streams, PHP streams and encoded document bodies.
+     *
+     * @return void
+     */
+    public function testResponseBodies():void {
+
+        # Construct a request-backed response
+        $request = new ServerRequest("GET", "https://example.test/");
+
+        # Set the cache policy and body through the controller
+        $response = Controller::Response($request)
+            ->allowCache("private", 600, true)
+            ->setContentType("application/json")
+            ->setContent([
+                "total"    =>  0
+            ])
+        ;
+
+        # Prepare the PSR response
+        $response->prepare();
+
+        # Preserve the request reference
+        $this->assertSame($request, $response->request);
+
+        # Verify the explicit caching policy
+        $this->assertSame("private, max-age=600, no-transform", $response->response->getHeaderLine("Cache-Control"));
+
+        # Preserve the encoded zero
+        $this->assertSame([
+            "total"    =>  0
+        ], json_decode((string) $response->response->getBody(), true, flags: JSON_THROW_ON_ERROR));
+
+        # Reuse an existing stream
+        $stream = Stream::create("Ready");
+
+        # Keep the stream instance
+        $this->assertSame($stream, $response->setContent($stream)->content);
+
+        # Use a native file resource
+        $handle = fopen($this->_root."/config/Front.json", "rb");
+
+        # Release the stream after reading
+        try{
+
+            # Verify the native stream contents
+            $this->assertSame(file_get_contents($this->_root."/config/Front.json"), (string) $response->setContent($handle)->content);
+
+        }finally{
+
+            # Release the wrapped stream
+            $response->content->close();
+
+        }
+
+        # Reject invalid body objects
+        $this->expectException(CrazyException::class);
+
+        # Avoid accidentally emitting a scalar status as a body
+        $response->setContent(200);
+
+    }
+
+    /**
+     * Test Captured Response
+     *
+     * Stop rendering when an internal request asks for the page state.
+     *
+     * @return void
+     */
+    public function testCapturedResponse():void {
+
+        # Resolve the normal page state
+        $this->assertInstanceOf(Page::class, Controller::State());
+
+        # Resolve a normal API response
+        $this->assertInstanceOf(ApiResponse::class, Controller::ApiResponse());
+
+        # Request interception
+        Env::set([
+            Page::ENV_CATCH_STATE    =>  true
+        ]);
+
+        # Avoid sending a response during state capture
+        $this->expectException(CatchState::class);
+
+        # Build through the controller
+        Controller::Response();
 
     }
 

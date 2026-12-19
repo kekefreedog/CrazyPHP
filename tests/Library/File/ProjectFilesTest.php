@@ -15,6 +15,9 @@ namespace Tests\Library\File;
 /**
  * Dependances
  */
+use CrazyPHP\Model\Extension\Create as InstallExtension;
+use CrazyPHP\Model\Extension\Delete as RemoveExtension;
+use CrazyPHP\Library\Extension\Extension;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\File\Structure;
@@ -36,6 +39,9 @@ class ProjectFilesTest extends TestCase {
     /** @var string $_root Isolated application root */
     private string $_root;
 
+    /** @var array|null $_previousConfig Original application cache */
+    private ?array $_previousConfig = null;
+
     /** Protected Methods
      ******************************************************
      */
@@ -48,6 +54,12 @@ class ProjectFilesTest extends TestCase {
      * @return void
      */
     protected function setUp():void {
+
+        # Preserve the surrounding application cache
+        $this->_previousConfig = $GLOBALS[Config::PREFIX] ?? null;
+
+        # Start with a clean configuration
+        unset($GLOBALS[Config::PREFIX]);
 
         # Prepare a unique application path
         $this->_root = sys_get_temp_dir()."/crazy-files-".bin2hex(random_bytes(6));
@@ -76,6 +88,16 @@ class ProjectFilesTest extends TestCase {
 
         # Release path aliases
         Env::reset();
+
+        # Restore the previous application cache
+        if($this->_previousConfig !== null)
+
+            # Reinstate cached values
+            $GLOBALS[Config::PREFIX] = $this->_previousConfig;
+        else
+
+            # Remove fixture values
+            unset($GLOBALS[Config::PREFIX]);
 
         # Remove the isolated directory
         File::removeWithin(dirname($this->_root), basename($this->_root));
@@ -557,6 +579,488 @@ SH
             ],
             "test"     =>  "phpunit"
         ], Composer::read("scripts"));
+
+    }
+
+    /**
+     * Test Extension Lifecycle
+     *
+     * Install a bundled extension and preserve the edited files on removal.
+     *
+     * @return void
+     */
+    public function testExtensionLifecycle():void {
+
+        # Limit the recording binary to supported systems
+        if(DIRECTORY_SEPARATOR !== "/")
+
+            # Omit the shell fixture
+            $this->markTestSkipped("Requires a POSIX shell");
+
+        # Set up an application with an unrelated extension
+        file_put_contents($this->_root."/config/Extension.json", '{"Extension":{"installed":{"Existing":{"name":"Existing"}}}}');
+
+        # Preserve the application's own dependency
+        file_put_contents($this->_root."/composer.json", '{"require":{"php":"^8.3"}}');
+
+        # Simulate the Composer registry lookup and record update commands
+        file_put_contents($this->_root."/composer", <<<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$0.calls"
+case "$1" in
+    search) echo 'phpunit/phpunit' ;;
+    u) exit 0 ;;
+    *) exit 1 ;;
+esac
+SH
+        );
+
+        # Make the recording executable available
+        chmod($this->_root."/composer", 0700);
+
+        # Keep the original search path
+        $path = getenv("PATH");
+
+        # Use the same input structure as the command wizard
+        $inputs = [
+            "extension"    =>  [
+                [
+                    "name"     =>  "name",
+                    "value"    =>  [
+                        "CrazyTest"
+                    ]
+                ],
+                [
+                    "name"     =>  "symlink",
+                    "value"    =>  false
+                ]
+            ]
+        ];
+
+        # Keep the process environment local to this test
+        try{
+
+            # Allow only the recording command
+            putenv("PATH=".$this->_root);
+
+            # Install the bundled test extension with the real lifecycle
+            (new InstallExtension($inputs))->run();
+
+            # Inspect the project registry
+            $this->assertContains("CrazyTest", Extension::getAllInstalled(true));
+
+            # Require a copy of the bundled script
+            $this->assertFileEquals(
+                dirname(__DIR__, 3)."/resources/Extensions/CrazyTest/script/DryTest.php",
+                $this->_root."/tests/Basic/DryTest.php"
+            );
+
+            # Include the extension dependency
+            $this->assertArrayHasKey("phpunit/phpunit", Composer::get("require"));
+
+            # Simulate a user edit in the generated application
+            file_put_contents($this->_root."/phpunit.xml", "local changes");
+
+            # Prevent an accidental reinstall
+            try{
+
+                # Request the installed extension again
+                (new InstallExtension($inputs))->run();
+
+                # Require a conflict
+                $this->fail("Expected an installed extension conflict");
+
+            }catch(CrazyException $exception){
+
+                # Report the installed extension
+                $this->assertStringContainsString("already installed", $exception->getMessage());
+
+            }
+
+            # Remove the extension
+            (new RemoveExtension($inputs))->run();
+
+            # Keep unrelated extensions registered
+            $this->assertSame([
+                "Existing"
+            ], Extension::getAllInstalled(true));
+
+            # Preserve the application's own PHP requirement
+            $this->assertSame([
+                "php"    =>  "^8.3"
+            ], Composer::get("require"));
+
+            # Remove the copied script
+            $this->assertFileDoesNotExist($this->_root."/tests/Basic/DryTest.php");
+
+            # Find the saved copy of the local edit
+            $backups = glob($this->_root."/.trash/Extension/CrazyTest/phpunit.xml_*");
+
+            # Keep a single backup
+            $this->assertCount(1, $backups);
+
+            # Preserve the user's edit in the backup
+            $this->assertSame("local changes", file_get_contents($backups[0]));
+
+            # Perform only the expected dependency operations
+            $this->assertSame([
+                "search -N phpunit/phpunit",
+                "u",
+                "u"
+            ], file($this->_root."/composer.calls", FILE_IGNORE_NEW_LINES));
+
+        }finally{
+
+            # Restore the search path
+            putenv($path === false ? "PATH" : "PATH=".$path);
+
+        }
+
+    }
+
+    /**
+     * Test Asset Access Without A Selection
+     *
+     * @param string $operation Asset operation
+     * @return void
+     */
+    #[TestWith([
+        "open"
+    ])]
+    #[TestWith([
+        "getPath"
+    ])]
+    #[TestWith([
+        "getMimeType"
+    ])]
+    public function testAssetAccessWithoutSelection(string $operation):void {
+
+        # Start without an active file
+        $asset = new Asset();
+
+        # An empty query should leave the selection empty
+        $this->assertSame([], $asset->get());
+
+        # Require a framework error before any filesystem access
+        $this->expectException(CrazyException::class);
+
+        # Explain the missing selection
+        $this->expectExceptionMessage("Please search media");
+
+        # Try to access the current selection
+        $asset->{$operation}();
+
+    }
+
+    /**
+     * Test Asset Collection
+     *
+     * @return void
+     */
+    public function testAssetCollection():void {
+
+        # Create two documents with distinct contents
+        file_put_contents($this->_root."/draft.txt", "Draft\n");
+
+        # Add the public document
+        file_put_contents($this->_root."/public.txt", "Public\n");
+
+        # Define a group with named entries
+        file_put_contents($this->_root."/config/Asset.yml", "Asset:\n  docs:\n    draft: '@app_root/draft.txt'\n    public: '@app_root/public.txt'\n");
+
+        # Rebuild metadata from the temporary project
+        Asset::registerConfig(true);
+
+        # Select a custom context for document lookups
+        $asset = new Asset();
+
+        # Set the root namespace
+        $asset->setContext("Reports");
+
+        # Append the specific document class
+        $asset->appendContext("App\\Invoice");
+
+        # Use the short class name in the context
+        $this->assertSame("Reports.Collection.Invoice", $asset->getContext());
+
+        # Select a single file by path
+        $asset->get("docs/public");
+
+        # Resolve the current file directly
+        $this->assertSame($this->_root."/public.txt", $asset->getPath());
+
+        # Switch to a collection
+        $asset->get("docs");
+
+        # Read metadata for the named member
+        $this->assertSame("text/plain", $asset->getMimeType("docs.public"));
+
+        # Open the selected document by its qualified name
+        $stream = $asset->open("docs.public");
+
+        # Release the stream even if the contents differ
+        try{
+
+            # Read the public version
+            $this->assertSame("Public\n", stream_get_contents($stream));
+
+        }finally{
+
+            # Close the temporary document
+            fclose($stream);
+
+        }
+
+        # Check both ways of resolving an unknown document
+        foreach([
+            "getPath",
+            "open"
+        ] as $operation){
+
+            # Reject missing entries within a valid collection
+            try{
+
+                # Request an unknown member
+                $asset->{$operation}("docs.unknown");
+
+                # Prevent fallback to the first file
+                $this->fail("An unknown document must be rejected");
+
+            }catch(CrazyException $exception){
+
+                # Report the invalid name separately from an empty selection
+                $this->assertStringContainsString("not found in result", $exception->getMessage());
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Test Invalid Structure Settings
+     *
+     * @param string $root Relative destination
+     * @param string $template Template name
+     * @param string $action Requested operation
+     * @param string $message Expected diagnostic
+     * @return void
+     */
+    #[TestWith([
+        "/absent",
+        "tree.txt",
+        "create",
+        "Root directory"
+    ])]
+    #[TestWith([
+        "",
+        "absent.txt",
+        "create",
+        "doesn't exists"
+    ])]
+    #[TestWith([
+        "",
+        "tree.txt",
+        "unknown",
+        "Action given"
+    ])]
+    #[TestWith([
+        "",
+        "tree.txt",
+        "create",
+        "Template Mime type"
+    ])]
+    public function testInvalidStructureSettings(string $root, string $template, string $action, string $message):void {
+
+        # Supply a readable but unsupported template
+        file_put_contents($this->_root."/tree.txt", "Plain text\n");
+
+        # Require a controlled failure
+        $this->expectException(CrazyException::class);
+
+        # Check which input was rejected
+        $this->expectExceptionMessage($message);
+
+        # Validate settings before generating the project
+        (new Structure($this->_root.$root, $this->_root."/".$template, $action))->run();
+
+    }
+
+    /**
+     * Test Invalid Structure Schemas
+     *
+     * @param string $operation Structure operation
+     * @param string|array $schema Configuration or file alias
+     * @param string $message Expected diagnostic
+     * @return void
+     */
+    #[TestWith([
+        "create",
+        [],
+        "Schema given"
+    ])]
+    #[TestWith([
+        "check",
+        "@app_root/missing.json",
+        "Path of the schema"
+    ])]
+    #[TestWith([
+        "check",
+        "@app_root/notes.txt",
+        "File type of schema"
+    ])]
+    #[TestWith([
+        "create",
+        "@app_root/tree.json",
+        "Schema content"
+    ])]
+    #[TestWith([
+        "check",
+        "@app_root/tree.json",
+        "Schema content"
+    ])]
+    #[TestWith([
+        "remove",
+        "@app_root/tree.json",
+        "Schema content"
+    ])]
+    public function testInvalidStructureSchemas(string $operation, string|array $schema, string $message):void {
+
+        # Provide an unsupported document
+        file_put_contents($this->_root."/notes.txt", "Read me\n");
+
+        # Provide a supported document with the wrong root
+        file_put_contents($this->_root."/tree.json", '{"Other":{}}');
+
+        # Guard all operations against unusable schemas
+        $this->expectException(CrazyException::class);
+
+        # Distinguish invalid inputs from unreadable files
+        $this->expectExceptionMessage($message);
+
+        # Apply the requested operation to the invalid schema
+        Structure::{$operation}($schema);
+
+    }
+
+    /**
+     * Test Missing Configuration
+     *
+     * @param string $operation Configuration operation
+     * @return void
+     */
+    #[TestWith([
+        "set"
+    ])]
+    #[TestWith([
+        "setValue"
+    ])]
+    #[TestWith([
+        "removeValue"
+    ])]
+    #[TestWith([
+        "getLastModified"
+    ])]
+    public function testMissingConfiguration(string $operation):void {
+
+        # Expect an application error for the absent file
+        $this->expectException(CrazyException::class);
+
+        # Report the missing configuration group
+        $this->expectExceptionMessage('No config file found for "Reports"');
+
+        # Access a nested setting with no parent file
+        Config::{$operation}("Reports.format");
+
+    }
+
+    /**
+     * Test Ambiguous Configuration
+     *
+     * @param string $operation Write operation
+     * @return void
+     */
+    #[TestWith([
+        "set"
+    ])]
+    #[TestWith([
+        "setValue"
+    ])]
+    #[TestWith([
+        "removeValue"
+    ])]
+    public function testAmbiguousConfiguration(string $operation):void {
+
+        # Prepare independent files with the same configuration name
+        $json = '{"Reports":{"format":"pdf"}}';
+
+        # Supply a conflicting file in a second supported format
+        $yaml = "Reports:\n  format: csv\n";
+
+        # Register the original file
+        file_put_contents($this->_root."/config/Reports.json", $json);
+
+        # Register the conflicting file
+        file_put_contents($this->_root."/config/Reports.yml", $yaml);
+
+        # Require explicit resolution before any write
+        try{
+
+            # Attempt to change the shared setting
+            Config::{$operation}("Reports.format");
+
+            # Prevent silent selection based on directory order
+            $this->fail("Ambiguous configuration must be rejected");
+
+        }catch(CrazyException $exception){
+
+            # Identify the conflict
+            $this->assertStringContainsString('Conflict of config file with the same name for "Reports"', $exception->getMessage());
+
+        }
+
+        # Preserve the JSON document
+        $this->assertSame($json, file_get_contents($this->_root."/config/Reports.json"));
+
+        # Preserve the YAML document
+        $this->assertSame($yaml, file_get_contents($this->_root."/config/Reports.yml"));
+
+    }
+
+    /**
+     * Test Configuration Key Creation
+     *
+     * @return void
+     */
+    public function testConfigurationKeyCreation():void {
+
+        # Create a configuration with no export settings
+        $path = $this->_root."/config/Reports.json";
+
+        # Start with a single setting
+        file_put_contents($path, '{"Reports":{"draft":true}}');
+
+        # Refuse to create an unknown key
+        Config::setValue("Reports.export.format", "pdf", false);
+
+        # Keep the original file intact
+        $this->assertSame('{"Reports":{"draft":true}}', file_get_contents($path));
+
+        # Allow creation of the missing section
+        Config::setValue("Reports.export.format", "csv");
+
+        # Select both a new and an existing value
+        $this->assertEquals([
+            "Reports"    =>  [
+                "draft"     =>  true,
+                "export"    =>  [
+                    "format"    =>  "csv"
+                ]
+            ]
+        ], Config::get([
+            "Reports.export.format",
+            "Reports.draft"
+        ]));
 
     }
 

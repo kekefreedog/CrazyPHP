@@ -809,6 +809,234 @@ TYPESCRIPT;
 
     }
 
+    /**
+     * Test Command Cancellation
+     *
+     * Decline the second prompt after accepting startup.
+     *
+     * @return void
+     */
+    public function testCommandCancellation():void {
+
+        # Prepare an isolated extension configuration
+        mkdir($this->_root."/config");
+
+        # Enable worker prompts without installing a worker
+        file_put_contents($this->_root."/config/Extension.json", '{"Extension":{"installed":{"CrazyWorkers":{"name":"CrazyWorkers"}}}}');
+
+        # Preserve a generated project setting
+        file_put_contents($this->_root."/.env", "fixture");
+
+        # Check each command that asks for a second confirmation
+        foreach([
+            [
+                "CrazyDocker",
+                "delete"
+            ],
+            [
+                "CrazyCommand",
+                "delete",
+                "trash"
+            ],
+            [
+                "CrazyAsset",
+                "register"
+            ],
+            [
+                "CrazyWebsocket",
+                "run"
+            ],
+            [
+                "CrazyWebsocket",
+                "stop"
+            ],
+            [
+                "CrazyWorkers",
+                "run"
+            ],
+            [
+                "CrazyWorkers",
+                "stop"
+            ]
+        ] as $command){
+
+            # Extract the executable
+            $entry = array_shift($command);
+
+            # Accept startup and decline the operation
+            [$status, $output, $error] = $this->_run($entry, $command, "yes\nno\n");
+
+            # Require a normal exit
+            $this->assertSame(0, $status, $output.$error);
+
+            # Verify explicit cancellation
+            $this->assertStringContainsString("Action canceled", $output, $entry.$error);
+
+            # Avoid reporting a completed operation
+            $this->assertStringNotContainsString("with success", $output);
+
+        }
+
+        # Keep the application settings intact
+        $this->assertSame("fixture", file_get_contents($this->_root."/.env"));
+
+        # Avoid starting or stopping a Docker service
+        $this->assertFileDoesNotExist($this->_root."/calls");
+
+    }
+
+    /**
+     * Test Trash Cleanup
+     *
+     * Remove only files in the disposable application's trash.
+     *
+     * @return void
+     */
+    public function testTrashCleanup():void {
+
+        # Prepare an application trash entry
+        mkdir($this->_root."/.trash");
+
+        # Save a discarded file
+        file_put_contents($this->_root."/.trash/discard.txt", "old");
+
+        # Save a neighboring file
+        file_put_contents($this->_root."/keep.txt", "keep");
+
+        # Run the confirmed command
+        [$status, $output, $error] = $this->_run("CrazyCommand", [
+            "delete",
+            "trash",
+            "--yes"
+        ]);
+
+        # Verify the command succeeded
+        $this->assertSame(0, $status, $output.$error);
+
+        # Remove the discarded file
+        $this->assertFileDoesNotExist($this->_root."/.trash/discard.txt", $output);
+
+        # Retain the active file
+        $this->assertSame("keep", file_get_contents($this->_root."/keep.txt"));
+
+    }
+
+    /**
+     * Test Missing Worker
+     *
+     * Report both unavailable worker actions without invoking application code.
+     *
+     * @return void
+     */
+    public function testMissingWorker():void {
+
+        # Prepare an empty extension registry
+        mkdir($this->_root."/config");
+
+        # Supply an application without workers
+        file_put_contents($this->_root."/config/Extension.json", '{"Extension":{"installed":[]}}');
+
+        # Exercise both actions
+        foreach([
+            "run",
+            "stop"
+        ] as $action){
+
+            # Invoke the requested worker action
+            [$status, $output, $error] = $this->_run("CrazyWorkers", [
+                $action,
+                "--yes"
+            ]);
+
+            # Report the missing extension without failing startup
+            $this->assertSame(0, $status, $output.$error);
+
+            # Explain the missing extension
+            $this->assertStringContainsString("not installed", $output);
+
+        }
+
+    }
+
+    /**
+     * Test Docker Removal
+     *
+     * Only generated files should disappear when stopping the project.
+     *
+     * @return void
+     */
+    public function testDockerRemoval():void {
+
+        # Identify this application as a CrazyPHP Docker environment
+        mkdir($this->_root."/config");
+
+        # Mark the generated configuration
+        file_put_contents($this->_root."/config/Docker.yml", "Docker: {}\n");
+
+        # Add a Compose file for the simulated Docker client
+        file_put_contents($this->_root."/docker-compose.yml", "services: {}\n");
+
+        # Preserve the application's environment settings across removal
+        file_put_contents($this->_root."/.env", "APP_ENV=test\n");
+
+        # Confirm deletion in the disposable project
+        [$status, $output, $error] = $this->_run("CrazyDocker", [
+            "delete",
+            "--yes"
+        ]);
+
+        # Require a successful exit
+        $this->assertSame(0, $status, $output.$error);
+
+        # Stop the project without deleting volumes
+        $this->assertSame([
+            [
+                "compose",
+                "down"
+            ]
+        ], $this->_calls());
+
+        # Remove the generated Compose file
+        $this->assertFileDoesNotExist($this->_root."/docker-compose.yml");
+
+        # Clear the installation marker
+        $this->assertFileDoesNotExist($this->_root."/config/Docker.yml");
+
+        # Retain local environment settings
+        $this->assertSame("APP_ENV=test\n", file_get_contents($this->_root."/.env"));
+
+    }
+
+    /**
+     * Test Docker Removal Without A Project
+     *
+     * @return void
+     */
+    public function testDockerRemovalWithoutProjectMarker():void {
+
+        # Supply a Compose file that does not belong to CrazyPHP
+        file_put_contents($this->_root."/docker-compose.yml", "services: {}\n");
+
+        # Try to remove it with automatic confirmation
+        [$status, $output, $error] = $this->_run("CrazyDocker", [
+            "delete",
+            "--yes"
+        ]);
+
+        # Require the CLI to reject the operation
+        $this->assertNotSame(0, $status, $output.$error);
+
+        # Explain the missing marker
+        $this->assertStringContainsString("No config/Docker.yml found", $output.$error);
+
+        # Leave the unrelated Compose configuration intact
+        $this->assertSame("services: {}\n", file_get_contents($this->_root."/docker-compose.yml"));
+
+        # Never invoke the Docker client
+        $this->assertFileDoesNotExist($this->_root."/calls");
+
+    }
+
     /** Private Methods
      ******************************************************
      */
