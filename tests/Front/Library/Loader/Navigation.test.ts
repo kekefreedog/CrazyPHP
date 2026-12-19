@@ -17,9 +17,12 @@ import Crazyrequest from "../../../../src/Front/Library/Crazyrequest";
 import Partial from "../../../../src/Front/Library/Loader/Partial";
 import Crazypage from "../../../../src/Front/Library/Crazypage";
 import Crazyurl from "../../../../src/Front/Library/Crazyurl";
+import Events from "../../../../src/Front/Library/Loader/Events";
 import Page from "../../../../src/Front/Library/Loader/Page";
 import {afterEach, beforeEach, it, mock} from "node:test";
 import State from "../../../../src/Front/Library/State";
+import Hash from "../../../../src/Front/Library/Utility/Hash";
+import Root from "../../../../src/Front/Library/Dom/Root";
 import localforage from "localforage";
 import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
@@ -689,7 +692,7 @@ it("refreshes page state with the current query and looks up mounted partials", 
     window.history.replaceState({}, "", "/reports?search=blue&limit=2");
 
     // Prepare two independent instances of the same partial
-    const partials = [{id: 11, name: "row"}, {id: 12, name: "row"}];
+    const partials = [{id: 0, name: "header"}, {id: 11, name: "row"}, {id: 12, name: "row"}];
 
     // Provide server-rendered state for the first visit
     const page = new searchPage({name: "Reports", state: {count: 1}, status: {}, partials} as LoaderPageOptions);
@@ -705,6 +708,18 @@ it("refreshes page state with the current query and looks up mounted partials", 
 
     // Resolve the first registered row by name
     assert.equal(page.getPartial("row")?.id, 11);
+
+    // Look up the last occurrence without changing the order
+    assert.equal(page.getPartial("row", true)?.id, 12);
+
+    // Preserve the first occurrence
+    assert.equal(page.getPartial("row")?.id, 11);
+
+    // Preserve the original list
+    assert.deepEqual(partials.map(item => item.id), [0, 11, 12]);
+
+    // Resolve a zero-based identifier
+    assert.equal(page.getPartialById(0)?.name, "header");
 
     // Resolve the other row by ID
     assert.equal(page.getPartialById(12)?.name, "row");
@@ -822,11 +837,17 @@ for(const status of [200, 304]){
         // Only previously cached routes should trigger revalidation
         assert.equal(request.headers.get("If-Modified-Since"), status === 304 ? "Thu, 01 Jan 2026 00:00:00 GMT" : null);
 
+        // Resolve the page identifier on the registered subclass
+        assert.equal(reportsPage.getClassName(), "Reports");
+
         // Resolve both client actions from the router data
         assert.deepEqual(Object.keys(register.routerAction), ["Start", "Reports"]);
 
         // Persist the route collection after the response
         assert.deepEqual(storage.get("app"), routes);
+
+        // Resolve the most recently mounted instance
+        assert.ok(register.getCurrent() instanceof reportsPage);
 
         // Render the second page in the existing application root
         assert.equal(document.getElementById("crazy-root")?.textContent, "Reports");
@@ -1344,3 +1365,258 @@ for(const failed of [false, true]){
     });
 
 }
+
+// Runs waits and alerts in order and stops after redirection
+it("runs waits and alerts in order and stops after redirection", async(context) => {
+
+    // Observe the requested delay
+    const delay = context.mock.method(globalThis, "setTimeout", (resolve:() => void) => queueMicrotask(resolve));
+
+    // Record notifications
+    const success = mock.fn();
+
+    // Provide an isolated notification handler
+    Object.assign(window.Crazyobject, {alert: {success}});
+
+    // Observe browser navigation
+    const open = mock.method(window, "open", () => null);
+
+    // Apply the response events
+    new Events({_events: [
+        {type: "wait", second: 2},
+        {type: "alert", message: "Ready", messageType: "success"},
+        {type: "redirect", url: "/done", target: "_blank"},
+        {type: "alert", message: "Unexpected", messageType: "success"}
+    ]});
+
+    // Let the asynchronous event chain settle
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Use the actual duration in milliseconds
+    assert.equal(delay.mock.calls[0].arguments[1], 2000);
+
+    // Stop after redirection
+    assert.equal(success.mock.callCount(), 1);
+
+    // Retain the message and level
+    assert.deepEqual(success.mock.calls[0].arguments, [{type: "success", detail: "Ready"}]);
+
+    // Resolve the relative destination
+    assert.deepEqual(open.mock.calls[0].arguments, ["https://toolkit.test/done", "_blank"]);
+
+});
+
+// Uses the refreshed build hash in watch mode
+it("uses the refreshed build hash in watch mode", async() => {
+
+    // Track the current build
+    let hash = "old";
+
+    // Install a watch-mode hash provider
+    Object.assign(window.Crazyobject.hash, {isWatch: () => true, get: () => hash, setFromRequest: async() => {
+
+        // Publish the refreshed value
+        hash = "latest";
+
+    }});
+
+    // Start loading the new page
+    const result = Pageregister.loadAction("Detail");
+
+    // Wait for hash resolution
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Find the requested bundle
+    const script = document.querySelector<HTMLScriptElement>("#script-Detail")!;
+
+    // Check the URL
+    assert.equal(script.src, "https://toolkit.test/dist/page/app/Detail.latest.js");
+
+    // Signal success
+    script.dispatchEvent(new window.Event("load"));
+
+    // Complete the action
+    assert.deepEqual(await result, {status: true});
+
+});
+
+// Loads standalone actions and rejects a missing script
+it("loads standalone actions and rejects a missing script", async() => {
+
+    // Supply the application hash
+    Object.assign(window.Crazyobject, {getHash: () => "rev"});
+
+    // Request a page script
+    const ready = Crazypage.loadAction("Search", false);
+
+    // Find the script
+    const script = document.querySelector<HTMLScriptElement>("script")!;
+
+    // Check the bundle URL
+    assert.equal(script.src, "https://toolkit.test/dist/page/app/Search.rev.js");
+
+    // Preserve execution order
+    assert.equal(script.async, false);
+
+    // Finish loading
+    script.dispatchEvent(new window.Event("load"));
+
+    // Check success
+    assert.deepEqual(await ready, {status: true});
+
+    // Start a failing load
+    const missing = Crazypage.loadAction("Missing");
+
+    // Report the error
+    document.querySelectorAll("script")[1].dispatchEvent(new window.Event("error"));
+
+    // Expose the failed URL
+    await assert.rejects(missing, {status: false, message: "Failed to load the script /dist/page/app/Missing.rev.js"});
+
+});
+
+// Resolves a named reload with route arguments
+it("resolves a named reload with route arguments", async() => {
+
+    // Respond with a same-document target
+    const send = mock.method(globalThis, "fetch", async() => Response.json({results: [{name: "Report", path: "#detail"}]}));
+
+    // Create the current page
+    const page = new searchPage();
+
+    // Resolve a named page
+    page.redirectByName("Report", {arguments: {id: 42}, mimetype: "json"}, true);
+
+    // Wait for the route lookup
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Read the lookup address
+    const url = new URL((send.mock.calls[0].arguments[0] as Request).url);
+
+    // Verify the router endpoint
+    assert.equal(url.pathname, "/api/v2/Router/filter");
+
+    // Preserve the identifier
+    assert.equal(url.searchParams.get("options[arguments][id]"), "42");
+
+    // Navigate to the returned path
+    assert.equal(window.location.hash, "#detail");
+
+    // Accept an absolute redirect
+    page.redirectTo("https://toolkit.test/#next", true);
+
+    // Apply the new fragment
+    assert.equal(window.location.hash, "#next");
+
+});
+
+// Refreshes the build hash from an internal response and ignores opted-out responses
+it("refreshes the build hash from an internal response and ignores opted-out responses", async() => {
+
+    // Create a build history
+    const hash = new Hash("previous");
+
+    // Provide the hash store
+    Object.assign(window.Crazyobject, {hash});
+
+    // Prepare a fresh build response
+    const send = mock.method(globalThis, "fetch", async() => Response.json({count: 2}, {headers: {"Crazy-Hash": "fresh"}}));
+
+    // Fetch the current hash
+    assert.deepEqual(await hash.setFromRequest(), {count: 2});
+
+    // Check the default endpoint
+    assert.equal(new URL((send.mock.calls[0].arguments[0] as Request).url).pathname, "/api/v2/Router/count");
+
+    // Verify the updated value
+    assert.equal(hash.get(false), "fresh");
+
+    // Read previous hashes
+    assert.deepEqual(hash.getAllFromHistory(), ["previous"]);
+
+    // Change the active build
+    hash.set("newer");
+
+    // Ignore an old response
+    await new Crazyrequest("/report", {from: "internal", ignoreHash: true}).fetch();
+
+    // Keep the new hash
+    assert.equal(hash.get(false), "newer");
+
+});
+
+// Reports themed elements and restores the default page color
+it("reports themed elements and restores the default page color", async(context) => {
+
+    // Preserve the previous browser type
+    const previous = globalThis.HTMLElement;
+
+    // Use the document's native element class
+    globalThis.HTMLElement = window.HTMLElement;
+
+    // Restore the test environment
+    context.after(() => globalThis.HTMLElement = previous);
+
+    // Provide a light browser theme
+    Object.assign(window, {matchMedia: () => ({matches: false, addEventListener: mock.fn()})});
+
+    // Check the mounted root
+    assert.equal(Root.checkEl(), true);
+
+    // Remember the application color
+    document.body.dataset.defaultColor = "#123456";
+
+    // Supply a page-specific override
+    State.set().page("Report", {_ui: {materialDynamicColors: {source: "#009688"}}});
+
+    // Apply the override
+    const result = await Page.applyColorSchema({name: "Report", status: {}});
+
+    // Check the reported status
+    assert.equal(result.status?.hasColorApplied, true);
+
+    // Verify the new color
+    assert.equal(document.body.dataset.crazyColor, "#009688");
+
+    // Switch to a page without overrides
+    await Page.applyColorSchema({name: "Home", status: {}});
+
+    // Restore the default source
+    assert.equal(document.body.dataset.crazyColor, "#123456");
+
+    // Remove the root
+    Root.getEl().remove();
+
+    // Check the missing root
+    assert.equal(Root.checkEl(), false);
+
+    // Report the missing wrapper
+    assert.throws(() => Root.getEl(), /crazy-root/);
+
+});
+
+// Uploads form data and keeps the browser-generated boundary
+it("uploads form data and keeps the browser-generated boundary", async() => {
+
+    // Prepare a native form
+    const data = new FormData();
+
+    // Include a zero value
+    data.set("count", "0");
+
+    // Capture the request
+    const send = mock.method(globalThis, "fetch", async() => new Response(null, {status: 204}));
+
+    // Submit the form
+    await new Crazyrequest("/items", {method: "put", from: "internal"}).fetch(data);
+
+    // Get the native request
+    const request = send.mock.calls[0].arguments[0] as Request;
+
+    // Require a generated boundary
+    assert.match(request.headers.get("content-type")!, /multipart.*boundary=/);
+
+    // Read back the serialized value
+    assert.equal((await request.formData()).get("count"), "0");
+
+});
