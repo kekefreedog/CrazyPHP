@@ -722,6 +722,29 @@ final class OwaspHttpTest extends TestCase {
     }
 
     /**
+     * Test Missing Multipart Boundary
+     *
+     * Reject a malformed upload through the public controller on both PHP parsers.
+     *
+     * @return void
+     */
+    public function testMissingMultipartBoundary():void {
+
+        # Send a multipart request without the required boundary
+        $response = $this->_request("/payload", "application/json", "PUT", "invalid", "multipart/form-data");
+
+        # Return a client error for an invalid body
+        self::assertSame(400, $response["status"]);
+
+        # Preserve the JSON error contract
+        $payload = json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR);
+
+        # Keep the error code consistent with the HTTP status
+        self::assertSame(400, $payload["errors"][0]["code"]);
+
+    }
+
+    /**
      * Rendered Page State
      *
      * Check direct delivery and one-time retrieval using the page cookie.
