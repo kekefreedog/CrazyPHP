@@ -582,7 +582,14 @@ class Cache extends Psr16Adapter {
         # Check if mongodb driver
         if($driver == "Mongodb"){
 
-            # Get cache config
+            # Load connection settings when the driver was selected explicitly
+            $mongodbConfig ??= Config::getValue("Database.collection.mongodb");
+
+            # Reject incomplete settings before constructing the client
+            if(!isset($mongodbConfig["host"], $mongodbConfig["port"], $mongodbConfig["users"][0]["login"], $mongodbConfig["users"][0]["password"]))
+
+                # Explain which configuration is required
+                throw new CrazyException("Incomplete MongoDB cache configuration.", 500);
 
             # Set Mongodb config
             $result["options"] = [

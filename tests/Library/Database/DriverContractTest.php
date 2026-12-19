@@ -15,6 +15,7 @@ namespace Tests\Library\Database;
 /**
  * Dependances
  */
+use CrazyPHP\Library\Database\Singleton\PostgresqlConnection;
 use CrazyPHP\Library\Database\Singleton\MongodbConnection;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -23,6 +24,9 @@ use CrazyPHP\Library\Database\Driver\Mariadb;
 use CrazyPHP\Library\Database\Driver\Mysql;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
+use Tests\Library\Database\Fixtures\MongoBootstrap;
+use CrazyPHP\Library\File\Docker\Bootstrap;
+use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\File\Config;
 use CrazyPHP\Driver\Model\Mongo;
 use CrazyPHP\Library\File\File;
@@ -498,6 +502,15 @@ class DriverContractTest extends TestCase {
         # Detect a missing collection
         $this->assertFalse($driver->hasCollection("Task", "demo"));
 
+        # Check the default database
+        $this->assertTrue($driver->hasCollection("cache"));
+
+        # Accept the database instance directly
+        $this->assertTrue($driver->hasCollection("cache", $database));
+
+        # Ignore unnamed collections
+        $this->assertFalse($driver->hasCollection());
+
         # Set the data for insertion
         $document = [
             "title"    =>  "Review"
@@ -760,6 +773,9 @@ Database:
       host: 127.0.0.1
       port: 27017
       database: [demo]
+      root:
+        login: admin
+        password: fixture
       users:
         - login: reader
           password: fixture
@@ -931,6 +947,333 @@ YAML);
 
         # Request an isolated account
         $driver->createUser("reader", "example", "demo");
+
+    }
+
+    /**
+     * Mongo Field Lists
+     *
+     * Project an array of fields without requiring a previous string selection.
+     *
+     * @return void
+     */
+    public function testMongoFieldLists():void {
+
+        # Record the database request
+        $driver = $this->createMock(Mangodb::class);
+
+        # Return a document with an internal attribute
+        $driver->expects($this->once())->method("find")->willReturn([
+
+            (object) [
+
+                "title"     =>  "Review",
+
+                "status"    =>  "Open",
+
+                "notes"     =>  "Internal"
+
+            ]
+
+        ]);
+
+        # Configure a shared model query
+        $rows = $this->_mongo($driver)
+
+            ->setAttributesAsValues()
+
+            ->createTable()
+
+            ->createCollection()
+
+            ->parseGroup(null, [
+
+                "fields"    =>  [
+
+                    "title",
+
+                    "title"
+
+                ]
+
+            ])
+
+            ->parseSql("", [
+
+                "fields"    =>  "status"
+
+            ])
+
+            ->forceSummary(false)
+
+            ->run()
+
+        ;
+
+        # Check the projected fields
+        $this->assertSame([
+
+            "title"     =>  "Review",
+
+            "status"    =>  "Open"
+
+        ], (array) $rows[0]);
+
+    }
+
+    /**
+     * Missing Mongo Database
+     *
+     * Reject an empty list of databases before opening a client.
+     *
+     * @return void
+     */
+    public function testMissingMongoDatabase():void {
+
+        # Clear configured database names
+        file_put_contents($this->_root."/config/Database.json", '{"Database":{"collection":{"mongodb":{"database":[]}}}}');
+
+        # Require a configuration error
+        $this->expectException(CrazyException::class);
+
+        # Explain the missing setting
+        $this->expectExceptionMessage("No mongodb database defined");
+
+        # Initialize the model
+        new Mongo(collection: "Task");
+
+    }
+
+    /**
+     * Mongo Cache Options
+     *
+     * Resolve the same MongoDB options for implicit and explicit drivers.
+     *
+     * @return void
+     */
+    public function testMongoCacheOptions():void {
+
+        # Write the client settings
+        file_put_contents($this->_root."/config/Database.json", '{"Database":{"collection":{"mongodb":{"host":"cache.test","port":27018,"users":[{"login":"reader","password":"fixture"}]}}}}');
+
+        # Enable automatic selection
+        Env::set([
+
+            "cache_driver"    =>  "",
+
+            "phpunit_test"    =>  false
+
+        ]);
+
+        # Inspect options without connecting
+        $reader = (new ReflectionClass(Cache::class))->newInstanceWithoutConstructor();
+
+        # Resolve the default driver
+        $default = $reader->getConfiguration();
+
+        # Choose the configured server
+        $this->assertSame("Mongodb", $default["driver"]);
+
+        # Use its hostname
+        $this->assertSame("cache.test", $default["options"]["host"]);
+
+        # Use its custom port
+        $this->assertSame(27018, $default["options"]["port"]);
+
+        # Use the configured account
+        $this->assertSame("reader", $default["options"]["username"]);
+
+        # Require consistent explicit options
+        $this->assertSame($default, $reader->getConfiguration("Mongodb"));
+
+    }
+
+    /**
+     * Mongo Provisioning
+     *
+     * Create the cache and reader account with the administrator client.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMongoProvisioning():void {
+
+        # Prepare the driver doubles
+        $driver = $this->_mongoClient();
+
+        # Provision the database
+        Mangodb::setup();
+
+        # Select the administrator
+        $driver->newClient("root");
+
+        # Verify the application account
+        $this->assertSame("reader", $driver->client->demo->commands[0]["createUser"]);
+
+        # Check the cache
+        $this->assertTrue($driver->hasCollection("cache"));
+
+        # Reject an unnamed account
+        $this->expectExceptionMessage("User parameter is empty");
+
+        # Attempt an invalid command
+        $driver->createUser();
+
+    }
+
+    /**
+     * Mongo Bootstrap
+     *
+     * Provision a container twice and keep credentials out of failures.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMongoBootstrap():void {
+
+        # Avoid replacing native classes
+        if(extension_loaded("mongodb"))
+
+            # Restrict this fixture to PHP without MongoDB
+            $this->markTestSkipped("The recording manager requires PHP without ext-mongodb.");
+
+        # Register the recording manager
+        require __DIR__."/fixtures/MongoBootstrap.php";
+
+        # Create the runtime directory
+        mkdir($this->_root."/docker/config", 0700, true);
+
+        # Write a managed service
+        file_put_contents($this->_root."/config/Database.yml", <<<'YAML'
+        Database:
+          collection:
+            mongodb:
+              docker:
+                service:
+                  name: mongo
+              database: [demo]
+              root:
+                password: fixture
+              users:
+                - login: editor
+                  password: fixture
+        YAML);
+
+        # Check the two successful runs
+        $this->expectOutputString(str_repeat("Database prepared: mongodb".PHP_EOL, 2));
+
+        # Run the initial setup
+        Bootstrap::run();
+
+        # Check the initial operations
+        $this->assertSame([
+
+            "listCollections",
+
+            "create",
+
+            "usersInfo",
+
+            "createUser"
+
+        ], array_map("array_key_first", array_column(MongoBootstrap::$calls, 1)));
+
+        # Verify the requested collection
+        $this->assertSame("_crazyphp", MongoBootstrap::$calls[1][1]["create"]);
+
+        # Verify the role scope
+        $this->assertSame([
+
+            "role"    =>  "readWrite",
+
+            "db"      =>  "demo"
+
+        ], MongoBootstrap::$calls[3][1]["roles"][0]);
+
+        # Simulate existing resources
+        MongoBootstrap::$ready = true;
+
+        # Repeat preparation
+        Bootstrap::run();
+
+        # Allow only two lookup commands
+        $this->assertCount(6, MongoBootstrap::$calls);
+
+        # Simulate a connection failure
+        MongoBootstrap::$fail = true;
+
+        try{
+
+            # Attempt provisioning
+            Bootstrap::run();
+
+            # Require an exception
+            $this->fail("Expected a provisioning error.");
+
+        }catch(\RuntimeException $exception){
+
+            # Check the public diagnostic
+            $this->assertStringContainsString("code 42", $exception->getMessage());
+
+            # Hide the connection string
+            $this->assertStringNotContainsString("fixture", $exception->getMessage());
+
+        }
+
+    }
+
+    /**
+     * Incomplete Mongo Cache
+     *
+     * Reject missing credentials before creating a cache client.
+     *
+     * @return void
+     */
+    public function testIncompleteMongoCache():void {
+
+        # Allow explicit driver selection
+        Env::set([
+
+            "cache_driver"    =>  "",
+
+            "phpunit_test"    =>  false
+
+        ]);
+
+        # Inspect only the client options
+        $reader = (new ReflectionClass(Cache::class))->newInstanceWithoutConstructor();
+
+        # Require an actionable message
+        $this->expectExceptionMessage("Incomplete MongoDB cache configuration");
+
+        # Resolve the incomplete fixture
+        $reader->getConfiguration("Mongodb");
+
+    }
+
+    /**
+     * Missing Postgresql User
+     *
+     * Reject an unknown named account before opening a database session.
+     *
+     * @return void
+     */
+    public function testMissingPostgresqlUser():void {
+
+        # Declare a database without users
+        file_put_contents($this->_root."/config/Database.json", '{"Database":{"collection":{"postgresql":{"database":["demo"],"users":[]}}}}');
+
+        # Require a configuration error
+        $this->expectExceptionMessage("Unknown PostgreSQL user");
+
+        # Resolve the unknown account
+        PostgresqlConnection::connect([
+
+            "user"    =>  "unknown"
+
+        ]);
 
     }
 
