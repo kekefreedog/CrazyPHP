@@ -752,4 +752,75 @@ class ArraysTest extends TestCase{
 
     }
 
+    /**
+     * Test Nested Request Transformations
+     *
+     * @return void
+     */
+    public function testNestedRequestTransformations():void {
+
+        # Prepare mixed request data
+        $data = [
+            "old_group"    =>  [
+                "key"        =>  "old label",
+                "values"     =>  [
+                    "0",
+                    "-17",
+                    "12.5",
+                    "text"
+                ],
+                "enabled"    =>  false
+            ]
+        ];
+
+        # Update keys and values in a copy
+        $renamed = Arrays::replace("old", "new", $data, true);
+
+        # Keep the original value untouched
+        $this->assertSame("old label", $data["old_group"]["key"]);
+
+        # Rename nested content
+        $this->assertSame("new label", $renamed["new_group"]["key"]);
+
+        # Preserve non-string values
+        $this->assertFalse($renamed["new_group"]["enabled"]);
+
+        # Replace text in place without changing keys
+        Arrays::stringReplaceRecursively("old", "updated", $data);
+
+        # Update the intended value
+        $this->assertSame("updated label", $data["old_group"]["key"]);
+
+        # Normalize only integer values
+        $this->assertSame([
+            0,
+            -17,
+            "12.5",
+            "text"
+        ], Arrays::convertStringsToIntegers($data)["old_group"]["values"]);
+
+        # Remove fields across the original and updated groups
+        $rows = $data + $renamed;
+
+        # Omit an individual field
+        Arrays::removeColumn($rows, "enabled");
+
+        # Omit a list of fields
+        Arrays::removeColumn($rows, [
+            "values",
+            "absent"
+        ]);
+
+        # Retain only the requested labels
+        $this->assertSame([
+            "old_group"    =>  [
+                "key"    =>  "updated label"
+            ],
+            "new_group"    =>  [
+                "key"    =>  "new label"
+            ]
+        ], $rows);
+
+    }
+
 }

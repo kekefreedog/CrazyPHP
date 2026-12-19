@@ -395,4 +395,62 @@ class StorageTest extends TestCase {
 
     }
 
+    /**
+     * Test Temporary Request Files
+     *
+     * @return void
+     */
+    public function testTemporaryRequestFiles():void {
+
+        # Prepare a temporary local source without contacting a remote service
+        $path = $this->_root."/report.json";
+
+        # Supply representative content
+        file_put_contents($path, '{"report":"ready"}');
+
+        # Collect read errors explicitly
+        $errors = [];
+
+        # Copy the local URL through the download helper
+        $copy = File::downloadToTmp("file://".$path, "report", $errors);
+
+        # Always release the temporary download
+        try{
+
+            # Verify successful transfer
+            $this->assertSame([], $errors);
+
+            # Preserve the input bytes
+            $this->assertSame(file_get_contents($path), file_get_contents($copy));
+
+            # Resolve the known extension
+            $this->assertSame("application/json", File::getMimeByFileExtension($path));
+
+            # Recognize simple text in memory
+            $this->assertSame("text/plain", File::getMimeFromBuffer("Plain text\n"));
+
+            # Supply an existing file with an unsupported extension
+            touch($this->_root."/report.absent");
+
+            # Allow optional extension lookup
+            $this->assertFalse(File::getMimeByFileExtension($this->_root."/report.absent", false));
+
+            # Reject unsupported content in strict mode
+            $this->expectException(CrazyException::class);
+
+            # Identify the unsupported media type
+            $this->expectExceptionCode(415);
+
+            # Enforce the extension check
+            File::getMimeByFileExtension($this->_root."/report.absent");
+
+        }finally{
+
+            # Remove the temporary transfer
+            unlink($copy);
+
+        }
+
+    }
+
 }
