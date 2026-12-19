@@ -1,0 +1,48 @@
+{
+    "Model": [
+        {
+            "name": "Router",
+            "driver": {
+                "name": "Config",
+                "arguments": {
+                    "name": "Router",
+                    "root": "Router.app"
+                }
+            },
+            "attributes": [
+                {
+                    "name": "name",
+                    "type": "VARCHAR",
+                    "required": true,
+                    "label": "Name"
+                },
+                {
+                    "name": "path",
+                    "type": "VARCHAR",
+                    "required": false,
+                    "label": "Path"
+                }
+            ]
+        },
+        {
+            "name": "Note",
+            "driver": {
+                "name": "RequestLog",
+                "arguments": {
+                    "name": "Router",
+                    "root": "Router.app"
+                }
+            },
+            "attributes": [
+                {
+                    "name": "name",
+                    "type": "VARCHAR"
+                }
+            ]
+        },
+        {
+            "name": "Private",
+            "api": false
+        }
+    ]
+}
