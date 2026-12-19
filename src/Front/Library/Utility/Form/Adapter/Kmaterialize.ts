@@ -620,11 +620,11 @@ export default class Kmaterialize implements CrazyFormAdapter {
                     // Synchronize and observe the input state
                     this._observeState(input, () => {
 
-                        // Check whether interaction is blocked
-                        if(input.disabled || input.readOnly)
+                        // A closed calendar has no mounted components to hide
+                        if((input.disabled || input.readOnly) && widget.picker?.visible)
 
-                            // Hide the date picker
-                            widget.picker?.hide();
+                            // Close the open calendar when the editor locks
+                            widget.picker.hide();
 
                     });
 

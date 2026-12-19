@@ -13,7 +13,7 @@
  */
 import type KmaterializeType from "../../../../src/Front/Library/Utility/Form/Adapter/Kmaterialize";
 import type FormType from "../../../../src/Front/Library/Utility/Form";
-import {after, before, describe, it, type TestContext} from "node:test";
+import {after, before, beforeEach, describe, it, type TestContext} from "node:test";
 import type TomSelect from "tom-select";
 import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
@@ -1127,6 +1127,59 @@ describe("Field values and filters", () => {
     // Keep literal query parameters intact for local controls
     const helpers = {processQueryParams: (query:Record<string, string>) => query};
 
+    // Exercise date range restoration, filtering and ordinary form submission
+    it("round-trips bounded date ranges and rejects incomplete filters", async() => {
+
+        // Import the date widget after installing the browser environment
+        const DateType = (await import("../../../../src/Front/Library/Utility/Form/Date")).default;
+
+        // Isolate this calendar from other editors
+        const form = document.createElement("form");
+
+        // Use the range syntax produced by the server
+        form.innerHTML = '<input name="period[]" multiple data-date-picker="airdatepicker" data-date-lang="fr-FR" min="2026-01-01" max="2026-12-31" value="2026-05-01 - 2026-05-08">';
+
+        // Locate the date input
+        const input = form.querySelector("input")!;
+
+        // Create the handler
+        const field = new DateType();
+
+        // Initialize both dates silently
+        await field.init(input, form, helpers);
+
+        // Submit a complete range as a single interval
+        assert.deepEqual(field.getMultiple(input), [["period", "[2026-05-01:2026-05-08]"]]);
+
+        // Read a complete filter
+        assert.deepEqual(field.filterGetMultiple(input, form), [["period", "[2026-05-01:2026-05-08]"]]);
+
+        // Simulate selecting just the start of the range
+        input.value = "2026-06-02";
+
+        // Keep the single value available for ordinary submission
+        assert.deepEqual(field.getMultiple(input), [["period[]", "2026-06-02"]]);
+
+        // Wait for the second date before applying a filter
+        assert.equal(field.filterGetMultiple(input, form), null);
+
+        // Restore a saved range
+        field.filterSet(input, "[2026-06-02:2026-06-10]", "19", form);
+
+        // Format the display value
+        assert.equal(input.value, "2026-06-02 - 2026-06-10");
+
+        // Carry the shared record identifier onto the form
+        assert.equal(form.getAttribute("value_id"), "19");
+
+        // Switch to a single native control
+        form.innerHTML = '<input name="start" type="date" value="2026-06-02">';
+
+        // Check that the ordinary field keeps its original name and value
+        assert.deepEqual(field.filterGetMultiple(form.querySelector("input")!, form), [["start", "2026-06-02"]]);
+
+    });
+
     // Test the same submission and filter methods used by dynamic forms
     it("preserves values, identifiers and comparison operators on scalar controls", async() => {
 
@@ -1435,7 +1488,7 @@ describe("Field values and filters", () => {
     });
 
     // Mount the enhanced input in an attached form
-    it("initializes the upload widget with the configured file limits", {timeout: 5000}, async(context) => {
+    it("preserves file limits, multiple uploads and restored items in FilePond", {timeout: 15000}, async(context) => {
 
         // Supply browser feature checks unavailable in jsdom
         const url = window.URL;
@@ -1450,7 +1503,7 @@ describe("Field values and filters", () => {
         const form = document.createElement("form");
 
         // Install the upload control
-        form.innerHTML = '<input type="file" id="report_photos" name="photos" class="filepond" multiple data-max-files="3" accept="image/png">';
+        form.innerHTML = '<input type="file" id="report_photos" name="photos" class="filepond" multiple data-max-files="3" accept="image/png,application/json">';
 
         // Attach the fixture before mounting
         document.body.append(form);
@@ -1501,6 +1554,100 @@ describe("Field values and filters", () => {
 
         // Avoid adding an empty file to the multiple selection
         assert.equal(field.getMultiple(browser), null);
+
+        // Use the real widget API with two local uploads
+        const first = new File(["first"], "first.png", {type: "image/png"});
+
+        // Include another file with a different name
+        const second = new File(["second"], "second.png", {type: "image/png"});
+
+        // Wait until FilePond has wrapped both files
+        await input.pondInstance!.addFiles([first, second]);
+
+        // Return a file instead of the widget wrapper
+        assert.deepEqual(field.filterGet(browser, form), ["photos", first]);
+
+        // Read both selected files in order
+        const files = field.filterGetMultiple(browser, form);
+
+        // Submit each file under the same form field
+        assert.deepEqual(files?.map(([name]) => name), ["photos", "photos"]);
+
+        // Verify identity and order since files have no enumerable contents
+        assert.equal(files?.[0][1], first);
+
+        // Preserve the second selection
+        assert.equal(files?.[1][1], second);
+
+        // Clear the uploaded files before restoring saved data
+        input.pondInstance!.removeFiles();
+
+        // Restore a saved JSON document
+        const saved = {
+            source: "metadata.json",
+            options: {type: "local" as const, file: {name: "metadata.json", type: "application/json"}},
+        };
+
+        // Observe the real widget completing the restore
+        const restored = new Promise<void>(resolve => input.pondInstance!.on("addfile", (error, item) => {
+
+            // Ignore notifications from the previous selection
+            if(!error && item.filename === saved.source)
+
+                // Continue once the document is ready
+                resolve();
+
+        }));
+
+        // Restore through the filter entry point
+        field.filterSet(browser, saved, null, form);
+
+        // Wait for the widget to accept the document
+        await restored;
+
+        // Verify the name and MIME type of the restored placeholder
+        const documentFile = field.getMultiple(browser)?.[0][1] as File;
+
+        // Preserve the saved name
+        assert.equal(documentFile.name, saved.source);
+
+        // Preserve the supplied document type
+        assert.equal(documentFile.type, "application/json");
+
+        // Use an empty JSON object as the placeholder
+        assert.equal(documentFile.size, 2);
+
+        // Clear all selections before restoring a collection
+        input.pondInstance!.removeFiles();
+
+        // Count completed additions
+        let count = 0;
+
+        // Observe both restored items
+        const loaded = new Promise<void>(resolve => input.pondInstance!.on("addfile", () => {
+
+            // Wait for both files to become available
+            if(++count === 2)
+
+                // Continue once the list is complete
+                resolve();
+
+        }));
+
+        // Restore a mixed list from saved metadata
+        field.set(browser, [saved, {
+            source: "restored.png",
+            options: {type: "local", file: {name: "restored.png", type: "image/png"}},
+        }], null, form);
+
+        // Wait for the restored selection
+        await loaded;
+
+        // Retain order and distinct placeholder contents
+        assert.deepEqual(field.getMultiple(browser)?.map(([, file]) => [file.name, file.size]), [
+            ["metadata.json", 2],
+            ["restored.png", 0],
+        ]);
 
     });
 
@@ -1934,6 +2081,147 @@ describe("Color controls", () => {
 // Check the browser events emitted by real widgets and forms
 describe("Linked editors", () => {
 
+    // Check native file path synchronization without a FilePond wrapper
+    it("lists selected filenames and detaches the listener on cleanup", async() => {
+
+        // Isolate the native file control
+        const form = document.createElement("form");
+
+        // Match the server-rendered file field
+        form.innerHTML = '<div class="file-field"><input type="file" name="photos" multiple><input class="file-path" readonly></div>';
+
+        // Locate the file picker
+        const input = form.querySelector("input")!;
+
+        // Locate its visible summary
+        const summary = form.querySelector<HTMLInputElement>(".file-path")!;
+
+        // Mount the adapter
+        const adapter = new Kmaterialize();
+
+        // Simulate selecting two files
+        const files = [new File(["one"], "first.txt"), new File(["two"], "second.txt")];
+
+        // Simulate the read-only browser selection
+        Object.defineProperty(input, "files", {get: () => files});
+
+        // Initialize the summary from the current values
+        await adapter.initialize(input, form);
+
+        // List the filenames in selection order
+        assert.equal(summary.value, "first.txt, second.txt");
+
+        // Repeat the full list in the tooltip
+        assert.equal(summary.title, summary.value);
+
+        // Remove the second selection
+        files.pop();
+
+        // Notify the adapter
+        input.dispatchEvent(new Event("change"));
+
+        // Refresh the visible list
+        assert.equal(summary.value, "first.txt");
+
+        // Release the field
+        adapter.destroy();
+
+        // Clear the selection after cleanup
+        files.pop();
+
+        // Notify detached listeners
+        input.dispatchEvent(new Event("change"));
+
+        // Leave the former summary untouched
+        assert.equal(summary.value, "first.txt");
+
+    });
+
+    // Keep a locked date range closed even when its label is clicked
+    it("guards calendar triggers while readonly and releases them on cleanup", async(context) => {
+
+        // Create the date input with an adjacent label
+        const form = document.createElement("form");
+
+        // Configure a French date range
+        form.innerHTML = '<div><input id="locked_period" name="days" data-date-picker="airdatepicker" data-date-lang="fr-FR" multiple readonly><label for="locked_period">Days</label></div>';
+
+        // Provide the calendar with a mounted host
+        document.body.append(form);
+
+        // Locate the calendar field
+        const input = form.querySelector("input")!;
+
+        // Locate the trigger
+        const label = form.querySelector("label")!;
+
+        // Initialize the adapter
+        const adapter = new Kmaterialize();
+
+        // Clean up if a widget assertion fails
+        context.after(() => {
+
+            // Remove the adapter
+            adapter.destroy();
+
+            // Release the mounted form
+            form.remove();
+
+        });
+
+        // Ensure the date control is handled
+        assert.equal(await adapter.initialize(input, form), true);
+
+        // Prevent interaction with the locked calendar
+        assert.equal(label.dispatchEvent(new Event("click", {cancelable: true})), false);
+
+        // Restore a value programmatically
+        input.setAttribute("value", "2026-05-01 - 2026-05-03");
+
+        // Allow the adapter to synchronize its widget
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Unlock the editor
+        input.readOnly = false;
+
+        // Access the actual picker mounted by the adapter
+        const {AirDatepickerField} = await import("kmaterialize");
+
+        // Inspect the calendar for this specific field
+        const picker = AirDatepickerField.getInstance(input).picker!;
+
+        // A locked click should not open the calendar
+        assert.equal(picker.visible, false);
+
+        // Trigger the widget after unlocking
+        label.click();
+
+        // Allow asynchronous opening
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Restore normal interaction
+        assert.equal(picker.visible, true);
+
+        // Disable the calendar through the other lock state
+        input.disabled = true;
+
+        // Allow the state observer to react to the disabled attribute
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Close an already open calendar
+        assert.equal(picker.visible, false);
+
+        // Block focus on a disabled field
+        assert.equal(input.dispatchEvent(new Event("focus", {cancelable: true})), false);
+
+        // Disconnect the adapter
+        adapter.destroy();
+
+        // Release the trigger even while the control remains disabled
+        assert.equal(label.dispatchEvent(new Event("click", {cancelable: true})), true);
+
+    });
+
     // Keep the named field in sync with its visible editor
     it("synchronizes textarea changes, locking and cleanup", async() => {
 
@@ -2061,6 +2349,149 @@ describe("Linked editors", () => {
 // Exercise the request boundary with a simulated HTTP service
 describe("Form submission", () => {
 
+    // Match relative request handling in the browser
+    beforeEach((context) => {
+
+        // Match the browser's resolution of relative API addresses
+        const RequestClass = globalThis.Request;
+
+        // Restore the original constructor after this submission
+        context.after(() => {
+
+            // Release the browser request implementation
+            globalThis.Request = RequestClass;
+
+        });
+
+        // Preserve the request body and method while resolving the address
+        globalThis.Request = class extends RequestClass {
+
+            // Accept the same inputs as the browser
+            constructor(input:RequestInfo|URL, init?:RequestInit){
+
+                // Resolve relative URLs against the active document
+                super(typeof input === "string" ? new URL(input, document.baseURI) : input, init);
+
+            }
+
+        };
+
+    });
+
+    // Restore both supported forms of initial record selection
+    for(const [selection, path] of [["last/1", "last/1"], ["id/17", "17"]]){
+
+        // Wait for the selected record to populate the editor
+        it("loads the requested record with " + selection, async(context) => {
+
+            // Provide a local response for the initial request
+            const request = context.mock.method(globalThis, "fetch", async() => Response.json({
+                results: [{_id: "17", title: "Current"}],
+            }));
+
+            // Set the source attributes before initialization resumes
+            const {element, instance} = create('<input name="title"><button type="submit">Save</button>');
+
+            // Choose the API entity
+            element.setAttribute("entity", "report");
+
+            // Select the startup query
+            element.setAttribute("onready", selection);
+
+            // Wait for form initialization
+            await instance.ready;
+
+            // Let the response populate the fields
+            await new Promise(resolve => setImmediate(resolve));
+
+            // Issue a single request
+            assert.equal(request.mock.callCount(), 1);
+
+            // Inspect the actual request
+            const sent = request.mock.calls[0].arguments[0] as Request;
+
+            // Request the selected resource
+            assert.equal(new URL(sent.url).pathname, "/api/v2/report/" + path);
+
+            // Populate the editor
+            assert.equal(element.querySelector("input")!.value, "Current");
+
+            // Retain an explicitly requested identifier for updates
+            if(selection === "id/17")
+
+                // Confirm the editor targets the selected resource
+                assert.equal(element.getAttribute("value_id"), "17");
+
+            // Enable the editor after loading
+            assert.equal(element.querySelector("button")!.disabled, false);
+
+        });
+
+    }
+
+    // Exercise multiple creates from one submit event
+    it("combines batch results in submission order and completes once", async(context) => {
+
+        // Supply two distinct server responses
+        const rows = [{_id: "17", title: "First"}, {_id: "18", title: "Second"}];
+
+        // Count requests in order
+        let sent = 0;
+
+        // Isolate both calls from the network
+        context.mock.method(globalThis, "fetch", async() => Response.json({results: [rows[sent++]]}));
+
+        // Record completion notifications
+        const completed:object[] = [];
+
+        // Split the original submission into two requests
+        const {element, instance} = create('<input name="title" value="Draft"><button type="submit">Save</button>', {
+            onBeforeSubmit: () => rows.map(row => {
+
+                // Prepare an independent request body for each row
+                const data = new FormData();
+
+                // Provide a distinct title
+                data.set("title", row.title);
+
+                // Return the request payload
+                return data;
+
+            }),
+            onSubmitDone: (response, entity, data) => {
+
+                // Preserve both the combined response and original form data
+                completed.push({response, entity, title: data.get("title")});
+
+            },
+        });
+
+        // Wait for the event handlers
+        await instance.ready;
+
+        // Use the create endpoint
+        element.setAttribute("entity", "report");
+
+        // Start the batch
+        element.dispatchEvent(new Event("submit", {cancelable: true}));
+
+        // Wait for both responses
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Send each row exactly once
+        assert.equal(sent, 2);
+
+        // Complete once with all results and the initial draft
+        assert.deepEqual(completed, [{response: {results: rows}, entity: "report", title: "Draft"}]);
+
+        // Display the first saved row
+        assert.equal(element.querySelector("input")!.value, "First");
+
+        // Allow subsequent submissions
+        assert.equal(element.querySelector("button")!.disabled, false);
+
+    });
+
     // Verify each public submission mode
     for(const [operation, method, path] of [
         ["create", "POST", "/api/v2/report/create"],
@@ -2071,30 +2502,6 @@ describe("Form submission", () => {
 
         // Submit with the same event a browser would dispatch
         it("handles " + operation + " requests and unlocks the editor", async(context) => {
-
-            // Match the browser's resolution of relative API addresses
-            const RequestClass = globalThis.Request;
-
-            // Restore the original constructor after this submission
-            context.after(() => {
-
-                // Release the browser request implementation
-                globalThis.Request = RequestClass;
-
-            });
-
-            // Preserve the request body and method while resolving the address
-            globalThis.Request = class extends RequestClass {
-
-                // Accept the same inputs as the browser
-                constructor(input:RequestInfo|URL, init?:RequestInit){
-
-                    // Resolve relative URLs against the active document
-                    super(typeof input === "string" ? new URL(input, document.baseURI) : input, init);
-
-                }
-
-            };
 
             // Capture the data supplied to hooks
             const values:string[] = [];
@@ -2179,5 +2586,72 @@ describe("Form submission", () => {
         });
 
     }
+
+});
+
+describe("Remote form choices", () => {
+
+    // Exercise Tom Select directly through the default form adapter
+    it("renders nested labels, restores defaults and reloads remote choices", {timeout: 10000}, async(context) => {
+
+        // Return separate lists for initial and subsequent requests
+        const options = [
+            {id: "a", info: {name: "First <record>"}},
+            {id: "b", info: {name: "Second"}},
+        ];
+
+        // Count remote calls without reaching a server
+        let calls = 0;
+
+        // Preserve the nested server response
+        context.mock.method(globalThis, "fetch", async() => Response.json({
+            results: {page: {entries: [options[calls++]]}},
+        }));
+
+        // Bind a nested data source and an escaped label template
+        const {element, instance} = create(`<div>
+            <select id="report_choice" name="project" data-type="select" default="a"
+                data-select-remote='{"url":"/api/v2/project/filter?active=1","dataKey":"page.entries","value":"id","label":"{{info.name}}","search":["info.name"]}'>
+            </select>
+            <div class="progress" data-select-id="report_choice"></div>
+        </div>`);
+
+        // Wait for the initial list
+        await instance.ready;
+
+        // Inspect the mounted widget
+        const select = (element.querySelector("select") as HTMLSelectElement & {tomselect: TomSelect}).tomselect;
+
+        // Restore the configured default
+        assert.equal(select.getValue(), "a");
+
+        // Render nested values as text
+        assert.equal(select.getItem("a")?.textContent, "First <record>");
+
+        // Keep markup out of the selected label
+        assert.equal(select.getItem("a")?.querySelector("record"), null);
+
+        // Subscribe before triggering the remote request
+        const loaded = new Promise<void>(resolve => select.on("load", () => resolve()));
+
+        // Fetch another set of options
+        select.load("Second");
+
+        // Wait for the widget's asynchronous load event
+        await loaded;
+
+        // Allow pending request cleanup
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Expose the flattened nested value for searching
+        assert.equal(select.options.b["info.name"], "Second");
+
+        // Settle the progress indicator
+        assert.ok(element.querySelector(".progress")!.hasAttribute("disabled"));
+
+        // Only fetch once per list
+        assert.equal(calls, 2);
+
+    });
 
 });
