@@ -28,6 +28,7 @@ use CrazyPHP\Library\File\Structure;
 use CrazyPHP\Library\File\Composer;
 use CrazyPHP\Library\File\Package;
 use CrazyPHP\Library\File\Config;
+use CrazyPHP\Library\File\Docker;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Asset;
@@ -524,6 +525,12 @@ SH
         # Restore the environment even after a failure
         try{
 
+            # Install the project dependencies
+            Package::installDependencies();
+
+            # Update the project dependencies
+            Package::updateDependencies();
+
             # Add a development tool
             Package::addDependency("tool", "2.1.0", true);
 
@@ -538,6 +545,8 @@ SH
 
             # Verify the exact project and flags supplied to npm
             $this->assertSame([
+                "--prefix ".$this->_root." i",
+                "--prefix ".$this->_root." up",
                 "--prefix ".$this->_root." i tool@2.1.0 --save-dev",
                 "--prefix ".$this->_root." up tool",
                 "--prefix ".$this->_root." i tool@2.2.0",
@@ -1417,6 +1426,193 @@ SH
 
         # Attempt to run without preparing the migration actions
         $migration->run();
+
+    }
+
+    /**
+     * Manifest Defaults
+     *
+     * Preserve the application manifest when bootstrapping twice.
+     *
+     * @return void
+     */
+    public function testManifestDefaults():void {
+
+        # Create an application manifest
+        $this->assertSame(Composer::DEFAULT_VALUE, Composer::create("composer.json"));
+
+        # Define a script
+        Composer::setValue("scripts.build", "compile");
+
+        # Skip undeclared keys
+        Composer::setValue("scripts.skip", "unused", false);
+
+        # Leave existing files alone
+        $this->assertSame([], Composer::create("composer.json"));
+
+        # Check the retained script
+        $this->assertSame(["build" => "compile"], Composer::read("scripts"));
+
+        # Ignore an absent script
+        Composer::removeValue("scripts.unknown");
+
+        # Remove a declared script
+        Composer::removeValue("scripts.build");
+
+        # Check the resulting section
+        $this->assertSame([], json_decode(file_get_contents($this->_root."/composer.json"), true, flags: JSON_THROW_ON_ERROR)["scripts"]);
+
+        # Reject a missing path
+        $this->expectException(CrazyException::class);
+
+        # Attempt creation without a filename
+        Composer::create("");
+
+    }
+
+    /**
+     * Manifest Inputs
+     *
+     * Map generator inputs to package identifiers and author fields.
+     *
+     * @return void
+     */
+    public function testManifestInputs():void {
+
+        # Prepare a new project
+        $inputs = ["authors" => [["name" => "alice"]], "name" => "demo"];
+
+        # Prepare the Composer name
+        Composer::process($inputs);
+
+        # Prefix the name with the author
+        $this->assertSame("alice/demo", $inputs["name"]);
+
+        # Supply the generator fields
+        $fields = [["name" => "authors__name"], ["name" => "authors__email"], ["name" => "license"]];
+
+        # Adapt the npm input names
+        Package::adaptCreateInputs($fields);
+
+        # Keep the license field intact
+        $this->assertSame(["authors_name", "authors_email", "license"], array_column($fields, "name"));
+
+    }
+
+    /**
+     * Missing Composer File
+     *
+     * Report a missing application manifest.
+     *
+     * @return void
+     */
+    public function testMissingComposerFile():void {
+
+        # Expect the missing file error
+        $this->expectException(CrazyException::class);
+
+        # Attempt to edit a missing file
+        Composer::setValue("scripts.test", "phpunit");
+
+    }
+
+    /**
+     * Compose Commands
+     *
+     * Verify Compose arguments without launching any containers.
+     *
+     * @return void
+     */
+    public function testComposeCommands():void {
+
+        # Require shell fixtures
+        if(DIRECTORY_SEPARATOR !== "/")
+
+            # Skip unsupported platforms
+            $this->markTestSkipped("Requires a POSIX shell");
+
+        # Locate the recorder
+        $tool = $this->_root."/docker";
+
+        # Record every call locally
+        file_put_contents($tool, "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> \"\$0.calls\"\n");
+
+        # Make the recorder executable
+        chmod($tool, 0700);
+
+        # Save the original search path
+        $path = getenv("PATH");
+
+        try{
+
+            # Resolve only the test tool
+            $this->assertTrue(putenv("PATH=".$this->_root));
+
+            # Request a detached start
+            Docker::up(true, "project.env");
+
+            # Run a service
+            Docker::run("worker task");
+
+            # Stop the project
+            $this->assertSame(0, Docker::down("project.env"));
+
+            # Read the requested operations
+            $calls = file($tool.".calls", FILE_IGNORE_NEW_LINES);
+
+            # Verify the detached flag
+            $this->assertSame("compose --env-file project.env up -d --no-color", $calls[0]);
+
+            # Check the service arguments
+            $this->assertSame("compose run worker task", $calls[1]);
+
+            # Use the same environment for shutdown
+            $this->assertSame("compose --env-file project.env down", $calls[2]);
+
+        }finally{
+
+            # Restore the executable path
+            putenv($path === false ? "PATH" : "PATH=".$path);
+
+        }
+
+    }
+
+    /**
+     * Configuration Selection
+     *
+     * Read multiple nested fields and invalidate removed settings.
+     *
+     * @return void
+     */
+    public function testConfigurationSelection():void {
+
+        # Write the configuration
+        file_put_contents($this->_root."/config/Editor.json", '{"Editor":{"name":"vim","enabled":false,"count":3}}');
+
+        # Check an empty request
+        $this->assertSame([], Config::get());
+
+        # Select two paths
+        $data = Config::get(["Editor.name", "Editor/enabled"]);
+
+        # Retain only requested fields
+        $this->assertSame(["name" => "vim", "enabled" => false], $data["Editor"]);
+
+        # Remove a selected key
+        Config::removeValue("Editor.name");
+
+        # Reload the document
+        $this->assertFalse(Config::has("Editor.name"));
+
+        # Preserve sibling values
+        $this->assertSame(3, Config::get("Editor.count")["Editor"]["count"]);
+
+        # Expect a missing file error
+        $this->expectException(CrazyException::class);
+
+        # Request an unknown modification date
+        Config::getLastModified("Unknown");
 
     }
 

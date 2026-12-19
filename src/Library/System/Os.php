@@ -207,27 +207,38 @@ class Os {
         # Read the file into an array of lines
         $lines = file($hostsFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
         
-        # Iterate through each line in the hosts file
-        foreach ($lines as $line) {
+        # Search only active aliases
+        $result = false;
 
-            # Skip comments
-            if (strpos(trim($line), '#') === 0)
+        # Inspect each host entry
+        foreach($lines as $line){
 
-                # continue
+            # Remove inline comments and surrounding whitespace
+            $entry = trim(explode("#", $line, 2)[0]);
+
+            # Ignore blank entries and full line comments
+            if($entry === "")
+
+                # Continue to the next entry
                 continue;
-    
-            # Split the line by whitespace (spaces, tabs, etc.)
-            $parts = preg_split('/\s+/', $line);
-    
-            # Check if the first part is the IP address and if the hostname is in the line
-            if ($parts[0] === $ip && in_array($hostname, $parts))
 
-                # Found matching IP and hostname
-                return true;
+            # Separate the address from its aliases
+            $parts = preg_split('/\s+/', $entry);
+
+            # Match both the address and an alias
+            if(array_shift($parts) === $ip && in_array($hostname, $parts, true)){
+
+                # Record the matching entry
+                $result = true;
+
+                # Stop searching
+                break;
+
+            }
         }
     
-        # IP and hostname not found in the hosts file
-        return false;
+        # Return result
+        return $result;
 
     }
 

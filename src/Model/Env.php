@@ -294,7 +294,7 @@ class Env{
         else{
 
             # String to keep
-            $strToKeep = "_root";
+            $strToKeep = "_ROOT";
 
             # Check global values
             if(isset($GLOBALS[static::PREFIX]) && !empty($GLOBALS[static::PREFIX]))
