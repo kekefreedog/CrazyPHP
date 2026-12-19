@@ -19,6 +19,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Form\Validate;
 use CrazyPHP\Library\Form\Process;
+use CrazyPHP\Library\Form\Query;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -460,6 +461,111 @@ class SubmissionTest extends TestCase {
                 ]
             ]
         ]);
+
+    }
+
+    /**
+     * Web Addresses
+     *
+     * Apply HTTPS only to the outer HTTP address.
+     *
+     * @return void
+     */
+    public function testWebAddresses():void {
+
+        # Upgrade a plain host name
+        $this->assertSame("https://example.test", Process::https("example.test"));
+
+        # Normalize a protocol-relative address
+        $this->assertSame("https://example.test", Process::https("//example.test"));
+
+        # Keep nested link parameters
+        $this->assertSame("https://example.test/?to=http://other.test", Process::https("HTTP://example.test/?to=http://other.test"));
+
+        # Preserve HTTPS
+        $this->assertSame("https://example.test", Process::https("https://example.test"));
+
+        # Leave a missing value empty
+        $this->assertSame("", Process::https(""));
+
+    }
+
+    /**
+     * Field Normalization
+     *
+     * Normalize identifiers and check email and address syntax.
+     *
+     * @return void
+     */
+    public function testFieldNormalization():void {
+
+        # Preserve case by default
+        $this->assertSame("Ab9", Process::alphanumeric("A-b 9!"));
+
+        # Allow explicit lowercase
+        $this->assertSame("ab9", Process::alphanumeric("A-b 9!", true));
+
+        # Format a name
+        $this->assertSame("New Team", Process::ucwords("new team"));
+
+        # Normalize a label
+        $this->assertSame("new", Process::strtolower("NEW"));
+
+        # Preserve valid email
+        $this->assertSame("name@example.test", Process::email("name@example.test"));
+
+        # Reject an incomplete domain
+        $this->assertSame("", Process::email("name@"));
+
+        # Recognize valid email
+        $this->assertTrue(Validate::isEmail("name@example.test"));
+
+        # Check IPv6
+        $this->assertTrue(Validate::isIpAddress("::1"));
+
+        # Reject an invalid IPv4 address
+        $this->assertFalse(Validate::isIpAddress("999.0.0.1"));
+
+    }
+
+    /**
+     * Query Arguments
+     *
+     * Reject malformed options while preserving the original request.
+     *
+     * @return void
+     */
+    public function testQueryArguments():void {
+
+        # Save the original request
+        $previous = $_GET;
+
+        try{
+
+            # Prepare invalid arguments
+            $_GET = ["filter" => "invalid", "options" => ["arguments" => "invalid"]];
+
+            # Read the query unchanged
+            $this->assertSame($_GET, Query::get());
+
+            # Discard a scalar filter
+            $this->assertNull(Query::getForFilters()[0]);
+
+            # Pass options to an individual lookup
+            $this->assertSame([$_GET["options"]], Query::getForId());
+
+            # Require structured arguments
+            $this->expectException(CrazyException::class);
+
+            # Resolve the malformed options
+            Query::getArguments();
+
+        }finally{
+
+            # Restore the request
+            $_GET = $previous;
+
+        }
 
     }
 

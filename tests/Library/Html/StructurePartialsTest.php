@@ -14,6 +14,7 @@ use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\DataProvider;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Html\Structure;
+use CrazyPHP\Library\Html\Head;
 use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\File\Config;
 use CrazyPHP\Library\State\Page;
@@ -541,6 +542,85 @@ final class StructurePartialsTest extends TestCase {
 
         # Try an unsupported version
         (new Structure(false))->setDoctype("unknown");
+
+    }
+
+    /**
+     * Document Head
+     *
+     * Cache each named head independently and report missing sections.
+     *
+     * @return void
+     */
+    public function testDocumentHead():void {
+
+        # Create a temporary configuration directory
+        mkdir($this->_root."/config");
+
+        # Write both head variants
+        file_put_contents($this->_root."/config/Head.yml", "Head:\n  main:\n    title: Home\n  detail:\n    title: Details\n");
+
+        # Read the default head
+        $this->assertSame(["title" => "Home"], (new Head())->get());
+
+        # Read an alternate head
+        $this->assertSame(["title" => "Details"], (new Head(["config" => "detail"]))->get());
+
+        # Use the cached default
+        $this->assertSame(["title" => "Home"], (new Head())->get());
+
+        # Expect an unknown configuration error
+        $this->expectException(CrazyException::class);
+
+        # Request an absent head
+        new Head(["config" => "missing"]);
+
+    }
+
+    /**
+     * Production Bundles
+     *
+     * Use the recorded build and append only existing page bundles.
+     *
+     * @return void
+     */
+    public function testProductionBundles():void {
+
+        # Set a production build
+        $this->_build("production", false);
+
+        # Record a shared bundle
+        $GLOBALS[Config::PREFIX]["Front"]["Front"]["lastBuild"]["files"] = ["index.abc123.js"];
+
+        # Locate compiled files
+        $dist = $this->_root."/public/dist";
+
+        # Prepare the page directory
+        mkdir($dist."/page/app", 0700, true);
+
+        # Create the shared bundle
+        touch($dist."/index.abc123.js");
+
+        # Create the page bundle
+        touch($dist."/page/app/demo.abc123.js");
+
+        # Render a configured page
+        $html = (new Structure(false))->setJsScripts("demo")->prepare()->render();
+
+        # Include the shared scripts
+        $this->assertStringContainsString("/dist/index.abc123.js", $html);
+
+        # Include the page bundle
+        $this->assertStringContainsString("/dist/page/app/demo.abc123.js", $html);
+
+        # Clear the build manifest
+        $GLOBALS[Config::PREFIX]["Front"]["Front"]["lastBuild"]["files"] = [];
+
+        # Require a build when neither script exists
+        $this->expectException(CrazyException::class);
+
+        # Load an unknown page
+        (new Structure(false))->setJsScripts("missing");
 
     }
 

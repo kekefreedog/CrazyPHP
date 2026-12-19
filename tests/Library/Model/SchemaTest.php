@@ -206,4 +206,94 @@ class SchemaTest extends TestCase {
 
     }
 
+    /**
+     * Row Selection
+     *
+     * Filter rows by matching attributes and return their types independently.
+     *
+     * @return void
+     */
+    public function testRowSelection():void {
+
+        # Declare two attributes
+        $columns = [["name" => "id", "type" => "INT"], ["name" => "role", "type" => "VARCHAR"]];
+
+        # Add the initial row
+        $schema = new Schema($columns, ["id" => 1, "role" => "writer"]);
+
+        # Append another role
+        $schema->pushValues(["id" => 2, "role" => "editor"]);
+
+        # Keep one row
+        $schema->filtersValues(["role" => "editor"]);
+
+        # Check the selected count
+        $this->assertSame(1, $schema->getCount());
+
+        # Check the retained row
+        $this->assertSame(2, $schema->getResultSummary()[0]["id"]);
+
+        # Inspect the column definitions
+        $schema->setAttributesAsValues();
+
+        # Count both columns
+        $this->assertSame(2, $schema->getCount());
+
+        # Read the type map
+        $this->assertSame(["id" => "INT", "role" => "VARCHAR"], $schema->getResultSummary());
+
+        # Reject definitions without types
+        $this->assertFalse(Schema::validate([["name" => "role"]]));
+
+    }
+
+    /**
+     * Required Columns
+     *
+     * Report the missing attribute before attempting validation.
+     *
+     * @return void
+     */
+    public function testRequiredColumns():void {
+
+        # Create a required field
+        $schema = new Schema([["name" => "title", "type" => "VARCHAR", "required" => true]]);
+
+        # Report the field name
+        $this->expectExceptionMessage('"title" is required');
+
+        # Submit an unrelated value
+        $schema->pushValues(["unknown" => 3]);
+
+    }
+
+    /**
+     * Optional Columns
+     *
+     * Use empty scalar and collection defaults when a row omits optional fields.
+     *
+     * @return void
+     */
+    public function testOptionalColumns():void {
+
+        # Prepare the schema
+        $columns = [];
+
+        # Declare the optional types
+        foreach(["VARCHAR", "BOOL", "ARRAY", "FILE", "JSON"] as $type)
+
+            # Create a named field
+            $columns[] = ["name" => strtolower($type), "type" => $type];
+
+        # Submit a partial row
+        $schema = new Schema($columns, ["unknown" => "skip"]);
+
+        # Extract scalar fields
+        $row = $schema->getResult(["skipAttributes" => ["file", "json"]])[0];
+
+        # Verify the typed defaults
+        $this->assertSame(["", false, []], array_column($row, "value"));
+
+    }
+
 }

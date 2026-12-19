@@ -534,4 +534,83 @@ class PageTest extends TestCase{
 
     }
 
+    /**
+     * Anonymous Sections
+     *
+     * Keep each anonymous form and partial without overwriting explicit entries.
+     *
+     * @return void
+     */
+    public function testAnonymousSections():void {
+
+        # Start an empty page
+        $page = new Page();
+
+        # Reserve a named partial
+        $page->pushPartialState("B", "reserved");
+
+        # Append two unnamed parts
+        $page->pushPartialState("", "first")->pushPartialState("", "second");
+
+        # Add two independent anonymous forms
+        $page->pushForm([])->pushForm([]);
+
+        # Render the interface
+        $ui = $page->render()["_ui"];
+
+        # Preserve explicit and generated sections
+        $this->assertSame(["B" => "reserved", "A" => "first", "C" => "second"], $ui["partials"]);
+
+        # Allocate distinct form keys
+        $this->assertSame(["A", "B"], array_keys($ui["forms"]));
+
+    }
+
+    /**
+     * Nested Page
+     *
+     * Isolate nested request arguments and restore the outer rendering mode.
+     *
+     * @return void
+     */
+    public function testNestedPage():void {
+
+        # Load the test controller
+        require_once __DIR__."/Fixtures/StatePreview.php";
+
+        # Save the request data
+        $previous = [$_SERVER, $_GET, $GLOBALS[Env::PREFIX]];
+
+        try{
+
+            # Prepare an outer page
+            Env::set(["parameters_url_override" => ["id" => 1]]);
+
+            # Request a nested page
+            $_SERVER["REQUEST_METHOD"] = "GET";
+
+            # Supply nested arguments
+            $_GET = ["filters" => ["name" => "StatePreview"], "options" => ["arguments" => ["id" => 2]]];
+
+            # Capture the requested state
+            $state = Page::getState();
+
+            # Check nested arguments
+            $this->assertSame(["id" => 2], $state["arguments"]);
+
+            # Restore the previous arguments
+            $this->assertSame(["id" => 1], Env::get("parameters_url_override"));
+
+            # Render the next page normally
+            $this->assertSame([], (new Page())->render());
+
+        }finally{
+
+            # Restore the original environment
+            [$_SERVER, $_GET, $GLOBALS[Env::PREFIX]] = $previous;
+
+        }
+
+    }
+
 }

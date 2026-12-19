@@ -154,4 +154,45 @@ class ColorTest extends TestCase{
      ******************************************************
      */
 
+    /**
+     * Color Channels
+     *
+     * Convert a primary color and classify text backgrounds.
+     *
+     * @return void
+     */
+    public function testColorChannels():void {
+
+        # Use opaque red
+        $red = new Color("#ff0000");
+
+        # Read RGB
+        $this->assertSame("rgb(255,0,0)", $red->toRgb());
+
+        # Keep opacity
+        $this->assertSame("rgba(255,0,0,1)", $red->toRgba());
+
+        # Read HSL
+        $this->assertSame("hsl(0,100%,50%)", $red->toHsl());
+
+        # Read HSLA
+        $this->assertSame("hsla(0,100%,50%,1)", $red->toHsla());
+
+        # Classify a bright background
+        $this->assertTrue((new Color("#ffffff"))->isLight());
+
+        # Classify a dark background
+        $this->assertTrue((new Color("#000000"))->isDark());
+
+        # Name a light background
+        $this->assertSame("light", (new Color("#ffffff"))->isLightOrDark());
+
+        # Name a dark background
+        $this->assertSame("dark", (new Color("#000000"))->isLightOrDark());
+
+        # Check all six random digits
+        $this->assertMatchesRegularExpression("/^#[A-F0-9]{6}$/", Color::randomHex());
+
+    }
+
 }
