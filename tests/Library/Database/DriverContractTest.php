@@ -22,6 +22,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use CrazyPHP\Library\Database\Driver\Mangodb;
 use CrazyPHP\Library\Database\Driver\Mariadb;
 use CrazyPHP\Library\Database\Driver\Mysql;
+use CrazyPHP\Library\Database\Database;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
 use Tests\Library\Database\Fixtures\MongoBootstrap;
@@ -1274,6 +1275,61 @@ YAML);
             "user"    =>  "unknown"
 
         ]);
+
+    }
+
+    /**
+     * Test Database Setup
+     *
+     * Install supported engines without replacing unrelated application settings.
+     *
+     * @return void
+     */
+    public function testDatabaseSetup():void {
+
+        # Use a project with an existing custom database
+        $path = $this->_root."/config/Database.json";
+
+        # Record the initial configuration
+        $initial = '{"Database":{"collection":{"custom":{"database":["tenant"]}}}}';
+
+        # Write the application configuration
+        file_put_contents($path, $initial);
+
+        # Initialize the database facade
+        new Database();
+
+        # Leave missing selections alone
+        Database::setupConfig();
+
+        # Ignore unsupported engines
+        Database::setupConfig("unknown");
+
+        # Preserve the configuration until an engine is selected
+        $this->assertSame($initial, file_get_contents($path));
+
+        # Install each supported engine in the temporary application
+        foreach(Database::CONFIG as $engine => $defaults){
+
+            # Apply the engine configuration
+            Database::setupConfig($engine);
+
+            # Check the value exposed to application code
+            $this->assertSame($defaults, Config::getValue("Database.collection.".$engine));
+
+        }
+
+        # Read the saved configuration independently of the cache
+        $stored = json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+
+        # Preserve the original tenant
+        $this->assertSame("tenant", $stored["Database"]["collection"]["custom"]["database"][0]);
+
+        # Ensure later setup calls retained previously installed engines
+        foreach(Database::CONFIG as $engine => $defaults)
+
+            # Check the persisted settings
+            $this->assertSame($defaults, $stored["Database"]["collection"][$engine]);
 
     }
 

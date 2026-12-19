@@ -28,7 +28,9 @@ use CrazyPHP\Library\Router\Router;
 use CrazyPHP\Library\File\Structure;
 use CrazyPHP\Library\File\Composer;
 use CrazyPHP\Library\File\Package;
+use CrazyPHP\Core\File as CoreFile;
 use CrazyPHP\Library\File\Config;
+use CrazyPHP\Core\Media\Favicon;
 use CrazyPHP\Library\File\Docker;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
@@ -1870,6 +1872,76 @@ SH
 
         # Render before loading
         $engine->render();
+
+    }
+
+    /**
+     * Favicon Selection
+     *
+     * Read the selected icon through the framework file wrapper.
+     *
+     * @return void
+     */
+    public function testFaviconSelection():void {
+
+        # Create a distinct default icon
+        file_put_contents($this->_root."/default.svg", "<svg/>");
+
+        # Prepare the requested icon
+        file_put_contents($this->_root."/dark.svg", "<svg>\n<title>Dark</title>\n</svg>");
+
+        # Declare both choices
+        file_put_contents($this->_root."/config/Asset.yml", "Asset:\n  Media:\n    Favicon:\n      default: '@app_root/default.svg'\n      dark: '@app_root/dark.svg'\n");
+
+        # Refresh the isolated asset collection
+        Asset::registerConfig(true);
+
+        # Select the requested variant
+        $icon = new Favicon("dark");
+
+        # Verify both media context levels
+        $this->assertSame(Asset::class.".Collection.Media.Favicon", $icon->getContext());
+
+        # Resolve the requested icon
+        $this->assertSame($this->_root."/dark.svg", $icon->getPath());
+
+        # Open the icon through the file wrapper
+        $file = new CoreFile($icon->getPath());
+
+        # Read the opening line
+        $this->assertSame("<svg>\n", $file->fgets());
+
+        # Read the variant title
+        $this->assertSame("<title>Dark</title>\n", $file->fgets());
+
+        # Return to the beginning
+        $file->rewind();
+
+        # Check the current line
+        $this->assertSame("<svg>\n", $file->current());
+
+    }
+
+    /**
+     * Missing Core File
+     *
+     * Report missing files without creating them.
+     *
+     * @return void
+     */
+    public function testMissingCoreFile():void {
+
+        # Select a missing file inside the isolated root
+        $path = $this->_root."/missing.txt";
+
+        # Require the file error
+        $this->expectException(\RuntimeException::class);
+
+        # Check that the requested file is identified
+        $this->expectExceptionMessage("missing.txt");
+
+        # Attempt to open the missing file
+        new CoreFile($path);
 
     }
 
