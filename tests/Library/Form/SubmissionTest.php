@@ -371,6 +371,14 @@ class SubmissionTest extends TestCase {
         "flat"
     ])]
     #[TestWith([
+        "BOOL",
+        "maybe"
+    ])]
+    #[TestWith([
+        "JSON",
+        "{broken"
+    ])]
+    #[TestWith([
         "INT",
         "unknown"
     ])]
@@ -566,6 +574,187 @@ class SubmissionTest extends TestCase {
             $_GET = $previous;
 
         }
+
+    }
+
+    /**
+     * Boolean And Json Defaults
+     *
+     * Distinguish a missing value from a deliberately submitted false or zero.
+     *
+     * @return void
+     */
+    public function testBooleanAndJsonDefaults():void {
+
+        # Define a fallback for each submitted value
+        foreach([
+            ["BOOL", false, true, false],
+            ["BOOL", "0", true, "0"],
+            ["BOOL", "", false, false],
+            ["BOOL", null, true, true],
+            ["JSON", "0", "{}", "0"],
+            ["JSON", "false", "{}", "false"],
+            ["JSON", "", "{}", "{}"],
+            ["JSON", ["tag"], "{}", ["tag"]]
+        ] as [$type, $value, $default, $expected]){
+
+            # Apply validation to the submitted field
+            $field = (new Validate([
+                "name"        =>  "input",
+                "type"        =>  $type,
+                "value"       =>  $value,
+                "required"    =>  true,
+                "default"     =>  $default
+            ]))->getResult();
+
+            # Check the value and its type
+            $this->assertSame($expected, $field["value"], $type);
+
+        }
+
+    }
+
+    /**
+     * Email Rule
+     *
+     * Validate the declared email rule without replacing valid text.
+     *
+     * @return void
+     */
+    public function testEmailRule():void {
+
+        # Select the configured validator
+        $input = [
+            "name"       =>  "address",
+            "type"       =>  "VARCHAR",
+            "process"    =>  [
+                "isEmail"
+            ],
+            "value"      =>  "reader@example.org"
+        ];
+
+        # Keep the original address
+        $this->assertSame($input, (new Validate($input))->getResult());
+
+        # Submit malformed input
+        $input["value"] = "missing-domain";
+
+        # Require a validation exception
+        $this->expectException(CrazyException::class);
+
+        # Check the malformed value
+        new Validate($input);
+
+    }
+
+    /**
+     * Missing Required Fields
+     *
+     * Report missing definitions and default values.
+     *
+     * @return void
+     */
+    public function testMissingRequiredFields():void {
+
+        # Handle an empty list
+        $this->assertSame([], Process::itemsIn());
+
+        # Collect missing fields
+        $conditions = [
+            [
+                "name"        =>  "project",
+                "required"    =>  true
+            ],
+            [
+                "name"        =>  "owner",
+                "required"    =>  true
+            ]
+        ];
+
+        try{
+
+            # Process an unrelated field
+            Process::itemsIn([
+                "name"    =>  "other"
+            ], $conditions);
+
+            # Require the error
+            $this->fail("Expected missing required fields.");
+
+        }catch(CrazyException $exception){
+
+            # Identify the missing project
+            $this->assertStringContainsString("project", $exception->getMessage());
+
+            # Identify the missing owner
+            $this->assertStringContainsString("owner", $exception->getMessage());
+
+        }
+
+        # Require a default for absent fields
+        $this->expectExceptionMessage("project");
+
+        # Compile incomplete definitions
+        Process::compilate($conditions);
+
+    }
+
+    /**
+     * Field Callbacks
+     *
+     * Apply supported callbacks while preserving null and hidden fields.
+     *
+     * @return void
+     */
+    public function testFieldCallbacks():void {
+
+        # Process a collection and a boolean
+        $fields = (new Process([
+            [
+                "name"       =>  "tags",
+                "type"       =>  "ARRAY",
+                "value"      =>  [
+                    "a",
+                    "b"
+                ],
+                "process"    =>  [
+                    "array_reverse"
+                ]
+            ],
+            [
+                "name"       =>  "active",
+                "type"       =>  "BOOL",
+                "value"      =>  "off",
+                "process"    =>  [
+                    "bool"
+                ]
+            ]
+        ]))->getResult();
+
+        # Reverse the array
+        $this->assertSame([
+            "b",
+            "a"
+        ], $fields[0]["value"]);
+
+        # Parse the boolean
+        $this->assertFalse($fields[1]["value"]);
+
+        # Summarize an empty submission
+        $this->assertSame([], Validate::getResultSummary());
+
+        # Summarize a missing password
+        $this->assertSame([
+            "Secret"    =>  null
+        ], Validate::getResultSummary([
+
+            [
+                "name"     =>  "secret",
+                "type"     =>  "PASSWORD",
+                "value"    =>  null
+            ]
+
+        ]));
 
     }
 
