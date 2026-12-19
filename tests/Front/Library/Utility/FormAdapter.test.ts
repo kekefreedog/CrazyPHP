@@ -25,6 +25,9 @@ import {JSDOM} from "jsdom";
 let Kmaterialize:typeof KmaterializeType;
 let Form:typeof FormType;
 let dom:JSDOM;
+// Keep the FormData implementation recognized by the native Request constructor
+const NativeFormData = globalThis.FormData;
+
 const forms:FormType[] = [];
 const descriptors = new Map<string, PropertyDescriptor|undefined>();
 const TIMER_KEYS = new Set(["performance", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "setImmediate", "clearImmediate", "queueMicrotask"]);
@@ -2485,6 +2488,99 @@ describe("Form submission", () => {
     }
 
     // Exercise multiple creates from one submit event
+    // Uses the original payload when creating without a preprocessor
+    it("uses the original payload when creating without a preprocessor", async(context) => {
+
+        // Save the browser fixture constructor
+        const BrowserFormData = globalThis.FormData;
+
+        // Restore the fixture after the request
+        context.after(() => {
+
+            // Restore the browser constructor
+            globalThis.FormData = BrowserFormData;
+
+        });
+
+        // Use the native request and payload together
+        globalThis.FormData = NativeFormData;
+
+        // Capture the submitted request
+        const request = context.mock.method(globalThis, "fetch", async() => Response.json({results: [{_id: "4", title: "Published"}]}));
+
+        // Record completion
+        const done = context.mock.fn();
+
+        // Mount the editor
+        const {element, instance} = create('<input name="title" value="Draft"><button type="submit">Save</button>', {onSubmitDone: done});
+
+        // Initialize the editor
+        await instance.ready;
+
+        // Select the endpoint
+        element.setAttribute("entity", "report");
+
+        // Create the report
+        element.dispatchEvent(new Event("submit", {cancelable: true}));
+
+        // Wait for the response
+        await new Promise(resolve => setImmediate(resolve));
+
+        // Send a single request
+        assert.equal(request.mock.callCount(), 1);
+
+        // Read the outgoing body
+        const sent = request.mock.calls[0].arguments[0] as Request;
+
+        // Check the original title
+        assert.equal((await sent.formData()).get("title"), "Draft");
+
+        // Check the response id
+        assert.equal(element.querySelector("input")!.getAttribute("value_id"), "4");
+
+        // Check the updated title
+        assert.equal(element.querySelector("input")!.value, "Published");
+
+        // Complete once
+        assert.equal(done.mock.callCount(), 1);
+
+        // Release the submit button
+        assert.equal(element.querySelector("button")!.disabled, false);
+
+    });
+
+    // Submits a local form without making an HTTP request
+    it("submits a local form without making an HTTP request", async(context) => {
+
+        // Record unexpected requests
+        const request = context.mock.method(globalThis, "fetch", async() => Response.json({}));
+
+        // Record the local submission
+        const done = context.mock.fn();
+
+        // Create a local form
+        const {element, instance} = create('<input name="title" value="Local"><button type="submit">Save</button>', {onSubmitDone: done});
+
+        // Initialize the form
+        await instance.ready;
+
+        // Submit the form
+        assert.equal(element.dispatchEvent(new Event("submit", {cancelable: true})), false);
+
+        // Keep data local
+        assert.equal(request.mock.callCount(), 0);
+
+        // Complete once
+        assert.equal(done.mock.callCount(), 1);
+
+        // Check the local payload
+        assert.equal((done.mock.calls[0].arguments[2] as FormData).get("title"), "Local");
+
+        // Restore the submit control
+        assert.equal(element.querySelector("button")!.disabled, false);
+
+    });
+
     it("combines batch results in submission order and completes once", async(context) => {
 
         // Supply two distinct server responses
@@ -3245,5 +3341,63 @@ it("keeps rich text synchronized and releases the editor", async(context) => {
 
     // Release the editor once
     assert.equal(destroy.mock.callCount(), 1);
+
+});
+
+// Validates multiple required selections against a supplied payload
+it("validates multiple required selections against a supplied payload", async() => {
+
+    // Create a required list
+    const {element, instance} = create('<select name="team" required multiple><option value="a">Alpha</option></select>');
+
+    // Initialize the list
+    await instance.ready;
+
+    // Create an empty payload
+    const data = new FormData();
+
+    // Reject absent choices
+    assert.equal(instance.isValid(element, data), false);
+
+    // Submit an empty choice
+    data.set("team[]", "");
+
+    // Reject the empty choice
+    assert.equal(instance.isValid(element, data), false);
+
+    // Provide a valid choice
+    data.set("team[]", "a");
+
+    // Accept the supplied choice
+    assert.equal(instance.isValid(element, data), true);
+
+});
+
+// Restores an inequality embedded in each remote filter choice
+it("restores an inequality embedded in each remote filter choice", async(context) => {
+
+    // Remember the original address
+    const previous = window.location.href;
+
+    // Restore history after the test
+    context.after(() => window.history.replaceState({}, "", previous));
+
+    // Open a saved filter
+    window.history.replaceState({}, "", "/?filters[board][team][0]=!=a&filters[board][team][1]=!=b");
+
+    // Mount the operator and choices
+    const {element, instance} = create('<select data-operator-name="team" class="browser-default filter-operator"><option value="*">*</option><option value="!=">Exclude</option></select><select name="team" data-type="radio" multiple><option value="a">Alpha</option><option value="b">Beta</option></select>', {filter: true});
+
+    // Match the saved form
+    element.id = "board";
+
+    // Wait for restored choices
+    await instance.ready;
+
+    // Check the operator
+    assert.equal(element.querySelector("select")!.value, "!=");
+
+    // Check both selected values
+    assert.deepEqual(Array.from(element.querySelectorAll<HTMLOptionElement>("[name=team] option:checked"), option => option.value), ["a", "b"]);
 
 });
