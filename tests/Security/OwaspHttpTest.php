@@ -18,6 +18,8 @@ namespace Tests\Security;
 use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Library\File\MessagePack;
+use CrazyPHP\Library\String\Url;
+use CrazyPHP\Library\File\File;
 use PHPUnit\Runner\CodeCoverage;
 use Symfony\Component\Yaml\Yaml;
 use PHPUnit\Framework\TestCase;
@@ -162,6 +164,7 @@ final class OwaspHttpTest extends TestCase {
      * @param string|null $body Encoded payload
      * @param string $expected Expected results as JSON
      * @param string $type Request media type
+     * @param callable|null $probe Additional checks on the active loopback server
      * @return void
      */
     #[TestWith([
@@ -419,13 +422,24 @@ final class OwaspHttpTest extends TestCase {
      * @param string $type Request media type
      * @return array HTTP status, media type, headers and body
      */
-    private function _request(string $path, string $accept, string $method = "GET", ?string $body = null, string $type = "application/json"):array {
+    private function _request(string $path, string $accept, string $method = "GET", ?string $body = null, string $type = "application/json", ?callable $probe = null):array {
 
         # Prepare result
         $result = [];
 
         # Keep the server environment separate from application settings
         $environment = [];
+
+        # Scope the file cache to one server
+        if(str_starts_with($path, "/cached-state") || str_starts_with($path, "/browser/")){
+
+            # Select an isolated directory
+            $environment["CRAZY_HTTP_ROOT"] = sys_get_temp_dir()."/crazy-http-".bin2hex(random_bytes(6));
+
+            # Create an empty application root
+            mkdir($environment["CRAZY_HTTP_ROOT"], 0700);
+
+        }
 
         # Start with the same PHP binary as the parent
         $command = [
@@ -517,7 +531,16 @@ final class OwaspHttpTest extends TestCase {
             self::assertGreaterThan(0, (int) $address[1]);
 
             # Connect only to the fixture
-            $client = curl_init("http://127.0.0.1:".$address[1].$path);
+            $origin = "http://127.0.0.1:".$address[1];
+
+            # Run any additional HTTP client checks on this same server
+            if($probe !== null)
+
+                # Keep the target local and controlled by the test
+                $probe($origin);
+
+            # Open the final request
+            $client = curl_init($origin.$path);
 
             # Send the supplied payload without forcing a body for reads
             if($body !== null)
@@ -569,6 +592,12 @@ final class OwaspHttpTest extends TestCase {
             # Reap the child process
             proc_close($server);
 
+            # Remove the temporary application after the server exits
+            if(isset($environment["CRAZY_HTTP_ROOT"]))
+
+                # Restrict cleanup to the generated child directory
+                File::removeWithin(sys_get_temp_dir(), basename($environment["CRAZY_HTTP_ROOT"]));
+
         }
 
         # Attach executed lines to the current HTTP test
@@ -590,6 +619,218 @@ final class OwaspHttpTest extends TestCase {
 
         # Return result
         return $result;
+
+    }
+
+    /**
+     * Http Clients
+     *
+     * Check local response status using both supported HTTP clients.
+     *
+     * @return void
+     */
+    public function testHttpClients():void {
+
+        # Reuse the test server for independent client requests
+        $response = $this->_request("/cookie", "text/plain", probe: static function(string $origin):void {
+
+            # Validate the local URL
+            self::assertTrue(Url::check($origin."/cookie", true));
+
+            # Check the missing route
+            self::assertFalse(Url::check($origin."/missing", true));
+
+            # Check the status without redirect handling
+            self::assertSame(200, Url::getHttpResponseCode_using_curl($origin."/cookie", false));
+
+            # Read headers directly
+            self::assertSame(200, (int)Url::getHttpResponseCode_using_getheaders($origin."/cookie"));
+
+            # Check an unknown page
+            self::assertSame(404, (int)Url::getHttpResponseCode_using_getheaders($origin."/missing", false));
+
+        });
+
+        # Keep the server active for the final request
+        self::assertSame("ok", $response["body"]);
+
+        # Reject malformed addresses
+        self::assertFalse(Url::check("bad address"));
+
+    }
+
+    /**
+     * Parsed Bodies
+     *
+     * Exercise real request streams for structured and empty inputs.
+     *
+     * @return void
+     */
+    public function testParsedBodies():void {
+
+        # Define the expected fields
+        $data = ["name" => "Demo", "count" => "0"];
+
+        # Prepare a multipart field
+        $multipart = "--test-boundary\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nDemo\r\n--test-boundary--\r\n";
+
+        # Prepare request formats
+        $cases = [
+
+            ["PATCH", "application/json", json_encode($data), $data],
+
+            ["PUT", "application/x-www-form-urlencoded", http_build_query($data), $data],
+
+            ["PUT", "multipart/form-data; boundary=test-boundary", $multipart, ["name" => "Demo"]],
+
+            ["POST", "application/msgpack", MessagePack::encode($data), $data],
+
+            ["PATCH", "application/msgpack", MessagePack::encode($data), $data],
+
+            ["DELETE", "application/json", "", []],
+
+            ["OPTIONS", "text/plain", null, []]
+
+        ];
+
+        # Send each request
+        foreach($cases as [$method, $type, $body, $expected]){
+
+            # Use the same public controller endpoint
+            $response = $this->_request("/payload", "application/json", $method, $body, $type);
+
+            # Check the request outcome
+            self::assertSame(200, $response["status"], $method." ".$type." ".$response["body"]);
+
+            # Check the decoded fields
+            self::assertSame($expected, json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR)["fields"], $type);
+
+        }
+
+    }
+
+    /**
+     * Rendered Page State
+     *
+     * Check direct delivery and one-time retrieval using the page cookie.
+     *
+     * @return void
+     */
+    public function testRenderedPageState():void {
+
+        # Read page state with context
+        $response = $this->_request("/state", "application/json");
+
+        # Check the page request
+        self::assertSame(200, $response["status"], $response["body"]);
+
+        # Decode the reply
+        $data = json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR);
+
+        # Retain zero
+        self::assertSame(0, $data["count"]);
+
+        # Include context
+        self::assertArrayHasKey("_context", $data);
+
+        # Request the state through the SPA path
+        $response = $this->_request("/state?catch_state=true", "application/json");
+
+        # Keep both responses consistent
+        self::assertSame($data, json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR));
+
+        # Request the cached page
+        $cached = $this->_request("/cached-state?catch_state=true", "application/json");
+
+        # Verify the cache hit
+        self::assertSame(200, $cached["status"], $cached["body"]);
+
+        # Read the cached values
+        $result = json_decode($cached["body"], true, flags: JSON_THROW_ON_ERROR);
+
+        # Preserve the title
+        self::assertSame("Cached page", $result["title"]);
+
+        # Return the requested identifier
+        self::assertSame("test-state", $result["_uuid"]);
+
+        # Clear the browser marker
+        self::assertStringContainsString("crazy_state_uuid=", $cached["headers"]);
+
+    }
+
+    /**
+     * Request Metadata
+     *
+     * Expose only the fixture request headers selected by the controller.
+     *
+     * @return void
+     */
+    public function testRequestMetadata():void {
+
+        # Request the selected metadata
+        $response = $this->_request("/metadata", "application/json");
+
+        # Decode the metadata
+        $data = json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR);
+
+        # Check the host
+        self::assertStringContainsString("127.0.0.1:", $data["origin"]);
+
+        # Check the selected representation
+        self::assertSame("application/json", $data["accept"]);
+
+        # Check the request content type
+        self::assertSame("application/json", $data["type"]);
+
+        # Handle absent headers
+        self::assertNull($data["absent"]);
+
+    }
+
+    /**
+     * Browser Redirect
+     *
+     * Resolve the HTML route and preserve the query string.
+     *
+     * @return void
+     */
+    public function testBrowserRedirect():void {
+
+        # Request an HTML redirect
+        $response = $this->_request("/browser/redirect", "text/html");
+
+        # Require a temporary redirect
+        self::assertSame(302, $response["status"], $response["body"]);
+
+        # Keep the application path and query
+        self::assertStringContainsString("/help/?mode=compact", $response["headers"]);
+
+    }
+
+    /**
+     * Public Error Page
+     *
+     * Render a complete error document without exposing private diagnostics.
+     *
+     * @return void
+     */
+    public function testPublicErrorPage():void {
+
+        # Request an HTML error page
+        $response = $this->_request("/browser/error?lang=fr", "text/html");
+
+        # Keep the status code
+        self::assertSame(403, $response["status"], $response["body"]);
+
+        # Check the rendered template
+        self::assertStringContainsString("Public error", $response["body"]);
+
+        # Exclude server diagnostics
+        self::assertStringNotContainsString("PRIVATE_FIXTURE_DIAGNOSTIC", $response["body"]);
+
+        # Prevent shared caching
+        self::assertStringContainsString("private, no-store", $response["headers"]);
 
     }
 
