@@ -16,7 +16,6 @@ namespace CrazyPHP\Library\Cli;
  * Dependances
  */
 use CrazyPHP\Exception\CrazyException;
-use League\CLImate\Util\Reader\Stdin;
 use League\CLImate\CLImate;
 
 /**
@@ -46,41 +45,8 @@ class Command {
      */
     public static function confirm(string $question, ?CLImate $climate = null):bool {
 
-        # Keep the CLImate reader adapter local to the confirmation helper
-        $reader = new class extends Stdin {
-
-            /** Public Methods
-             ******************************************************
-             */
-
-            /**
-             * Line
-             *
-             * Read successive confirmations from the same standard input stream.
-             *
-             * @return string
-             * @throws CrazyException When standard input is closed
-             */
-            public function line():string {
-
-                # Preserve buffered answers for the next confirmation
-                $answer = fgets(STDIN);
-
-                # Distinguish closed input from an explicit empty answer
-                if($answer === false)
-
-                    # Explain how an automated caller can skip the prompt
-                    throw new CrazyException(
-                        "Confirmation requires an answer; input was closed. Use --yes (or -y) to skip yes/no prompts.",
-                        400
-                    );
-
-                # Let CLImate validate the answer and apply its default
-                return trim($answer);
-
-            }
-
-        };
+        # Read from the same standard input stream as form prompts
+        $reader = new InputReader(true);
 
         # Preserve the caller's styling or use a standard terminal
         $climate = $climate ?? new CLImate();

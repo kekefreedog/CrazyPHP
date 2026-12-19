@@ -14,6 +14,7 @@ namespace Tests\Library\Cli;
  * Dependances
  */
 use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
+use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Model\Partial\Delete as DeletePartial;
 use CrazyPHP\Library\File\Partial;
 use PHPUnit\Runner\CodeCoverage;
@@ -27,6 +28,12 @@ use CrazyPHP\Model\Env;
  * Verify explicit runtime selection, prompt bypass and literal argument forwarding.
  */
 class BootstrapTest extends TestCase {
+
+    /** @var array WINDOWS Select text menus without requiring an interactive terminal */
+    private const WINDOWS = [
+        "WINDIR"    =>  "C:\\Windows",
+        "OS"        =>  "Windows_NT"
+    ];
 
     /** @var string $_root Isolated application directory */
     private string $_root;
@@ -1094,6 +1101,188 @@ TYPESCRIPT;
 
         # Check the updated build settings
         $this->assertStringContainsString("production", file_get_contents($this->_root."/config/Front.yml"));
+
+    }
+
+    /**
+     * Test Extension Selection
+     *
+     * Ensure confirmations and the multiple choice prompt read consecutive lines.
+     *
+     * @param string $answer Final confirmation
+     * @param string $message Expected outcome
+     * @return void
+     */
+    #[TestWith([
+        "yes",
+        "Extension updated with success"
+    ])]
+    #[TestWith([
+        "no",
+        "Action canceled"
+    ])]
+    public function testExtensionSelection(string $answer, string $message):void {
+
+        # Select the first two available extensions regardless of directory order
+        [$status, $output, $error] = $this->_run("CrazyCommand", [
+            "update",
+            "extension"
+        ], "yes\na/b\n$answer\n", self::WINDOWS);
+
+        # Require a normal exit for both confirmation and cancellation
+        $this->assertSame(0, $status, $output.$error);
+
+        # This multiple choice field has no default
+        $this->assertStringNotContainsString("Undefined array key", $output.$error);
+
+        # Read the names as displayed to the user
+        $this->assertSame(1, preg_match('/a\. (\w+)\s+b\. (\w+)/', $output, $names));
+
+        # Check that both selected names reached the summary
+        $this->assertStringContainsString('["'.$names[1].'","'.$names[2].'"]', $output);
+
+        # Check that the last answer determines the action
+        $this->assertStringContainsString($message, $output);
+
+        # Only a confirmed update can start the backup
+        $this->assertSame($answer === "yes", str_contains($output, "Run backup scripts"));
+
+    }
+
+    /**
+     * Test Invalid Extension Selection
+     *
+     * @param string $input Selection or closed input
+     * @param string $message Expected validation error
+     * @return void
+     */
+    #[TestWith([
+        "\n",
+        "Empty value for name"
+    ])]
+    #[TestWith([
+        "invalid\n",
+        "Empty value for name"
+    ])]
+    #[TestWith([
+        "",
+        "Form requires an answer"
+    ])]
+    public function testInvalidExtensionSelection(string $input, string $message):void {
+
+        # Skip confirmations only, leaving the required field active
+        [$status, $output, $error] = $this->_run("CrazyCommand", [
+            "update",
+            "extension",
+            "--yes"
+        ], $input, self::WINDOWS);
+
+        # Fail before running any update step
+        $this->assertSame(1, $status, $output.$error);
+
+        # Explain the missing or invalid answer
+        $this->assertStringContainsString($message, $output.$error);
+
+        # Prevent side effects
+        $this->assertStringNotContainsString("Run backup scripts", $output);
+
+    }
+
+    /**
+     * Test Missing Partial Choices
+     *
+     * @return void
+     */
+    public function testMissingPartialChoices():void {
+
+        # Request deletion in a project without registered partials
+        [$status, $output, $error] = $this->_run("CrazyCommand", [
+            "delete",
+            "partial",
+            "--yes"
+        ], "", self::WINDOWS);
+
+        # Expect an empty selection error
+        $this->assertSame(1, $status, $output.$error);
+
+        # Report why there was no prompt
+        $this->assertStringContainsString("No items found", $output.$error);
+
+    }
+
+    /**
+     * Test Docker Form
+     *
+     * @param string $answer Final confirmation
+     * @return void
+     */
+    #[TestWith([
+        "yes"
+    ])]
+    #[TestWith([
+        "no"
+    ])]
+    public function testDockerForm(string $answer):void {
+
+        # Prepare a project without database services
+        mkdir($this->_root."/config");
+
+        # Set the application name and public directory
+        file_put_contents($this->_root."/config/App.yml", "App:\n  name: fixture\n  public: public\n");
+
+        # Leave database services empty
+        file_put_contents($this->_root."/config/Database.yml", "Database:\n  collection: {}\n");
+
+        # Choose Apache, accept the default HTTP mode and supply a custom port
+        [$status, $output, $error] = $this->_run("CrazyDocker", [
+            "new"
+        ], "yes\nb\n\n8123\n$answer\n", self::WINDOWS);
+
+        # Require a normal exit
+        $this->assertSame(0, $status, $output.$error);
+
+        # Check the final preview before either decision
+        $this->assertStringContainsString("HTTP port: 8123", $output);
+
+        # Skip HTTPS configuration for HTTP
+        $this->assertStringNotContainsString("HTTPS hostname", $output);
+
+        # Locate the generated settings
+        $file = $this->_root."/config/Docker.yml";
+
+        # Check the recorded commands without connecting to a Docker daemon
+        $built = in_array([
+            "compose",
+            "build"
+        ], $this->_calls(), true);
+
+        # Only run a build after explicit confirmation
+        $this->assertSame($answer === "yes", $built);
+
+        # Check the resulting files
+        if($answer === "yes"){
+
+            # Read the generated configuration
+            $settings = file_get_contents($file);
+
+            # Preserve the selected web server
+            $this->assertStringContainsString("type: apache", $settings);
+
+            # Preserve the explicit port instead of silently using the default
+            $this->assertStringContainsString("http_port: 8123", $settings);
+
+        }else{
+
+            # Confirm cancellation
+            $this->assertStringContainsString("Action canceled", $output);
+
+            # Keep the application configuration untouched
+            $this->assertFileDoesNotExist($file);
+
+            # Do not generate a stack
+            $this->assertFileDoesNotExist($this->_root."/docker-compose.yml");
+
+        }
 
     }
 
