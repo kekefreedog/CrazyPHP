@@ -146,8 +146,8 @@ class Form {
                             # Push index in accepted value with value
                             $acceptedValues[$index] = $k;
                         
-                            # Increment index
-                            $index++;
+                            # Advance the menu label from a through z, then aa
+                            $index = str_increment($index);
 
                         }
 
