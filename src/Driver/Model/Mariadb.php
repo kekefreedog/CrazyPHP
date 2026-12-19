@@ -675,8 +675,8 @@ class Mariadb implements CrazyDriverModel {
                     # Check if type if date of dateime and value is today()
                     if(
                         (
-                            $item["type"] === "DATE" || 
-                            $item["type"] === "DATE"
+                            $item["type"] === "DATE" ||
+                            $item["type"] === "DATETIME"
                         )
                     ){
 
@@ -1183,7 +1183,7 @@ class Mariadb implements CrazyDriverModel {
                 foreach($options["fields"] as $field)
 
                     # If not already on fields
-                    if(!in_array($field, $this->_fields))
+                    if(!in_array($field, $this->_fields ?? [], true))
 
                         # Push in fields
                         $this->_fields[] = $field;
