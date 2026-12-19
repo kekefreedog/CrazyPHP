@@ -111,8 +111,8 @@ class ExceptionResponse {
             # Render the themed error page without passing the original throwable to state
             $this->render = static function(array $data):Response {
 
-                # Prepare result
-                $result = null;
+                # Prepare the HTML response
+                $result = new Response();
 
                 # Resolve the existing application template through the framework file abstraction
                 $templatePath = File::path("@app_root/app/Environment/Page/Error/template.hbs");
@@ -134,8 +134,8 @@ class ExceptionResponse {
                     ->render()
                 ;
 
-                # Prepare the controlled HTML response
-                $result = (new Response())
+                # Attach the public document and its status
+                $result
                     ->setStatusCode($data["errors"][0]["code"])
                     ->setContent($structure)
                 ;
@@ -150,14 +150,14 @@ class ExceptionResponse {
             # Serialize supported JSON, YAML and MessagePack envelopes without API configuration dependencies
             $this->render = function(array $data):Response {
 
-                # Prepare result
-                $result = null;
+                # Prepare the structured response
+                $result = new Response();
 
                 # Select only a registered structured encoder
                 $encoder = File::MIMTYPE_TO_CLASS[$this->mimeType];
 
                 # Encode the sanitized envelope before passing it to the response body
-                $result = (new Response())
+                $result
                     ->setContentType($this->mimeType, $this->mimeType === "application/msgpack" ? null : "UTF-8")
                     ->setStatusCode($data["errors"][0]["code"])
                     ->setContent($encoder::encode($data))

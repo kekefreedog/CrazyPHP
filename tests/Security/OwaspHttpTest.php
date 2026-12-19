@@ -63,6 +63,12 @@ final class OwaspHttpTest extends TestCase {
         500
     ], "SPA state error")]
     #[TestWith([
+        "/browser/error?lang=fr&catch_state=1",
+        "text/html",
+        "application/json",
+        403
+    ], "Forbidden page state")]
+    #[TestWith([
         "/error",
         "text/yaml",
         "text/yaml",
@@ -829,8 +835,11 @@ final class OwaspHttpTest extends TestCase {
         # Keep the status code
         self::assertSame(403, $response["status"], $response["body"]);
 
-        # Check the rendered template
-        self::assertStringContainsString("Public error", $response["body"]);
+        # Serve a document on direct navigation
+        self::assertSame("text/html", $response["type"]);
+
+        # Render the public status detail in the page template
+        self::assertStringContainsString("Public error Forbidden", $response["body"]);
 
         # Exclude server diagnostics
         self::assertStringNotContainsString("PRIVATE_FIXTURE_DIAGNOSTIC", $response["body"]);
