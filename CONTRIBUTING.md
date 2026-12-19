@@ -284,6 +284,34 @@ or database combinations when reviewing image updates.
 | `composer audit --locked`      | Known advisories for the local Composer lockfile.                                                                                              |
 | `npm audit --package-lock-only` | Known advisories for the locked npm dependency tree.                                                                                           |
 
+### SQL integration tests
+
+The PHP coverage job starts disposable MariaDB 11.4 and PostgreSQL 16
+services. Both the MySQL and MariaDB drivers run against MariaDB. The
+job checks the PHPUnit report for missing or skipped SQL tests. Their
+coverage is part of the existing PHP Clover report. The framework uses
+FluentPDO as a development dependency to test SQL writes. Generated
+applications keep their existing database-specific dependencies.
+
+Locally, the SQL tests skip by default. To run them, install `pdo_mysql`
+and `pdo_pgsql` and point the following variables at **disposable test
+servers only**. Never use application databases.
+
+- Set `CRAZY_SQL_TEST_DSN` (for example `mysql:host=127.0.0.1;port=3306`),
+  `CRAZY_SQL_TEST_USER` and `CRAZY_SQL_TEST_PASSWORD`. Each test creates
+  and drops a randomly named database.
+- Set `CRAZY_PG_TEST_HOST`, `CRAZY_PG_TEST_PORT`, `CRAZY_PG_TEST_DATABASE`,
+  `CRAZY_PG_TEST_USER` and `CRAZY_PG_TEST_PASSWORD`. The user must be able
+  to create schemas. Each test rolls back its transaction.
+
+Run both suites with the variables exported in your shell.
+
+```sh
+php vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite \
+  tests/Library/Database/SqlFilterIntegrationTest.php \
+  tests/Library/Database/PostgresqlIntegrationTest.php
+```
+
 ### Static analysis
 
 Run `composer analyse` from the framework root. The [PHPStan configuration](phpstan.neon)

@@ -19,6 +19,7 @@ use PHPUnit\Framework\Attributes\Depends;
 use CrazyPHP\Library\File\Composer;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Library\File\File;
+use CrazyPHP\Library\File\Json;
 use CrazyPHP\Model\Env;
 
 /**
@@ -162,6 +163,73 @@ class ComposerTest extends TestCase{
 
     }
     
+    /**
+     * Test Composer License Choices
+     *
+     * Distinguish alternative licenses from mandatory combinations in lock metadata.
+     *
+     * @return void
+     */
+    public function testLicenseChoices():void {
+
+        # Use a separate lock name to isolate the dependency cache
+        $path = self::TEST_PATH."license-choices.lock";
+
+        # Exercise the same metadata format for runtime and development packages
+        Json::create($path, [
+            "packages"        =>  [
+                [
+                    "name"       =>  "fixture/choice",
+                    "license"    =>  [
+                        "Apache-2.0",
+                        "GPL-2.0+"
+                    ]
+                ],
+                [
+                    "name"       =>  "fixture/required",
+                    "license"    =>  [
+                        "(MIT AND GPL-3.0-only)"
+                    ]
+                ],
+                [
+                    "name"       =>  "fixture/single",
+                    "license"    =>  "GPL-2.0-only"
+                ],
+                [
+                    "name"    =>  "fixture/unspecified"
+                ]
+            ],
+            "packages-dev"    =>  [
+                [
+                    "name"       =>  "fixture/reversed",
+                    "license"    =>  [
+                        "GPL-2.0+",
+                        "Apache-2.0"
+                    ]
+                ],
+                [
+                    "name"       =>  "fixture/restricted",
+                    "license"    =>  [
+                        "AGPL-3.0-only",
+                        " ",
+                        "LGPL-2.1-only"
+                    ]
+                ]
+            ]
+        ]);
+
+        # Scan the fixture with the public lock file API
+        $flagged = Composer::detectNonCommercialDependecies($path);
+
+        # Report each restricted package once and preserve the input order
+        $this->assertSame([
+            "fixture/required",
+            "fixture/single",
+            "fixture/restricted"
+        ], array_column($flagged, "name"));
+
+    }
+
     /** Public constants
      ******************************************************
      */

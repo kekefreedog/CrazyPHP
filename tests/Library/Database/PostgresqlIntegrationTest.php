@@ -227,6 +227,72 @@ class PostgresqlIntegrationTest extends TestCase {
     }
 
     /**
+     * Test Database Defaults
+     *
+     * Exercise a generated identity and date defaults in the session time zone.
+     *
+     * @return void
+     */
+    public function testDatabaseDefaults():void {
+
+        # Use the connection bound to the fixture transaction
+        $driver = new Postgresql();
+
+        # Create a schedule without requiring any caller-supplied values
+        $driver->createTable("Schedule", [
+            [
+                "name"    =>  "id",
+                "type"    =>  "BIGINT"
+            ],
+            [
+                "name"       =>  "label",
+                "type"       =>  "VARCHAR",
+                "default"    =>  "Team's schedule"
+            ],
+            [
+                "name"       =>  "start_date",
+                "type"       =>  "DATE",
+                "default"    =>  "yesterday()"
+            ],
+            [
+                "name"       =>  "created_on",
+                "type"       =>  "DATE",
+                "default"    =>  "today()"
+            ],
+            [
+                "name"       =>  "end_date",
+                "type"       =>  "DATE",
+                "default"    =>  "tomorrow()"
+            ]
+        ]);
+
+        # Ask PostgreSQL to fill every column
+        $id = $driver->insertToTable("Schedule", []);
+
+        # Read the stored row from the isolated table
+        $row = $driver->findOne("Schedule");
+
+        # Match the generated key returned by the insert
+        $this->assertSame($id, $row["id"]);
+
+        # Preserve the apostrophe in the literal default
+        $this->assertSame("Team's schedule", $row["label"]);
+
+        # Use PostgreSQL's transaction date to avoid differences with the PHP clock
+        $dates = $this->_client->query("SELECT CURRENT_DATE - 1, CURRENT_DATE, CURRENT_DATE + 1")
+            ->fetch(PDO::FETCH_NUM)
+        ;
+
+        # Compare the complete date range with the server calendar
+        $this->assertSame($dates, [
+            $row["start_date"],
+            $row["created_on"],
+            $row["end_date"]
+        ]);
+
+    }
+
+    /**
      * Test Duplicate Key Errors
      *
      * @return void

@@ -333,36 +333,6 @@ parameters:
 			path: src/Library/Database/Driver/Mangodb.php
 
 		-
-			message: '#^Call to method deleteFrom\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mariadb.php
-
-		-
-			message: '#^Call to method insertInto\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mariadb.php
-
-		-
-			message: '#^Call to method update\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mariadb.php
-
-		-
-			message: '#^Instantiated class Envms\\FluentPDO\\Query not found\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mariadb.php
-
-		-
-			message: '#^Property CrazyPHP\\Library\\Database\\Driver\\Mariadb\:\:\$manager has unknown class Envms\\FluentPDO\\Query as its type\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mariadb.php
-
-		-
 			message: '#^Undefined variable\: \$options$#'
 			identifier: variable.undefined
 			count: 1
@@ -397,36 +367,6 @@ parameters:
 			identifier: empty.variable
 			count: 2
 			path: src/Library/Database/Driver/Mariadb.php
-
-		-
-			message: '#^Call to method deleteFrom\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mysql.php
-
-		-
-			message: '#^Call to method insertInto\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mysql.php
-
-		-
-			message: '#^Call to method update\(\) on an unknown class Envms\\FluentPDO\\Query\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mysql.php
-
-		-
-			message: '#^Instantiated class Envms\\FluentPDO\\Query not found\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mysql.php
-
-		-
-			message: '#^Property CrazyPHP\\Library\\Database\\Driver\\Mysql\:\:\$manager has unknown class Envms\\FluentPDO\\Query as its type\.$#'
-			identifier: class.notFound
-			count: 1
-			path: src/Library/Database/Driver/Mysql.php
 
 		-
 			message: '#^Undefined variable\: \$options$#'

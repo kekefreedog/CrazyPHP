@@ -18,6 +18,26 @@ permissions:
 jobs:
   phpunit:
     runs-on: ubuntu-latest
+    # Keep both disposable databases on the runner's loopback interface.
+    services:
+      mariadb:
+        image: mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
+        env:
+          MARIADB_ROOT_PASSWORD: fixture-${{ github.run_id }}
+        ports:
+          - "127.0.0.1::3306"
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=3s --health-timeout=5s --health-retries=20
+      postgres:
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+        env:
+          POSTGRES_PASSWORD: fixture-${{ github.run_id }}
+        ports:
+          - "127.0.0.1::5432"
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval=3s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,10 +45,29 @@ jobs:
       - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: "8.3"
+          extensions: pdo_mysql, pdo_pgsql
           coverage: pcov
           tools: composer
       - run: composer install --no-interaction --no-progress
-      - run: composer test:coverage
+      - name: Run library coverage with SQL integration tests
+        env:
+          CRAZY_SQL_TEST_DSN: mysql:host=127.0.0.1;port=${{ job.services.mariadb.ports['3306'] }}
+          CRAZY_SQL_TEST_PASSWORD: fixture-${{ github.run_id }}
+          CRAZY_PG_TEST_HOST: 127.0.0.1
+          CRAZY_PG_TEST_PORT: ${{ job.services.postgres.ports['5432'] }}
+          CRAZY_PG_TEST_PASSWORD: fixture-${{ github.run_id }}
+        run: composer test:coverage -- --log-junit .cache/coverage/php/tests.xml
+      - name: Require both SQL suites to run without skips
+        shell: python
+        run: |
+          from xml.etree import ElementTree
+
+          report = ElementTree.parse(".cache/coverage/php/tests.xml")
+          for name in ("SqlFilterIntegrationTest", "PostgresqlIntegrationTest"):
+              cases = [case for case in report.iter("testcase") if case.get("class", "").endswith("\\" + name)]
+              if not cases or any(case.find("skipped") is not None for case in cases):
+                  raise SystemExit(f"{name} was missing or skipped tests")
+              print(f"{name} passed {len(cases)} tests")
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: php-coverage
