@@ -52,6 +52,25 @@ checks the package names against `dependencies`, `optionalDependencies` and
 apps can keep their frontend build packages in `devDependencies` because
 they serve compiled assets from `public/dist`.
 
+### Replay a generated test case
+
+The [frontend property tests](tests/Front/Library/Utility/Properties.test.ts)
+run with `npm test` and the Node.js 20 and 24 CI jobs. Each test uses
+[fast-check](https://fast-check.dev/) to generate 200 examples. One checks
+that MessagePack preserves page data with and without gzip. The other checks
+batch sizes, order and the original input when splitting arrays.
+
+On failure, fast-check reports a seed and a reduced example. Replace the
+sample seed below with the reported value and rerun on the same commit
+with the locked dependencies installed.
+
+```sh
+FC_SEED=20261219 node --import tsx --test tests/Front/Library/Utility/Properties.test.ts
+```
+
+Omit `FC_SEED` to generate fresh examples. When fixing a regression, add
+the reduced example to the corresponding utility's unit tests.
+
 ## Build from source
 
 The PHP library loads through Composer's PSR-4 autoloader. The frontend ships
