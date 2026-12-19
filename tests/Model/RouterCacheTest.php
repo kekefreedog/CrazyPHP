@@ -26,7 +26,11 @@ use CrazyPHP\Library\File\Config;
 use Nyholm\Psr7\ServerRequest;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
+use CrazyPHP\Model\Router\Create;
+use CrazyPHP\Model\Context;
 use CrazyPHP\Model\Env;
+use CrazyPHP\Core\Core;
+use RuntimeException;
 
 /**
  * Router Cache Test
@@ -443,6 +447,282 @@ YAML);
         LibraryRouter::parseRouter([
             "patterns"    =>  "/demo"
         ]);
+
+    }
+
+    /**
+     * Route Context
+     *
+     * Select a named route and preserve request parameters through updates.
+     *
+     * @return void
+     */
+    public function testRouteContext():void {
+
+        # Activate the configured route
+        Context::setCurrentRoute("Page");
+
+        # Confirm the name is present
+        $this->assertTrue(Context::has("routes.current.name"));
+
+        # Read a single attribute
+        $this->assertSame("Page", Context::getCurrentRoute("name"));
+
+        # Check the complete route
+        $this->assertSame(["/page"], Context::getCurrentRoute()["patterns"]);
+
+        # Read a named subset
+        $this->assertSame(["name" => "Page"], Context::getCurrentRoute(["name"]));
+
+        # Read an absent attribute
+        $this->assertNull(Context::getCurrentRoute("missing"));
+
+        # Set the request parameters
+        Context::set(["id" => "42", "lang" => "en"], "routes.current.parameters");
+
+        # Update one declared parameter
+        Context::update(["lang" => "fr"], "routes.current.parameters");
+
+        # Read the original parameter
+        $this->assertSame("42", Context::getParameters("id"));
+
+        # Check the merged parameters
+        $this->assertSame(["id" => "42", "lang" => "fr"], Context::getParameters(["id", "lang"]));
+
+        # Read all parameters without a selector
+        $this->assertSame(["id" => "42", "lang" => "fr"], Context::getParameters());
+
+        # Ignore undeclared paths during updates
+        Context::update("unused", "routes.unknown");
+
+        # Verify that the missing path was not created
+        $this->assertFalse(Context::has("routes.unknown"));
+
+    }
+
+    /**
+     * Unselected Route
+     *
+     * Require a route before reading request attributes.
+     *
+     * @return void
+     */
+    public function testUnselectedRoute():void {
+
+        # Skip empty route selection
+        Context::setCurrentRoute("");
+
+        # Expect the context error
+        $this->expectException(CrazyException::class);
+
+        # Request an unselected route
+        Context::getCurrentRoute();
+
+    }
+
+    /**
+     * Controller Actions
+     *
+     * Discover camel-case actions and keep explicit GET and POST handlers separate.
+     *
+     * @return void
+     */
+    public function testControllerActions():void {
+
+        # Create an isolated routing adapter
+        $adapter = new FastRoute();
+
+        # Register a GET action
+        $adapter->addGetRoute("entry", $this, "actionReadItem");
+
+        # Register a POST action
+        $adapter->addPostRoute("entry", $this, "actionWriteItem");
+
+        # Discover the controller actions
+        $adapter->fetchActions($this, ["ReadItem" => "GET", "WriteItem" => "POST"]);
+
+        # Check direct registration
+        $this->assertSame("read", $adapter->callRoute("entry"));
+
+        # Check action discovery
+        $this->assertSame("read", $adapter->callRoute("read-item"));
+
+        # Switch to a POST request
+        $_SERVER["REQUEST_METHOD"] = "POST";
+
+        # Check the POST action
+        $this->assertSame("write", $adapter->callRoute("entry"));
+
+        # Check the discovered action
+        $this->assertSame("write", $adapter->callRoute("write-item"));
+
+        # Wrap the adapter
+        $router = new CoreRouter($adapter);
+
+        # Check the default handler
+        $this->assertIsCallable($router->getNoProcessorErrorHandler());
+
+        # Require a routing error
+        $this->expectException(RuntimeException::class);
+
+        # Report an unknown route
+        $router->noProcessorFoundErrorHandler("/missing");
+
+    }
+
+    /**
+     * Generated Controllers
+     *
+     * Generate API and asset controllers in a disposable application.
+     *
+     * @return void
+     */
+    public function testGeneratedControllers():void {
+
+        # Provide an empty collection for each controller type
+        $GLOBALS[Config::PREFIX]["Router"]["Router"] = ["api" => [], "asset" => []];
+
+        # Check both generation paths
+        foreach(["api" => "Api/v1", "asset" => "Assets"] as $type => $folder){
+
+            # Supply creation inputs
+            $values = ["type" => $type, "name" => "Example", "prefix" => "", "methods" => "get"];
+
+            # Prepare the generator fields
+            $fields = [];
+
+            # Process each form input
+            foreach($values as $name => $value)
+
+                # Bind a named input
+                $fields[] = [
+                    "name"     =>  $name,
+                    "value"    =>  $value,
+                    "type"     =>  "VARCHAR"
+                ];
+
+            # Create the router generator
+            $generator = new Create(["router" => $fields]);
+
+            # Prepare paths and method names
+            $generator->runPrepareRouter();
+
+            # Render a controller
+            $generator->runCreateControllerFile();
+
+            # Read its source
+            $source = file_get_contents($this->_root."/app/Controller/".$folder."/Example.php");
+
+            # Verify the namespace
+            $this->assertStringContainsString("namespace App\\Controller\\".str_replace("/", "\\", $folder), $source);
+
+            # Verify the class name
+            $this->assertStringContainsString("class Example", $source);
+
+        }
+
+    }
+
+    /**
+     * Return the read action marker.
+     *
+     * @return string
+     */
+    public function actionReadItem():string {
+
+        # Identify this action
+        $result = "read";
+
+        # Return result
+        return $result;
+
+    }
+
+    /**
+     * Return the write action marker.
+     *
+     * @return string
+     */
+    public function actionWriteItem():string {
+
+        # Identify this action
+        $result = "write";
+
+        # Return result
+        return $result;
+
+    }
+
+    /**
+     * Kernel Dispatch
+     *
+     * Boot the generated kernel and resolve the current route without its query string.
+     *
+     * @return void
+     */
+    public function testKernelDispatch():void {
+
+        # Load the application kernel template
+        require_once dirname(__DIR__, 2)."/resources/Php/app/Core/Kernel.php";
+
+        # Load a controller fixture
+        require_once __DIR__."/Fixtures/Page.php";
+
+        # Add a controller to the app route
+        $this->_replaceConfig("Router", "name: Page", "name: Page\n      controller: 'Tests\\Core\\Page'");
+
+        # Provide a controller for the API route
+        $this->_replaceConfig("Api", "name: Item", "name: Item\n        controller: 'Tests\\Core\\Page'");
+
+        # Select the request URL
+        $_SERVER["REQUEST_URI"] = "/page?lang=fr";
+
+        # Choose a routing adapter
+        $this->_replaceConfig("Router", "Router:", "Router:\n  vendor: fast-route\n  prefix: {api: api}\n  type: []");
+
+        # Load the configured application
+        $core = new Core();
+
+        # Supply application defaults
+        $core->setEnv(["locale" => "fr"]);
+
+        # Check application initialization
+        $this->assertSame("fr", Env::get("locale"));
+
+        # Prepare routes
+        $core->runRoutersPreparation();
+
+        # Prepare middleware
+        $core->runMiddlewaresPreparation();
+
+        # Dispatch the current URI
+        $core->runRouterRedirection();
+
+        # Read the current route
+        $this->assertSame("Page", Context::getCurrentRoute("name"));
+
+        # Check the controller execution
+        $this->assertSame("dispatched", Context::get("marker"));
+
+    }
+
+    /**
+     * Malformed Route
+     *
+     * Reject incomplete route definitions before compiling them.
+     *
+     * @return void
+     */
+    public function testMalformedRoute():void {
+
+        # Skip empty route groups
+        $this->assertSame([], LibraryRouter::parseRouter([]));
+
+        # Expect a missing controller
+        $this->expectExceptionMessage("Controller class is missing");
+
+        # Try a single pattern and HTTP method
+        LibraryRouter::parseRouter(["patterns" => "page", "name" => "Page", "methods" => "GET"]);
 
     }
 

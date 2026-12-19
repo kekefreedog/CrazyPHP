@@ -1420,4 +1420,108 @@ TYPESCRIPT;
 
     }
 
+    /**
+     * Service Commands
+     *
+     * Dispatch confirmed commands to the correct service method.
+     *
+     * @return void
+     */
+    public function testServiceCommands():void {
+
+        # Create configuration for the fixture application
+        mkdir($this->_root."/config");
+
+        # Declare the application worker extension
+        file_put_contents($this->_root."/config/Extension.json", '{"Extension":{"installed":{"CrazyWorkers":{"name":"CrazyWorkers"}}}}');
+
+        # Provide router configuration
+        file_put_contents($this->_root."/config/Router.yml", "Router: {app: []}\n");
+
+        # Load the recorder only in the temporary application
+        $recorder = var_export(__DIR__."/WorkerRecorder.php", true);
+
+        # Register the recorder for both service interfaces
+        $bootstrap = "require_once ".$recorder.";";
+
+        # Register a substitute for Workerman
+        $bootstrap .= 'class_alias(Tests\Library\Cli\WorkerRecorder::class, "Workerman\Worker");';
+
+        # Register a substitute for the application worker
+        $bootstrap .= 'class_alias(Tests\Library\Cli\WorkerRecorder::class, "App\Library\CrazyWorker");';
+
+        # Use the service doubles only in the isolated application
+        file_put_contents($this->_root."/vendor/autoload.php", $bootstrap, FILE_APPEND);
+
+        # Exercise both entry points
+        foreach(["CrazyWorkers" => "worker", "CrazyWebsocket" => "socket"] as $entry => $service){
+
+            # Exercise each service command
+            foreach(["run" => "start", "stop" => "stop"] as $command => $expected){
+
+                # Confirm startup and the requested action
+                [$status, $output, $error] = $this->_run($entry, [$command], "yes\nyes\n");
+
+                # Require success
+                $this->assertSame(0, $status, $output.$error);
+
+                # Check the observed operation
+                $this->assertStringContainsString($service.":".$expected, $output, $error);
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Router Type Commands
+     *
+     * Generate and remove a router type in the temporary application.
+     *
+     * @return void
+     */
+    public function testRouterTypeCommands():void {
+
+        # Prepare the application configuration
+        mkdir($this->_root."/config");
+
+        # Create an empty registry
+        $path = $this->_root."/config/Router.json";
+
+        # Seed the registry
+        file_put_contents($path, '{"Router":{"type":[]}}');
+
+        # Choose a name and a regular expression
+        [$status, $output, $error] = $this->_run("CrazyCommand", ["new", "routerType", "--yes"], "slug\n([a-z]+)\n", self::WINDOWS);
+
+        # Check the creation command
+        $this->assertSame(0, $status, $output.$error);
+
+        # Read the recorded type
+        $type = json_decode(file_get_contents($path), true)["Router"]["type"][0];
+
+        # Check its name
+        $this->assertSame("slug", $type["name"]);
+
+        # Locate the generated script
+        $script = $this->_root."/app/Library/Router/Type/Slug.php";
+
+        # Check the generated class
+        $this->assertFileExists($script);
+
+        # Select the generated type
+        [$status, $output, $error] = $this->_run("CrazyCommand", ["delete", "routerType", "--yes"], "a\n", self::WINDOWS);
+
+        # Check the deletion command
+        $this->assertSame(0, $status, $output.$error);
+
+        # Confirm the script was removed
+        $this->assertFileDoesNotExist($script);
+
+        # Confirm the registry is empty
+        $this->assertSame([], json_decode(file_get_contents($path), true)["Router"]["type"]);
+
+    }
+
 }
