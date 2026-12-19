@@ -300,8 +300,18 @@ Both CodeQL and PHPStan run on pull requests, pushes to `main` and weekly.
 
 ### Coverage and other scans
 
-The [Testing workflow](.github/workflows/testing.yml) uploads the two coverage
-reports as separate artifacts. The [Security workflow](.github/workflows/security.yml)
+The [Testing workflow](.github/workflows/testing.yml) saves the Clover and LCOV
+reports as `php-coverage` and `frontend-coverage` artifacts on GitHub. After
+the tests pass, a separate job uses GitHub OIDC to send both reports and
+commit metadata to [Codecov](https://app.codecov.io/gh/kekefreedog/CrazyPHP/tree/main)
+on pushes to `main` and internal pull requests. Fork and Dependabot pull
+requests keep their reports on GitHub and skip the upload.
+
+The README badge shows combined coverage on `main`. The TypeScript report
+includes only files loaded by the tests. For a pull request, check its
+own commit on Codecov or download the two artifacts from the workflow run.
+
+The [Security workflow](.github/workflows/security.yml)
 checks pull requests, pushes to `main` and a weekly schedule. It audits
 a fresh Composer resolution and the committed npm lockfile. It also runs
 Semgrep's `p/ci` rules on `src`, `bin` and `resources`, failing on error-level

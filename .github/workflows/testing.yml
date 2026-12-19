@@ -1,7 +1,7 @@
 # #
 # Library Tests
 #
-# Test PHP and TypeScript and collect coverage reports.
+# Test PHP and TypeScript and publish their combined coverage.
 #
 # @package    kzarshenas/crazyphp
 # @author     kekefreedog <kevin.zarshenas@gmail.com>
@@ -63,3 +63,49 @@ jobs:
           path: .cache/coverage/front.info
           include-hidden-files: true
           if-no-files-found: error
+
+  # Keep OIDC access separate from dependency installation and test execution.
+  codecov:
+    name: Publish coverage to Codecov
+    needs:
+      - phpunit
+      - front
+    if: >-
+      github.repository == 'kekefreedog/CrazyPHP' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login != 'dependabot[bot]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the tested revision for path mapping
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the PHP Clover report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: php-coverage
+          path: .cache/coverage/php
+      - name: Download the frontend LCOV report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-coverage
+          path: .cache/coverage
+      - name: Require both reports before uploading
+        run: |
+          test -s .cache/coverage/php/clover.xml
+          test -s .cache/coverage/front.info
+      - name: Upload both reports together
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          files: .cache/coverage/php/clover.xml,.cache/coverage/front.info
+          disable_search: true
+          disable_telem: true
+          plugins: noop
+          fail_ci_if_error: true
