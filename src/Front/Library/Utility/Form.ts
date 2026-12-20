@@ -1124,8 +1124,11 @@ export default class Form {
                             // If array
                             if(Array.isArray(result.results ?? false)) result.results.push(...temp.results ?? []);
 
-                            // If object
-                            else if(typeof (result.results ?? false) === "object") result = {...result.results ?? {}, ...temp.results ?? {}};
+                            // Merge object results in submission order
+                            else if(typeof (result.results ?? false) === "object")
+
+                                // Keep the first response's metadata and results envelope
+                                result.results = {...result.results, ...temp.results ?? {}};
 
                             // If string
                             else result += temp ? `,${temp ?? ""}` : "";
