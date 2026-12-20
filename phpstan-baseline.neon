@@ -573,12 +573,6 @@ parameters:
 			path: src/Library/Migration/Migration.php
 
 		-
-			message: '#^Variable \$previewResult might not be defined\.$#'
-			identifier: variable.undefined
-			count: 1
-			path: src/Library/Migration/Migration.php
-
-		-
 			message: '#^Access to undefined constant static\(CrazyPHP\\Library\\Model\\CrazyModel\)\:\:STORYLINE\.$#'
 			identifier: classConstant.notFound
 			count: 1
