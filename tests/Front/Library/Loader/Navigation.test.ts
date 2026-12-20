@@ -1671,15 +1671,62 @@ it("rejects a script when the browser refuses insertion", async() => {
 
 });
 
+// A page should keep a single register across successive client-side redirects
+it("reuses the router when redirecting to two paths without a reload", async() => {
+
+    // Keep the register's metadata in memory
+    mock.method(localforage, "createInstance", () => ({
+        ready: async() => undefined,
+        getItem: async() => null,
+        setItem: async(_key:string, value:unknown) => value,
+    }));
+
+    // Return a valid empty route collection
+    const request = mock.method(globalThis, "fetch", async() => Response.json({
+        results: {config: {Router: {app: []}}},
+    }));
+
+    // Observe the paths received by the register
+    const redirect = mock.method(Pageregister.prototype, "redirect", () => undefined);
+
+    // Observe registration before resolving the request
+    const ready = new Promise<Event>(resolve => document.addEventListener("routerReady", resolve, {once: true}));
+
+    // Start on a single page instance
+    const page = new searchPage();
+
+    // Follow two paths during registration
+    page.redirectTo("/reports");
+
+    // Include a filter in the second path
+    page.redirectTo("/reports?active=1");
+
+    // Wait for the real cache initialization
+    await ready;
+
+    // Load the register only once
+    assert.equal(request.mock.callCount(), 1);
+
+    // Send both original paths to the same register
+    assert.deepEqual(redirect.mock.calls.map(call => call.arguments[0]), ["/reports", "/reports?active=1"]);
+
+    // Verify that the receiver was reused
+    assert.equal(redirect.mock.calls[0].this, redirect.mock.calls[1].this);
+
+});
+
 // Keep post-render work pending while the document is still loading
 it("starts the page hooks in order when the DOM becomes ready", async() => {
 
     // Override the read-only browser state during the fixture
     Object.defineProperty(document, "readyState", {configurable: true, value: "loading"});
 
+    // Observe the named route handed to the loader
+    const detail = mock.method(Page, "loadPageDetail", async(options:LoaderPageOptions) => options);
+
     // Stub the stages unrelated to document readiness
     for(const stage of [
-        "loadPageDetail", "loadPreAction", "loadPageCacheManager", "loadScript", "loadUrl", "openNewTab",
+        "loadPreAction", "loadPageCacheManager", "loadScript", "loadUrl", "openNewTab",
         "loadPageState", "updateUrl", "updateTitle", "cleanPotentialExisitingPartials", "loadStyle",
         "loadContent", "registerInHistory",
     ] as const)
@@ -1710,14 +1757,23 @@ it("starts the page hooks in order when the DOM becomes ready", async() => {
 
         });
 
-    // Begin loading
-    new Page({name: "Jobs"});
+    // Start a named client-side navigation with a route argument
+    const page = new searchPage();
+
+    // Forward route arguments to the real page loader
+    page.redirectByName("Jobs", {arguments: {id: 42}, mimetype: "json"});
 
     // Let the pre-render queue drain
     await new Promise(resolve => setImmediate(resolve));
 
     // Do not mount against an incomplete DOM
     assert.deepEqual(observed, []);
+
+    // Keep the route name and arguments through the loader
+    assert.deepEqual(detail.mock.calls[0].arguments[0], {
+        name: "Jobs",
+        arguments: {id: 42},
+    });
 
     // Complete parsing
     document.dispatchEvent(new window.Event("DOMContentLoaded"));
