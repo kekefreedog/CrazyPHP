@@ -591,6 +591,67 @@ CLIENT);
     }
 
     /**
+     * Test Incomplete CLI Installation
+     *
+     * Report missing registration data and an empty migration plan without running a migration.
+     *
+     * @return void
+     */
+    public function testIncompleteCliInstallation():void {
+
+        # Keep the actual package outside the writable fixture
+        $package = $this->_root."/vendor/kzarshenas/crazyphp";
+
+        # Move only the temporary link before creating isolated package resources
+        $this->assertTrue(rename($package, $this->_root."/original"));
+
+        # Prepare a minimal local copy of the CLI configuration
+        $resources = $package."/resources/Yml";
+
+        # Create the private configuration tree
+        $this->assertTrue(mkdir($resources, 0755, true));
+
+        # Leave the migration entrypoint unregistered
+        file_put_contents($resources."/CliRegister.yml", "CliRegister: {}\n");
+
+        # Start the real CLI against the incomplete installation
+        [, $output, $error] = $this->_run("CrazyMigration", [
+            "check",
+            "--yes"
+        ]);
+
+        # Identify the missing registration before executing any command
+        $this->assertStringContainsString("doesn't have any options associated", $output.$error);
+
+        # Restore the actual command registration and routing tables
+        foreach([
+            "CliRegister.yml",
+            "CliRouter.yml"
+        ] as $file){
+
+            # Copy only the metadata required to start the migration command
+            $this->assertTrue(copy($this->_root."/original/resources/Yml/".$file, $resources."/".$file));
+
+        }
+
+        # Provide the command banner without copying the framework
+        $this->assertTrue(symlink($this->_root."/original/resources/Ascii", $package."/resources/Ascii"));
+
+        # Run the preview with no migration definitions
+        [$status, $output, $error] = $this->_run("CrazyMigration", [
+            "check",
+            "--yes"
+        ]);
+
+        # Require a failed preview rather than applying any change
+        $this->assertSame(1, $status, $output.$error);
+
+        # Distinguish an empty plan from an unknown command
+        $this->assertStringContainsString("No migration action found", $output.$error);
+
+    }
+
+    /**
      * Test Migration Confirmation
      *
      * Preview and cancel a migration before accepting it in the same project.
@@ -668,6 +729,19 @@ CLIENT);
      * @return void
      */
     public function testUnknownCommandTargets():void {
+
+        # Supply a falsy target that still satisfies the CLI argument count
+        [$status, $output, $error] = $this->_run("CrazyCommand", [
+            "new",
+            "0",
+            "--yes"
+        ]);
+
+        # Reject the empty resource identifier
+        $this->assertSame(1, $status, $output.$error);
+
+        # Reject the target before entering the creation wizard
+        $this->assertStringContainsString("valid command and valid arguments", $output.$error);
 
         # Verify that bypassing confirmations still checks the route
         foreach([

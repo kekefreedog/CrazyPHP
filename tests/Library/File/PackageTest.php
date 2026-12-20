@@ -16,6 +16,7 @@ namespace Tests\Library\File;
  * Dependances
  */
 use CrazyPHP\Library\File\Package;
+use CrazyPHP\Library\Cache\Cache;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Library\File\File;
 use CrazyPHP\Model\Env;
@@ -125,28 +126,67 @@ class PackageTest extends TestCase{
     }
 
     /**
-     * Detect Non Commercial Dependecies
-     * 
+     * Test Noncommercial License Detection
+     *
+     * Check both parsed lockfile records and cached entries with scalar licenses.
+     *
      * @return void
      */
     public function testDetectNonCommercialDependecies():void {
 
-        # Check package
-        if(File::exists("@crazyphp_root/package-lock.json")){
+        # Isolate the fixture from the repository lockfile and cached dependency list
+        $name = "licenses-".bin2hex(random_bytes(6));
 
-            # Get result
-            $result = Package::detectNonCommercialDependecies("@crazyphp_root/package-lock.json");
+        # Keep the source in the temporary package directory
+        $path = File::path(self::TEST_PATH.$name.".json");
 
-            # Set result
-            $result = [];
+        # Provide one unrestricted package and one restricted dependency
+        file_put_contents($path, json_encode([
+            "packages"    =>  [
+                "node_modules/public"     =>  [
+                    "license"    =>  "MIT"
+                ],
+                "node_modules/private"    =>  [
+                    "license"    =>  "CC-BY-NC-4.0"
+                ]
+            ]
+        ], JSON_THROW_ON_ERROR));
 
-            # Check is empty
-            $this->assertEmpty($result, "You are using non-commercial dependency !!!");
+        # Keep the source timestamp older than the cached metadata
+        touch($path, time() - 60);
 
-        }else
+        # Verify the parsed dependency list
+        $this->assertSame([
+            "private"
+        ], array_column(Package::detectNonCommercialDependecies($path), "name"));
 
-            # Assert true
-            $this->assertTrue(true);
+        # Store a mixed collection under the same dependency cache key
+        $records = [
+            [
+                "name"       =>  "standard",
+                "license"    =>  "MIT"
+            ],
+            [
+                "name"       =>  "restricted",
+                "license"    =>  "Proprietary"
+            ],
+            [
+                "name"       =>  "multiple",
+                "license"    =>  [
+                    "GPL-3.0-only",
+                    "AGPL-3.0-only"
+                ]
+            ]
+        ];
+
+        # Publish the alternate records through the active Files pool
+        $this->assertTrue(Cache::files()->set($name."packageDepencies", $records));
+
+        # Preserve the original records and report each dependency only once
+        $this->assertSame([
+            $records[1],
+            $records[2]
+        ], Package::detectNonCommercialDependecies($path));
 
     }
     

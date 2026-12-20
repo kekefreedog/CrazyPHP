@@ -162,6 +162,80 @@ class MigrationTest extends TestCase {
     const TEMP_FOLDER = "@crazyphp_root/tests/.temp";
 
     /**
+     * Test Automatic Migration
+     *
+     * Process an isolated installation with an incomplete entry and a valid replacement.
+     *
+     * @return void
+     */
+    public function testAutomaticMigration():void {
+
+        # Preserve the package location for subsequent tests
+        $library = Env::get("crazyphp_root");
+
+        # Keep the entire fixture under the temporary application
+        $directory = File::path(self::TEMP_FOLDER)."/automatic";
+
+        # Prepare the migration configuration
+        mkdir($directory."/resources/Yml", 0755, true);
+
+        # Provide a source file separate from the migration definition
+        file_put_contents($directory."/example.txt", "Old label");
+
+        # Leave one entry incomplete and provide a valid action after it
+        file_put_contents($directory."/resources/Yml/Migration.yml", <<<'YAML'
+Migration:
+  actions:
+    - name: unsupported
+      action: {type: unknown}
+    - name: incomplete
+    - name: rename
+      action:
+        type: string_replace
+        from: Old label
+        to: New label
+        in: "@crazyphp_root"
+        name: "example.txt"
+    - name: unconfigured
+      action: {type: ""}
+YAML
+        );
+
+        # Scope the alternate package to the automatic run
+        try{
+
+            # Resolve the fixture's migration definition
+            Env::set([
+                "crazyphp_root"    =>  $directory
+            ]);
+
+            # Execute both preview and migration during construction
+            $migration = new Migration(true);
+
+            # Keep the first unsupported action free of undefined preview data
+            $this->assertNull($migration->getActionByName("unsupported")["_fromPreview"]);
+
+            # Leave incomplete metadata out of the preview
+            $this->assertArrayNotHasKey("_fromPreview", $migration->getActionByName("incomplete"));
+
+            # Apply the valid replacement to the selected file
+            $this->assertSame("New label", file_get_contents($directory."/example.txt"));
+
+            # Do not reuse the previous preview when an action has no handler
+            $this->assertNull($migration->getActionByName("unconfigured")["_fromPreview"]);
+
+        }finally{
+
+            # Restore path resolution before the suite removes its temporary folder
+            Env::set([
+                "crazyphp_root"    =>  $library
+            ]);
+
+        }
+
+    }
+
+    /**
      * Test Invalid Previews
      *
      * Suppress actions with empty replacement terms or missing roots.
