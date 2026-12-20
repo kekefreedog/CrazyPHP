@@ -411,18 +411,6 @@ parameters:
 			path: src/Library/File/Composer.php
 
 		-
-			message: '#^Method CrazyPHP\\Library\\File\\Config\:\:_getGlobalCache\(\) with return type void returns mixed but should not return anything\.$#'
-			identifier: return.void
-			count: 1
-			path: src/Library/File/Config.php
-
-		-
-			message: '#^Result of static method CrazyPHP\\Library\\File\\Config\:\:_getGlobalCache\(\) \(void\) is used\.$#'
-			identifier: staticMethod.void
-			count: 1
-			path: src/Library/File/Config.php
-
-		-
 			message: '#^Unsafe call to private method CrazyPHP\\Library\\File\\Config\:\:_setGlobalCache\(\) through static\:\:\.$#'
 			identifier: staticClassAccess.privateMethod
 			count: 1
