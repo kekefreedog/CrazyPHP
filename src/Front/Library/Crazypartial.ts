@@ -82,14 +82,8 @@ export default abstract class Crazypartial {
         // Check target
         if(this.input.target instanceof HTMLElement && this.html !== null){
 
-            // Set data
-            var htmlString = "";
-
-            // Check html
-            if(typeof state === "object" && typeof this.html === "function")
-
-                // Get string
-                htmlString = this.html(typeof state === "object" ? state : {});
+            // Render callable templates with the supplied state and retain static markup
+            const htmlString = typeof this.html === "function" ? this.html(state) : this.html;
 
             // Get content dom
             var contentDom = document.createRange().createContextualFragment(htmlString);
