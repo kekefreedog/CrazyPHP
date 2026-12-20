@@ -81,24 +81,12 @@ class ApiResponse extends Response {
      * 
      * Set content of response
      * 
-     * @param mixed $body
+     * @param mixed $body API content stored as an array, a PSR-7 stream or null
      * @return self
      */
-    public function setContent(/* string|array|resource|StreamInterface */mixed $body = ""):self {
+    public function setContent(mixed $body = ""):self {
 
-        # Check if stream
-        if(gettype($body) == "StreamInterface")
-
-            # New Exception
-            throw new CrazyException(
-                "StreamInterface is not supported by set content in api context",
-                500,
-                [
-                    "custom_code"    =>  "apiResponse-001",
-                ]
-            );
-
-        # Push content in Api Content
+        # Retain the supplied content without reading or rewinding streams
         $this->apiContent = $body;
 
         # Return self

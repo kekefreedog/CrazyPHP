@@ -542,6 +542,35 @@ class ResponseTest extends TestCase {
     }
 
     /**
+     * Test API Stream Content
+     *
+     * Keep an existing PSR-7 stream available to the caller without reading it.
+     *
+     * @return void
+     */
+    public function testApiStreamContent():void {
+
+        # Create a response with the normal application configuration
+        $response = new ApiResponse();
+
+        # Supply a partially consumed stream
+        $stream = Stream::create("Ready");
+
+        # Start at a nonzero offset
+        $stream->seek(2);
+
+        # Retain fluent API calls
+        self::assertSame($response, $response->setContent($stream));
+
+        # Keep the original stream object
+        self::assertSame($stream, $response->apiContent);
+
+        # Preserve its unread bytes
+        self::assertSame("ady", $stream->getContents());
+
+    }
+
+    /**
      * Test Unsupported API Content Type
      *
      * @return void
