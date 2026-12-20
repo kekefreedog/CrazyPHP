@@ -149,9 +149,6 @@ class Config implements CrazyDriverModel {
             ]
         );
 
-        # Return self
-        return $this;
-
     }
 
     /**

@@ -348,47 +348,6 @@ class Cache extends Psr16Adapter {
      ******************************************************
      */
 
-    private function _string_to_tags(string $input = ""):array {
-
-        # Set result
-        $result = [];
-
-        # check input
-        if(!$input)
-            # Return result
-            return $result;
-
-        # List delimiter
-        $delimiters = [
-            "/",
-            "."
-        ];
-
-        # Iteration of delimiter
-        foreach($delimiters as $delimiter)
-
-            # Check if input has delimiter
-            if(strpos($input, $delimiter) !== false){
-
-                # Explode
-                $result = explode($delimiter, $input);
-
-                # Add full input in result
-                $result[] = $input;
-
-            }
-
-            # Check explodeInput
-            if(empty($result))
-    
-                # Set result
-                $result = $input;
-
-        # Return result
-        return $result;
-
-    }
-
     /**
      * Get Path
      * 
