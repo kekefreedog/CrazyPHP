@@ -3041,6 +3041,45 @@ it("resets form identifiers and restores zero and false defaults", async() => {
 
 });
 
+// Restore input-backed selections without looking for child options
+it("preserves JSON lists and plain values when resetting input-backed selects", async(context) => {
+
+    // Let the application supply its own selection widgets
+    const {element, instance} = create(
+        `<input name="teams[]" data-type="select" default='["0","blue"]'>
+         <input name="status" data-type="select" default="draft">`,
+        {initializeInput: async() => true}
+    );
+
+    // Wait for input initialization
+    await instance.ready;
+
+    // Record the values delivered to both widgets
+    const setValue = context.mock.fn();
+
+    // Record explicit resets independently of default restoration
+    const clear = context.mock.fn();
+
+    // Supply the selection interface to both inputs
+    for(const input of element.querySelectorAll("input"))
+
+        // Observe the values through the widget's public API
+        Object.assign(input, {tomselect: {setValue, clear}});
+
+    // Reset to the declared values
+    instance.resetValue();
+
+    // Preserve the array and the scalar without converting the zero identifier
+    assert.deepEqual(setValue.mock.calls.map(call => call.arguments[0]), [["0", "blue"], "draft"]);
+
+    // Clear both widgets independently of their defaults
+    instance.resetValue(true);
+
+    // Confirm one clear for each widget
+    assert.equal(clear.mock.callCount(), 2);
+
+});
+
 // Scans only mounted forms and releases submit hooks on destruction
 it("scans only mounted forms and releases submit hooks on destruction", async(context) => {
 

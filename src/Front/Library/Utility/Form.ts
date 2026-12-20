@@ -2688,62 +2688,12 @@ export default class Form {
                     }
 
                 }else
-                
-                // Check is date (to implement datetime)
-                if(!isMultiple && ["date"].includes(type)){
 
-                    // Convert to date
-                    result = new Date(result);
+                // Input-backed selection widgets store their defaults in the attribute
+                if(type === "select" && UtilityStrings.isJson(result)){
 
-                }else
-
-                // If radio
-                if(type === "select"){
-
-                    // Search all radioEls in parent
-                    let optionInputEls = inputEl.querySelectorAll("option");
-
-                    // Check radioInputEls
-                    if(optionInputEls?.length){
-
-                        // Iteration radioInputEls
-                        optionInputEls.forEach((optionInputEl) => {
-
-                            // Check radioInputEl
-                            if(optionInputEl instanceof HTMLOptionElement && optionInputEl.hasAttribute("default") && optionInputEl.hasAttribute("value")){
-
-                                // Check multiple
-                                if(isMultiple){
-
-                                    // Check result
-                                    if(!Array.isArray(result))
-
-                                        // Set result
-                                        result = [];
-
-                                    // Set result
-                                    // @ts-ignore
-                                    result.push(optionInputEl.value);
-
-                                }else{
-
-                                    // Set result
-                                    result = optionInputEl.value;
-
-                                }
-
-                            }
-
-                        });
-                    }
-
-                    // Check if json
-                    if(UtilityStrings.isJson(result)){
-
-                        // Decode json
-                        result = JSON.parse(result);
-
-                    }
+                    // Restore structured values without changing plain identifiers
+                    result = JSON.parse(result);
 
                 }
 
