@@ -964,3 +964,74 @@ for(const type of ["bool", "boolean"] as const)
         }
 
     });
+
+// Exercise typed updates that the native DOM would first coerce to strings
+it("applies typed attribute updates to the component's next render", () => {
+
+    // Expose an element with properties supplied by application defaults
+    class appTypedBadge extends Component {
+
+        /** The application supplies the property schema at runtime. */
+        public properties = {};
+
+    }
+
+    // Register the application element
+    declareAll({"app-typed-badge": appTypedBadge});
+
+    // Create the component
+    const badge = new appTypedBadge();
+
+    // Declare the supported attribute types
+    badge.setDefaultProperties({
+        title: {type: "string", value: "Before"},
+        count: {type: "number", value: 3},
+        enabled: {type: "boolean", value: false}
+    });
+
+    // Render typed data from the property collection
+    badge.setHtmlAndCss(Handlebars.compile("<b>{{attributes.title.value}} {{attributes.count}} {{attributes.enabled}}</b>"), "");
+
+    // Connect the badge
+    document.body.append(badge);
+
+    // Access the legacy attribute adapter for inputs that cannot pass through HTML
+    const adapter = Reflect.get(badge, "crazy");
+
+    // Accept a complete text descriptor
+    assert.equal(adapter.updateAttribute("title", {type: "string", value: "Ready"}), true);
+
+    // Reject a mismatched descriptor
+    assert.equal(adapter.updateAttribute("title", {type: "number", value: 7}), false);
+
+    // Accept a numeric primitive without a DOM conversion
+    assert.equal(adapter.updateAttribute("count", 0), true);
+
+    // Preserve the typed zero
+    assert.equal(badge.getCurrentAttribute("count"), 0);
+
+    // Apply a boolean descriptor with the long spelling
+    assert.equal(adapter.updateAttribute("enabled", {type: "boolean", value: true}), true);
+
+    // Preserve its value in the rendered output
+    assert.equal(badge.render(), "<b>Ready 0 true</b>");
+
+    // Accept a native boolean
+    assert.equal(adapter.updateAttribute("enabled", false), true);
+
+    // Read the new value through the public interface
+    assert.equal(badge.getCurrentAttribute("enabled"), false);
+
+    // Treat the short spelling as the same boolean type
+    assert.equal(adapter.updateAttribute("enabled", {type: "bool", value: "1"}), true);
+
+    // Reject a descriptor with an incompatible value type
+    assert.equal(adapter.updateAttribute("enabled", {type: "string", value: "false"}), false);
+
+    // Apply a subsequent change through the adapter callback
+    adapter.attributeChangedCallback("count", "0", "12");
+
+    // Read the new number alongside the last valid property values
+    assert.equal(badge.render(), "<b>Ready 12 true</b>");
+
+});
