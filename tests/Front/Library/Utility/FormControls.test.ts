@@ -388,3 +388,135 @@ it("destroys the legacy operator widget with its form", async(context) => {
     assert.equal(FormSelect.getInstance(operator), undefined);
 
 });
+
+// Preserve PHP array keys for repeated scalar controls
+it("indexes each text filter and removes its query entries when cleared", async(context) => {
+
+    // Keep an unrelated filter in the URL
+    window.history.replaceState({}, "", "/?filters[other][reference]=5");
+
+    // Mount a repeated field alongside a regular scalar
+    const {element, instance} = await mount(context, `
+        <input name="label[]" value="red">
+        <input name="label[]" disabled value="ignored">
+        <input name="label[]" value="blue">
+        <input name="category" value="project">
+    `, {filter: true});
+
+    // Keep the bracket suffix outside the PHP key
+    assert.deepEqual([...new URLSearchParams(location.search)], [
+        ["filters[other][reference]", "5"],
+        ["filters[reports][label][0]", "red"],
+        ["filters[reports][label][1]", "blue"],
+        ["filters[reports][category]", "project"]
+    ]);
+
+    // Preserve native submission names
+    assert.deepEqual(instance.getFormData(element).getAll("label[]"), ["red", "blue"]);
+
+    // Restore a shorter list without writing into the disabled control
+    instance.setValue({label: ["yellow"]});
+
+    // Clear the remaining enabled position
+    assert.deepEqual(Array.from(element.querySelectorAll<HTMLInputElement>('[name="label[]"]'), input => input.value), [
+        "yellow",
+        "ignored",
+        ""
+    ]);
+
+    // Remove all conditions
+    instance.resetValue(true);
+
+    // Wait for serialization
+    await Promise.resolve();
+
+    // Remove stale indexes without clearing another form
+    assert.deepEqual([...new URLSearchParams(location.search)], [["filters[other][reference]", "5"]]);
+
+});
+
+// Keep array syntax when there is a single control
+it("preserves the first index for a single text filter named with brackets", async(context) => {
+
+    // Mount a single native control
+    await mount(context, '<input name="label[]" value="one">', {filter: true});
+
+    // Send one index instead of a scalar or a nested bracket suffix
+    assert.deepEqual([...new URLSearchParams(location.search)], [["filters[reports][label][0]", "one"]]);
+
+});
+
+// Restore each text control independently on page navigation
+it("round-trips the shared operator and repeated text filters through the URL and page state", async(context) => {
+
+    // Get the production state facade
+    const State = (await import("../../../../src/Front/Library/State")).default;
+
+    // Restore the state after this navigation
+    context.after(() => State.get().reset());
+
+    // Identify the mounted page
+    context.mock.method(window.Crazyobject.currentPage, "get", () => ({name: "Board"}));
+
+    // Register the form's persisted state
+    State.set().page("Board._ui.partials.forms.reports.values", {label: ["=previous"]});
+
+    // Prefer URL values over stored state
+    window.history.replaceState({}, "", "/?filters[reports][label][0]=*red*&filters[reports][label][1]=*green*");
+
+    // Prepare the repeated controls and their shared operator
+    const markup = `
+        <select class="browser-default filter-operator" data-operator-name="label">
+            <option value="=">Exact</option>
+            <option value="*">Contains</option>
+        </select>
+        <input name="label[]">
+        <input name="label[]">
+    `;
+
+    // Open the saved filter
+    const {element, instance} = await mount(context, markup, {filter: true});
+
+    // Locate the text controls
+    const inputs = Array.from(element.querySelectorAll("input"));
+
+    // Restore a distinct value to each control
+    assert.deepEqual(inputs.map(input => input.value), ["red", "green"]);
+
+    // Restore the operator
+    assert.equal(element.querySelector("select")!.value, "*");
+
+    // Edit only the second term
+    inputs[1].value = "blue";
+
+    // Update the query and page state
+    inputs[1].dispatchEvent(new Event("change", {bubbles: true}));
+
+    // Serialize the shared comparison for each term
+    assert.deepEqual([...new URLSearchParams(location.search)], [
+        ["filters[reports][label][0]", "*red*"],
+        ["filters[reports][label][1]", "*blue*"]
+    ]);
+
+    // Keep the same encoded values for SPA restoration
+    assert.deepEqual(State.get().page("Board._ui.partials.forms.reports.values"), {label: ["*red*", "*blue*"]});
+
+    // Unmount the first form
+    instance.destroy();
+
+    // Detach its controls
+    element.remove();
+
+    // Simulate navigation without a URL filter
+    window.history.replaceState({}, "", "/");
+
+    // Reopen the form using the previous page state
+    const restored = await mount(context, markup, {filter: true});
+
+    // Retain order and the latest edit
+    assert.deepEqual(Array.from(restored.element.querySelectorAll("input"), input => input.value), ["red", "blue"]);
+
+    // Retain the comparison after navigation
+    assert.equal(restored.element.querySelector("select")!.value, "*");
+
+});

@@ -280,6 +280,9 @@ export default class Form {
      */
     public setValue = (values:Object, valuesID:string|Object|null = null):void => {
 
+        // Track the next saved value for each group of text controls
+        const textIndexes = new Map<string, number>();
+
         // Declare var
         let currentName:string;
         let currentType:string;
@@ -320,8 +323,31 @@ export default class Form {
                         // Check if filter set
                         if(this._options.filter && currentTypeHandler?.filterSet){
 
-                            // Set result
-                            currentTypeHandler.filterSet(currentItem, values[currentName], valuesID, this._formEl, this._options);
+                            // Keep native multiple controls responsible for their complete array
+                            let value = values[currentName];
+
+                            // Restore repeated scalar inputs in the same order used for serialization
+                            if(Array.isArray(value) && this._isRepeatedTextFilter(currentItem)){
+
+                                // Skip disabled controls omitted from the saved filter
+                                if(currentItem.matches(":disabled"))
+
+                                    // Leave the disabled control untouched
+                                    continue;
+
+                                // Read the next enabled control's position
+                                const index = textIndexes.get(currentName) ?? 0;
+
+                                // Clear surplus fields when restoring a shorter list
+                                value = value[index] ?? "";
+
+                                // Advance only this field's position
+                                textIndexes.set(currentName, index + 1);
+
+                            }
+
+                            // Restore the value through the registered filter handler
+                            currentTypeHandler.filterSet(currentItem, value, valuesID, this._formEl, this._options);
 
                         }else
                         // Check itemEl to use set
@@ -3399,7 +3425,27 @@ export default class Form {
     }
 
     /**
-     * Precess For Filter
+     * Identify Repeated Text Filters
+     *
+     * @param input Control providing a scalar value in an array of search terms
+     * @returns {boolean}
+     */
+    private _isRepeatedTextFilter(input:Element|null):boolean {
+
+        // Distinguish repeated text controls from selectors that own a full array
+        const result = input instanceof HTMLInputElement &&
+            input.name.endsWith("[]") &&
+            !input.multiple &&
+            (input.dataset.type || input.type) === "text"
+        ;
+
+        // Return result
+        return result;
+
+    }
+
+    /**
+     * Serialize Filter Values
      *
      * @param currentTarget 
      * @returns {void}
@@ -3453,20 +3499,23 @@ export default class Form {
         // Iteration grouped formdata
         groupedByKey.forEach((values, key) => {
 
-            // Build the full key, e.g. "root[key]" or "root[user.name]"
-            let fullKey = parsedRoot
-                ? `${parsedRoot}[${key}]`
-                : key
-            ;
-
             // Set raw values (File -> its name)
             let rawValues = values.map(value => value instanceof File ? value.name : value);
 
-            // Combine operator with value
+            // Locate the original control before normalizing its query key
             let itemEl =
                 currentTarget.querySelector(`[name="${key}"]`) ??
                 currentTarget.querySelector(`[name="${key}[]"]`)
             ;
+
+            // Use one PHP array index per repeated text control
+            const repeatedText = key.endsWith("[]") && this._isRepeatedTextFilter(itemEl);
+
+            // Remove the native array suffix before adding query brackets
+            const field = repeatedText ? key.slice(0, -2) : key;
+
+            // Build the full query key
+            const fullKey = `${parsedRoot}[${field}]`;
 
             // Set multiple
             let multiple = (
@@ -3480,8 +3529,22 @@ export default class Form {
             // Check item el
             if(itemEl instanceof HTMLElement){
 
-                // Check multiple
-                if(multiple){
+                // Keep the text handler's scalar operator encoding for each term
+                if(repeatedText){
+
+                    // Resolve the group's shared comparison
+                    const operator = FormType.getFilterOperatorValue(currentTarget, key);
+
+                    // Preserve wildcard wrapping and custom comparison handlers
+                    combined = rawValues.map(value => FormType.combineFilterOperatorValue(
+                        operator,
+                        value,
+                        key,
+                        this._options,
+                        true
+                    ));
+
+                }else if(multiple){
 
                     // Combine the full set of raw values at once, so the operator can lead the array
                     combined = FormType.combineFilterOperatorValue(
@@ -3516,7 +3579,7 @@ export default class Form {
             if(rawValues.length && (rawValues.some(rawValue => rawValue !== "") || combined === "!=") && fullKey){
 
                 // Check if multiple : append every element of the combined array under its own indexed key
-                if(multiple || fullKey.endsWith("[]]")){
+                if(multiple || repeatedText || fullKey.endsWith("[]]")){
 
                     // Set combined array (combineFilterOperatorValue may return a scalar when there's nothing to combine)
                     let combinedArray = Array.isArray(combined) ? combined : [combined];
@@ -3552,7 +3615,7 @@ export default class Form {
                 }
 
                 // Store the encoded condition so SPA restoration retains its operator.
-                stateResult[key] = combined;
+                stateResult[field] = combined;
 
             }
 

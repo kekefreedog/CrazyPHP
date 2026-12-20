@@ -171,6 +171,68 @@ describe("PageCacheManager backend selection", () => {
 // Verify localforage page operations
 describe("PageCacheManager localforage operations", () => {
 
+    // Reclaim outdated scripts before retrying a quota-limited fallback write
+    it("keeps sibling pages from the same build when recovering localforage space", async() => {
+
+        // Select the isolated fallback store
+        const manager = new PageCacheManager("localforage");
+
+        // Seed an outdated page
+        await manager.set("Old", "aaaaaa", "stale");
+
+        // Seed a current page
+        await manager.set("Current", "bbbbbb", "current");
+
+        // Reject the next write while both slots are occupied
+        mock.method(store, "setItem", async() => {
+
+            // Report the browser quota error
+            throw new DOMException("Full", "QuotaExceededError");
+
+        }, {times: 1});
+
+        // Allow cleanup and a single retry
+        await manager.set("Next", "bbbbbb", "next");
+
+        // Retire the obsolete page
+        assert.equal(await manager.get("Old"), null);
+
+        // Preserve the unaffected sibling
+        assert.equal(await manager.get("Current"), "current");
+
+        // Publish the requested script
+        assert.equal(await manager.get("Next"), "next");
+
+    });
+
+    // Keep an unversioned script separate from a directory-style endpoint
+    it("reuses unversioned scripts and falls back to the full path for a trailing slash", async() => {
+
+        // Use the isolated fallback store
+        const manager = new PageCacheManager("localforage");
+
+        // Serve unique bodies for both routes
+        const download = mock.method(globalThis, "fetch", async(url:string) => new Response("script:" + url));
+
+        // Exercise both public URL forms
+        for(const url of ["/pages/Project.js", "/pages/Project/"]){
+
+            // Download each script once
+            assert.equal(await manager.fetch(url), "script:" + url);
+
+            // Reuse the matching content
+            assert.equal(await manager.fetch(url), "script:" + url);
+
+        }
+
+        // Keep both entries independent
+        assert.equal(download.mock.callCount(), 2);
+
+        // Look up an unversioned script by its regular name
+        assert.equal(await manager.has("Project", "nohash"), true);
+
+    });
+
     // Match pages by exact hash
     it("matches only the stored hash and rejects empty inputs", async() => {
 
@@ -224,6 +286,34 @@ describe("PageCacheManager localforage operations", () => {
 
 // Verify CacheStorage failure recovery
 describe("PageCacheManager CacheStorage recovery", () => {
+
+    // A browser can evict an entry between listing its key and reading its body
+    it("returns a cache miss if an enumerated response disappears", async() => {
+
+        // Seed an existing page
+        const manager = new PageCacheManager();
+
+        // Store a valid version so enumeration succeeds
+        await manager.set("Project", "abcdef", "content");
+
+        // Simulate eviction after key enumeration
+        const lookup = mock.method(cache, "match", async(request:Request) => {
+
+            // Remove the matching entry
+            entries.delete(request.url);
+
+            // Report the missing response
+            return undefined;
+
+        });
+
+        // Treat the missing body as an ordinary cache miss
+        assert.equal(await manager.get("Project"), null);
+
+        // Verify that the lookup reached the response read
+        assert.equal(lookup.mock.callCount(), 1);
+
+    });
 
     // Purge every page cache namespace
     it("deletes the active and retired page caches on a full reset", async() => {

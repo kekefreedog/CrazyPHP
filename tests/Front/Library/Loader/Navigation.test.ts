@@ -1832,6 +1832,23 @@ it("reports an asynchronous partial error and skips the mount", async() => {
 
 });
 
+// Avoid requesting a malformed filename without a build identifier
+it("rejects a page registration with no cached or embedded build hash", () => {
+
+    // Simulate an initial document with no published hash
+    document.querySelector('meta[name="application-hash"]')?.remove();
+
+    // Disable watch-mode refresh
+    Object.assign(window.Crazyobject.hash, {isWatch: () => false, get: () => ""});
+
+    // Stop before appending the script
+    assert.throws(() => Pageregister.loadAction("MissingHash"), /Hash is empty/);
+
+    // Leave the document untouched
+    assert.equal(document.querySelector("#script-MissingHash"), null);
+
+});
+
 // Reapply the theme when the operating system switches appearance
 it("updates the material palette on a matching dark mode event", async() => {
 
@@ -1846,6 +1863,9 @@ it("updates the material palette on a matching dark mode event", async() => {
 
     // Simulate the browser preference
     Object.assign(window, {matchMedia: () => ({matches, addEventListener})});
+
+    // An empty fragment has no themed descendants
+    assert.equal(Crazycolor.scanCrazyColor(document.createElement("section")), null);
 
     // Apply the initial palette
     new Crazycolor("#123456").applyTheme();
@@ -1867,5 +1887,294 @@ it("updates the material palette on a matching dark mode event", async() => {
 
     // Reflect the preference without reloading the document
     assert.notEqual(primary(), light);
+
+});
+
+// Resume a navigation after its visible changes and hooks have already run
+it("preserves completed page stages and initializes the remaining status flags", async() => {
+
+    // Track hooks that must not run a second time
+    const replay = mock.fn();
+
+    // Supply the page state restored by a previous navigation
+    const options = await Page.loadPageDetail({
+        name: "Reports",
+        url: new URL("https://toolkit.test/reports"),
+        status: {
+            preActionExecuted: true,
+            urlUpdated: true,
+            titleUpdated: true,
+            contentLoaded: true,
+            partialsScanned: true,
+            historyRegistered: true,
+            onReadyExecuted: true,
+            postActionExecuted: true,
+        },
+        preAction: replay,
+        content: replay,
+        scriptLoaded: searchPage,
+        postAction: replay,
+    });
+
+    // Initialize missing flags without clearing completed ones
+    assert.equal(options.status?.hasState, false);
+
+    // Check that already completed stages return the same navigation
+    for(const stage of [
+        Page.loadPreAction, Page.updateUrl, Page.updateTitle, Page.loadContent,
+        Page.scanPartials, Page.registerInHistory, Page.loadOnReadyScript, Page.loadPostAction,
+    ]){
+
+        // Preserve the original options object
+        assert.equal(await stage(options), options);
+
+    }
+
+    // Avoid re-running hooks and template generation
+    assert.equal(replay.mock.callCount(), 0);
+
+    // Leave the active route unchanged
+    assert.equal(window.location.pathname, "/");
+
+    // Preserve the current title
+    assert.equal(document.title, "");
+
+    // Skip duplicate page instantiation
+    assert.equal(options.scriptRunning, undefined);
+
+});
+
+// Use fallback metadata when the page state or route is unavailable
+it("uses the page name as a fallback title and records anonymous history without state", async() => {
+
+    // Use the route name in the absence of title metadata
+    await Page.updateTitle({name: "Reports"});
+
+    // Keep the tab identifiable
+    assert.equal(document.title, "Reports");
+
+    // Capture history registrations
+    const register = mock.fn();
+
+    // Install the browser history service
+    Object.assign(window.Crazyobject, {historyPage: {register}});
+
+    // Register a page that has no route
+    await Page.registerInHistory({});
+
+    // Store an empty address
+    assert.equal(register.mock.calls[0].arguments[0].href, "");
+
+    // Avoid borrowing the state of a named route
+    assert.equal(register.mock.calls[0].arguments[0].state, null);
+
+});
+
+// Keep only page-declared query fields when reloading the current path
+it("filters the current query when loading state for a page without a supplied query", async() => {
+
+    /**
+     * Filtered Search
+     *
+     * Restrict state requests to the declared search key.
+     */
+    class filteredSearch extends searchPage {
+
+        /** @var queryParameters Query keys used in page state */
+        public static readonly queryParameters = ["search"];
+
+    }
+
+    // Simulate a shared search URL with unrelated tracking metadata
+    window.history.replaceState({}, "", "/reports?search=blue&tracking=42#chart");
+
+    // Capture the state request without issuing a network call
+    const send = mock.method(globalThis, "fetch", async() => Response.json({search: "blue"}));
+
+    // Supply the current route without query or fragment
+    await Page.loadPageState({name: "Reports", url: new URL("https://toolkit.test/reports"), scriptLoaded: filteredSearch});
+
+    // Inspect the page-state request
+    const url = new URL((send.mock.calls[0].arguments[0] as Request).url);
+
+    // Forward only the declared filter and state marker
+    assert.deepEqual(Object.fromEntries(url.searchParams), {search: "blue", catch_state: "true"});
+
+    // Keep browser-only metadata on the current document
+    assert.equal(window.location.hash, "#chart");
+
+});
+
+// Abort a pending state replacement when the response redirects the current tab
+it("keeps the existing page state when a response redirects to a URL", async() => {
+
+    // Save the state of the mounted page
+    State.set().page("Reports", {search: "blue"});
+
+    // Redirect within the document to avoid external navigation
+    mock.method(globalThis, "fetch", async() => Response.json({_events: [{type: "redirect", url: "#login"}]}));
+
+    // Cancel the attempted state replacement
+    await assert.rejects(Page.loadPageState({name: "Reports", url: new URL("https://toolkit.test/reports")}));
+
+    // Honor the redirect
+    assert.equal(window.location.hash, "#login");
+
+    // Retain the previous state
+    assert.equal(State.get().page("Reports").search, "blue");
+
+});
+
+// Surface errors from a failed navigation instead of continuing to render
+it("reports a rejected pre-action through the page loader", async() => {
+
+    // Prepare the application error
+    const failure = new Error("Cannot prepare the report");
+
+    // Capture the diagnostic
+    const report = mock.method(console, "error", () => {});
+
+    // Stop before fetching any page state
+    await new Page({name: "Reports", preAction: () => {
+
+        // Abort the navigation
+        throw failure;
+
+    }});
+
+    // Preserve the original error
+    assert.deepEqual(report.mock.calls.map(call => call.arguments), [[failure]]);
+
+});
+
+// Support pages initialized outside the route loader
+it("returns the fetched state without requiring loader options", async() => {
+
+    // Supply a fresh response
+    mock.method(globalThis, "fetch", async() => Response.json({items: [1, 2]}));
+
+    // Create a standalone page
+    const page = new searchPage();
+
+    // Return the state to the caller
+    assert.deepEqual(await page.getPageState(), {items: [1, 2]});
+
+    // Leave loader state uninitialized
+    assert.equal(page.options, null);
+
+});
+
+// Reject invalid bundles without requesting a script
+for(const scenario of ["missing application", "empty legacy hash", "missing hash service", "empty current hash"]){
+
+    // Verify each unavailable hash source independently
+    it("rejects a standalone action with an unavailable build hash (" + scenario + ")", async() => {
+
+        // Prepare the selected application state
+        if(scenario === "missing application")
+
+            // Simulate a request before the framework starts
+            Reflect.deleteProperty(window, "Crazyobject");
+
+        else if(scenario === "empty legacy hash")
+
+            // Retain the legacy getter's precedence
+            Object.assign(window.Crazyobject, {getHash: () => ""});
+
+        else if(scenario === "missing hash service")
+
+            // Remove the current hash service during startup
+            Reflect.deleteProperty(window.Crazyobject, "hash");
+
+        else
+
+            // Reproduce a service without a known build
+            Object.assign(window.Crazyobject.hash, {get: () => null});
+
+        // Start the standalone action
+        const action = Crazypage.loadAction("MissingHash");
+
+        // Refuse to insert a script with a malformed URL
+        assert.equal(document.querySelector("script"), null);
+
+        // Report the missing hash through the promise
+        await assert.rejects(action, /build hash/i);
+
+    });
+
+}
+
+// Support the hash service exposed by the current application
+it("loads a standalone action with the current build hash", async() => {
+
+    // Start the action with the installed hash service
+    const action = Crazypage.loadAction("Current");
+
+    // Find the requested page script
+    const script = document.querySelector("script")!;
+
+    // Include the current build identifier
+    assert.equal(script.src, "https://toolkit.test/dist/page/app/Current.test.js");
+
+    // Complete the request in the isolated document
+    script.dispatchEvent(new window.Event("load"));
+
+    // Preserve the loader response
+    assert.deepEqual(await action, {status: true});
+
+});
+
+// Keep failed reloads on the active page
+it("reports an unresolved named reload without redirecting", async() => {
+
+    // Return no matching routes
+    mock.method(globalThis, "fetch", async() => Response.json({results: []}));
+
+    // Observe the application diagnostic
+    const report = mock.method(console, "error", () => {});
+
+    // Attempt a full reload
+    const result = new searchPage().redirectByName("Missing", {mimetype: "json"}, true);
+
+    // Keep the public fire-and-forget contract
+    assert.equal(result, undefined);
+
+    // Allow route processing to finish
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Report the route name once
+    assert.equal(report.mock.callCount(), 1);
+
+    // Identify the missing route
+    assert.match(report.mock.calls[0].arguments[0].message, /No page corresponding to "Missing"/);
+
+    // Preserve the active page
+    assert.equal(window.location.href, "https://toolkit.test/");
+
+});
+
+// Keep failed requests out of the browser's unhandled promise queue
+it("reports the original network failure for a named reload", async() => {
+
+    // Prepare a failing router request
+    const failure = new Error("Offline");
+
+    // Simulate transport failure
+    mock.method(globalThis, "fetch", async() => Promise.reject(failure));
+
+    // Capture the original error
+    const report = mock.method(console, "error", () => {});
+
+    // Resolve the named destination
+    new searchPage().redirectByName("Reports", {mimetype: "json"}, true);
+
+    // Wait for the failed request
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Preserve the transport diagnostic
+    assert.deepEqual(report.mock.calls.map(call => call.arguments), [[failure]]);
+
+    // Preserve the active page
+    assert.equal(window.location.href, "https://toolkit.test/");
 
 });
