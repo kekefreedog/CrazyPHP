@@ -2732,74 +2732,94 @@ describe("Form submission", () => {
 
     });
 
-    // Pass nonfatal server messages to the application's alert driver
+    // Display server messages and restore the editor for both outcomes
     for(const mode of ["create", "update", "post"]){
 
-        // Preserve the server result even when a warning accompanies it
-        it("forwards warnings and unlocks after " + mode, async(context) => {
+        // Exercise responses with and without a result envelope
+        for(const accepted of [true, false]){
 
-            // Capture the current alert driver
-            const descriptor = Object.getOwnPropertyDescriptor(window.Crazyobject, "alert");
+            // Distinguish a saved draft with a warning from a rejected submission
+            it("unlocks after " + mode + (accepted ? " with warnings" : " with validation errors"), async(context) => {
 
-            // Restore the application environment
-            context.after(() => {
+                // Capture the current alert driver
+                const descriptor = Object.getOwnPropertyDescriptor(window.Crazyobject, "alert");
 
-                // Retain a previously registered driver
-                if(descriptor)
+                // Restore the application environment
+                context.after(() => {
 
-                    // Restore its original settings
-                    Object.defineProperty(window.Crazyobject, "alert", descriptor);
+                    // Retain a previously registered driver
+                    if(descriptor)
 
-                else
+                        // Restore its original settings
+                        Object.defineProperty(window.Crazyobject, "alert", descriptor);
 
-                    // Remove the test driver
-                    Reflect.deleteProperty(window.Crazyobject, "alert");
+                    else
+
+                        // Remove the test driver
+                        Reflect.deleteProperty(window.Crazyobject, "alert");
+
+                });
+
+                // Observe server messages
+                const parseErrors = context.mock.fn();
+
+                // Supply a local alert implementation
+                Object.defineProperty(window.Crazyobject, "alert", {configurable: true, value: {parseErrors}});
+
+                // Preserve the exact message returned by the backend
+                const errors = accepted
+                    ? [{code: 200, type: "warning", detail: "Draft saved"}]
+                    : [{code: 422, type: "error", detail: "Name required"}]
+                ;
+
+                // A failed validation carries no results
+                context.mock.method(globalThis, "fetch", async() => accepted
+                    ? Response.json({errors, results: []})
+                    : Response.json({errors}, {status: 422})
+                );
+
+                // Observe successful entity writes
+                const onSubmitDone = context.mock.fn();
+
+                // Create the editor
+                const {element, instance} = create('<input name="name" value="Draft"><button type="submit">Submit</button>', {onSubmitDone});
+
+                // Wait for event registration
+                await instance.ready;
+
+                // Choose the route
+                element.setAttribute(mode === "post" ? "post" : "entity", mode === "post" ? "/save" : "draft");
+
+                // Bind an existing record for updates
+                if(mode === "update")
+
+                    // Set the record id
+                    element.setAttribute("value_id", "1");
+
+                // Submit through the public listener
+                element.dispatchEvent(new Event("submit", {cancelable: true}));
+
+                // Confirm that the editor is locked while the request is pending
+                assert.equal(element.querySelector("button")!.disabled, true);
+
+                // Drain the mocked request chain
+                await new Promise(resolve => setImmediate(resolve));
+
+                // Forward a single message bundle
+                assert.equal(parseErrors.mock.callCount(), 1);
+
+                // Preserve all message details
+                assert.deepEqual(parseErrors.mock.calls[0].arguments[0], errors);
+
+                // Call the entity success hook only for accepted writes
+                assert.equal(onSubmitDone.mock.callCount(), accepted && mode !== "post" ? 1 : 0);
+
+                // Release the form after the response
+                assert.equal(element.querySelector("button")!.disabled, false);
 
             });
 
-            // Observe server messages
-            const parseErrors = context.mock.fn();
-
-            // Supply a local alert implementation
-            Object.defineProperty(window.Crazyobject, "alert", {configurable: true, value: {parseErrors}});
-
-            // Prepare a nonfatal warning
-            const errors = [{code: 200, type: "warning", detail: "Draft saved"}];
-
-            // Return both the server message and a valid result
-            context.mock.method(globalThis, "fetch", async() => Response.json({errors, results: []}));
-
-            // Create the editor
-            const {element, instance} = create('<input name="name" value="Draft"><button>Submit</button>');
-
-            // Wait for event registration
-            await instance.ready;
-
-            // Choose the route
-            element.setAttribute(mode === "post" ? "post" : "entity", mode === "post" ? "/save" : "draft");
-
-            // Bind an existing record for updates
-            if(mode === "update")
-
-                // Set the record id
-                element.setAttribute("value_id", "1");
-
-            // Submit through the public listener
-            element.dispatchEvent(new Event("submit", {cancelable: true}));
-
-            // Drain the mocked request chain
-            await new Promise(resolve => setImmediate(resolve));
-
-            // Forward a single message bundle
-            assert.equal(parseErrors.mock.callCount(), 1);
-
-            // Preserve all warning details
-            assert.deepEqual(parseErrors.mock.calls[0].arguments[0], errors);
-
-            // Release the form after the response
-            assert.equal(element.querySelector("button")!.disabled, false);
-
-        });
+        }
 
     }
 
