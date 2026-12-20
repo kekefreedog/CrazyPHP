@@ -154,35 +154,25 @@ class Validate {
      */
 
     /**
-     * Action for int
-     * 
+     * Validate Integer
+     *
+     * @param array $input Field definition and submitted value
      * @return void
      */
     private function _actionInt(array &$input = []):void {
 
-        # Check value is same type
-        if(
-            (
-                $input['value'] !== null && !is_int($input['value']) && !@ctype_digit($input['value'])
-            ) && (
-                (
-                    isset($input['required']) &&
-                    $input['required'] == false &&
-                    $input['value'] !== null
-                ) ||
-                (
-                    !isset($input['required']) &&
-                    $input['value'] !== null
-                )
-            )
-        ){
+        # Leave missing values for the default resolution step
+        $value = $input["value"] ?? null;
 
-            # New Exception
+        # Accept native integers and digit strings for both optional and required fields
+        if($value !== null && !is_int($value) && !(is_string($value) && ctype_digit($value))){
+
+            # Identify the invalid field without exposing its contents
             throw new CrazyException(
-                "Value of \”".$input["name"]."\” isn't a integer...",
+                "Invalid integer for field \"".($input["name"] ?? "")."\".",
                 500,
                 [
-                    "custom_code"    =>  "validate-010",
+                    "custom_code"    =>  "validate-010"
                 ]
             );
 
@@ -191,35 +181,31 @@ class Validate {
     }
 
     /**
-     * Action for decimal
-     * 
+     * Validate Decimal
+     *
+     * @param array $input Field definition and submitted value
      * @return void
      */
     private function _actionDecimal(array &$input = []):void {
 
-        # Check value is same type
-        if(
-            (
-                $input['value'] !== null && !is_int($input['value']) && !@ctype_digit($input['value'])
-            ) && (
-                (
-                    isset($input['required']) &&
-                    $input['required'] == false &&
-                    $input['value'] !== null
-                ) ||
-                (
-                    !isset($input['required']) &&
-                    $input['value'] !== null
-                )
-            )
-        ){
+        # Preserve the input representation until compilation
+        $value = $input["value"] ?? null;
 
-            # New Exception
+        # Match decimal notation without accepting whitespace or scientific notation
+        $decimal = is_string($value) && preg_match('/^[+-]?\d+(?:\.\d+)?$/D', $value);
+
+        # Require a finite value for both submitted strings and processed numbers
+        $valid = (is_int($value) || is_float($value) || $decimal) && is_finite((float)$value);
+
+        # Leave missing values for the default resolution step
+        if($value !== null && !$valid){
+
+            # Identify the invalid field without exposing its contents
             throw new CrazyException(
-                "Value of \”".$input["name"]."\” isn't a integer...",
+                "Invalid decimal for field \"".($input["name"] ?? "")."\".",
                 500,
                 [
-                    "custom_code"    =>  "validate-010",
+                    "custom_code"    =>  "validate-010"
                 ]
             );
 

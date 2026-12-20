@@ -15,6 +15,7 @@ namespace Tests\Library\Form;
 /**
  * Dependances
  */
+use CrazyPHP\Library\State\Components\Form;
 use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Form\Validate;
@@ -32,6 +33,158 @@ class SubmissionTest extends TestCase {
     /** Public Methods | Tests
      ******************************************************
      */
+
+    /**
+     * Test Date Range Defaults
+     *
+     * A list of submitted endpoints must not become a picker default.
+     *
+     * @return void
+     */
+    public function testDateRangeDefaults():void {
+
+        # Use the same calendar days for both input formats
+        $dates = [
+            "2026-03-01",
+            "2026-03-05"
+        ];
+
+        # Configure a multiple date field
+        $field = [
+            "name"        =>  "period",
+            "type"        =>  "date",
+            "multiple"    =>  true
+        ];
+
+        # Prepare a form with independent date fields
+        $form = new Form();
+
+        # Submit the unsupported default
+        $form->pushItem($field + [
+            "default"    =>  $dates
+        ]);
+
+        # Leave the initial selection empty
+        $this->assertNull($form->getItems()[0]["default"]);
+
+        # Submit the same endpoints as a picker interval
+        $form->pushItem($field + [
+            "default"    =>  implode(" - ", $dates)
+        ]);
+
+        # Preserve both dates in the normalized default
+        $this->assertSame("2026-03-01 - 2026-03-05", $form->getItems()[1]["default"]);
+
+    }
+
+    /**
+     * Test Custom Field Processing
+     *
+     * @return void
+     */
+    public function testCustomFieldProcessing():void {
+
+        # Define a field type supplied by the application
+        $form = new class extends Form {
+
+            /** Protected Methods
+             ******************************************************
+             */
+
+            /**
+             * Process Product Code
+             *
+             * @param string $value Submitted product identifier
+             * @param array $item Field configuration
+             * @return string
+             */
+            protected function _processItemsTypeSku(string $value, array $item):string {
+
+                # Normalize the identifier with the configured prefix
+                $result = $item["prefix"].strtoupper($value);
+
+                # Return the product code
+                return $result;
+
+            }
+
+        };
+
+        # Invoke the application processor with its field configuration
+        $this->assertSame("SKU-ABC", $form->processItem("abc", [
+            "type"      =>  "sku",
+            "prefix"    =>  "SKU-"
+        ]));
+
+        # Preserve unhandled field values
+        $this->assertSame("abc", $form->processItem("abc", [
+            "type"    =>  "text"
+        ]));
+
+    }
+
+    /**
+     * Test Callback Serialization
+     *
+     * Preserve zero and decoded records across processing, validation and compilation.
+     *
+     * @return void
+     */
+    public function testCallbackSerialization():void {
+
+        # Convert the submitted field values in declaration order
+        $processor = new Process([
+            [
+                "name"       =>  "offset",
+                "type"       =>  "INT",
+                "value"      =>  "000",
+                "process"    =>  [
+                    "intval"
+                ]
+            ],
+            [
+                "name"       =>  "tags",
+                "type"       =>  "ARRAY",
+                "value"      =>  [
+                    "blue",
+                    "blue",
+                    "red"
+                ],
+                "process"    =>  [
+                    "array_unique",
+                    "array_values"
+                ]
+            ],
+            [
+                "name"       =>  "options",
+                "type"       =>  "JSON",
+                "value"      =>  ' {"enabled":false} ',
+                "process"    =>  [
+                    "trim",
+                    "json_decode"
+                ]
+            ]
+        ]);
+
+        # Validate the converted fields before compiling the submission
+        $validated = (new Validate($processor->getResult()))->getResult();
+
+        # Build the named payload
+        $values = Process::compilate($validated);
+
+        # Keep zero as a numeric offset
+        $this->assertSame(0, $values["offset"]);
+
+        # Reindex the tags after duplicate removal
+        $this->assertSame([
+            "blue",
+            "red"
+        ], $values["tags"]);
+
+        # Preserve the decoded boolean property
+        $this->assertFalse($values["options"]->enabled);
+
+    }
 
     /**
      * Test Typed Values
@@ -880,29 +1033,123 @@ class SubmissionTest extends TestCase {
     }
 
     /**
-     * Test Optional Invalid Number
+     * Test Invalid Number
      *
      * @param string $type Numeric type
+     * @param mixed $value Invalid submitted number
+     * @param bool $required Whether the field is required
      * @return void
      */
     #[TestWith([
-        "INT"
+        "INT",
+        "none",
+        false
     ])]
     #[TestWith([
-        "DECIMAL"
+        "INT",
+        "none",
+        true
     ])]
-    public function testOptionalInvalidNumber(string $type):void {
+    #[TestWith([
+        "INT",
+        "1.5",
+        true
+    ])]
+    #[TestWith([
+        "INT",
+        false,
+        false
+    ])]
+    #[TestWith([
+        "DECIMAL",
+        "none",
+        false
+    ])]
+    #[TestWith([
+        "DECIMAL",
+        "none",
+        true
+    ])]
+    #[TestWith([
+        "DECIMAL",
+        INF,
+        false
+    ])]
+    #[TestWith([
+        "DECIMAL",
+        NAN,
+        true
+    ])]
+    public function testInvalidNumber(string $type, mixed $value, bool $required):void {
 
-        # Require numeric validation for explicitly optional fields
+        # Reject malformed numbers regardless of field presence rules
         $this->expectException(CrazyException::class);
 
-        # Submit a non-numeric value
+        # Identify the field to correct
+        $this->expectExceptionMessage("quantity");
+
+        # Submit the value directly for validation
         new Validate([
             "name"        =>  "quantity",
             "type"        =>  $type,
-            "value"       =>  "none",
-            "required"    =>  false
+            "value"       =>  $value,
+            "required"    =>  $required
         ]);
+
+    }
+
+    /**
+     * Test Numeric Field Validation
+     *
+     * @param bool $required Whether the fields are required
+     * @return void
+     */
+    #[TestWith([
+        false
+    ])]
+    #[TestWith([
+        true
+    ])]
+    public function testNumericFieldValidation(bool $required):void {
+
+        # Include formatted numbers and values awaiting defaults
+        $fields = [
+            [
+                "type"        =>  "INT",
+                "required"    =>  $required,
+                "value"       =>  "000"
+            ],
+            [
+                "type"        =>  "DECIMAL(8,2)",
+                "required"    =>  $required,
+                "value"       =>  "-1.50"
+            ],
+            [
+                "type"        =>  "DECIMAL",
+                "required"    =>  $required,
+                "value"       =>  0
+            ],
+            [
+                "type"        =>  "INT",
+                "required"    =>  $required,
+                "value"       =>  null
+            ],
+            [
+                "type"        =>  "DECIMAL",
+                "required"    =>  $required
+            ]
+        ];
+
+        # Validate raw values without changing their representation
+        $this->assertSame($fields, (new Validate($fields))->getResult());
+
+        # Convert the decimal as the submission pipeline does
+        $processed = (new Process([
+            $fields[1]
+        ]))->getResult();
+
+        # Accept the converted fractional value
+        $this->assertSame(-1.5, (new Validate($processed))->getResult()[0]["value"]);
 
     }
 
