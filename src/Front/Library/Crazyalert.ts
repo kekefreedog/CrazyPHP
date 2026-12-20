@@ -135,29 +135,22 @@ export default class Crazyalert {
      */
     public parseErrors = (errors:CrazyError|CrazyError[], options?:Partial<CrazyAlertParserOptions>):void => {
 
-        // Check if errors is array
-        if(!Array.isArray(errors))
+        // Normalize single messages and batches
+        const messages = Array.isArray(errors) ? errors : [errors];
 
-            // Convert errors ot array
-            errors = [errors];
+        // Dispatch in response order
+        for(const error of messages){
 
-        // Check error
-        if(errors.length)
+            // Accept only known notification names
+            const level = error.type && this.type.includes(error.type) ? error.type : "error";
 
-            // Iteration errors
-            for(let error of errors){
+            // Keep the original payload for the selected driver
+            const notify = this[level] as (input:CrazyError) => void;
 
-                // Get type
-                var errorType = error.type && error.type in this.type
-                    ? error.type 
-                    : "error"
-                ;
+            // Send the message once
+            notify.call(this, error);
 
-                // Run correct instance
-                // @ts-ignore
-                this[errorType](error);
-
-            }
+        }
 
     }
 
