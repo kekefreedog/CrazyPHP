@@ -1,7 +1,7 @@
 /**
  * Python Collection Test
  *
- * Verify the TypeScript decoder for Python collections.
+ * Verify the TypeScript encoder and decoder for Python collections.
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
@@ -15,10 +15,41 @@ import PythonCollection from "../../../../src/Front/Library/File/PythonCollectio
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-/** Decode
+/** Collection round trips
  ******************************************************
  */
 describe("Front/Library/File/PythonCollection", () => {
+
+    // Preserve numeric values alongside strings and Python literals
+    it("round-trips integers, decimals and zero inside nested collections", () => {
+
+        // Distinguish numbers from quoted digits and missing values
+        const input = {count:42, items:[0, -2.5, {id:"42", active:true, note:null}]};
+
+        // Serialize the nested collection
+        const encoded = PythonCollection.encode(input);
+
+        // Verify the exact values sent to Python
+        assert.equal(encoded, "{'count': 42, 'items': [0, -2.5, {'id': '42', 'active': True, 'note': None}]}");
+
+        // Recover the original values and types
+        assert.deepEqual(PythonCollection.decode(encoded), input);
+
+    });
+
+    // Recognize a list without a dictionary wrapper
+    it("recognizes complete numeric lists and rejects malformed delimiters", () => {
+
+        // Accept surrounding whitespace
+        assert.equal(PythonCollection.check(" [0, -12] "), true);
+
+        // Reject a missing closing bracket
+        assert.equal(PythonCollection.check("[0, -12"), false);
+
+        // Reject an empty dictionary
+        assert.equal(PythonCollection.check("{}"), false);
+
+    });
 
     // Check literal backslashes
     it("preserves adjacent backslashes within a path", () => {
