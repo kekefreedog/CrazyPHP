@@ -919,177 +919,54 @@ export default class Form {
             type: "submit"
         });
 
-        // Check entity or value id for update
-        if(entity !== null && valueID !== null){
+        // Keep the editor locked until its remote submission settles
+        if(entity !== null || postUrl !== null){
 
-            // Lock form
+            // Prevent duplicate submissions
             this.lock();
 
-            // Create item
-            this._onSubmitUpdate(entity.value, valueID.value, formData)
-                // Check errors
-                .then(
-                    value => {
+            // Entity routes take precedence over a custom POST target
+            const submission = entity === null
+                ? this._onSubmitSend(postUrl!.value, formData, "post")
+                : valueID === null
+                    ? this._onSubmitCreate(entity.value, formData)
+                    : this._onSubmitUpdate(entity.value, valueID.value, formData)
+            ;
 
-                        // Parse errors
-                        value && "errors" in value && window.Crazyobject.alert.parseErrors(value.errors as CrazyError|CrazyError[], {
-                            postAction: ():void => {
+            // Process a server response before releasing the controls
+            submission.then(value => {
 
-                                // Stop event
-                                throw "";
+                // A missing envelope cannot confirm a successful write
+                if(value && typeof value === "object"){
 
-                            }
-                        });
+                    // Display messages even when the response also contains results
+                    if(value.errors && (!Array.isArray(value.errors) || value.errors.length))
 
-                        // Check if not results
-                        if(!("results" in value)){
+                        // Let the alert driver display all validation messages
+                        window.Crazyobject.alert.parseErrors(value.errors);
 
-                            // Unlock target
-                            this.unlock();
+                    // Only confirmed entity writes should update the editor or notify success
+                    if(entity !== null && "results" in value){
 
-                            // Stop
-                            throw "";
+                        // Apply the server's first record after creation
+                        if(valueID === null && value.results?.length)
 
-                        }
-
-                        // Return value
-                        return value;
-
-                    }
-                )
-                // Set data
-                .then(
-                    value => {
-
-                        // Check submit done
-                        if(this._options.onSubmitDone)
-
-                            // Call it
-                            this._options.onSubmitDone(value, entity.value, formData);
-
-                        // Unlock target
-                        this.unlock();
-
-                    }
-                );
-
-        }else
-        // Check entity for new
-        if(entity !== null){
-
-            // Lock form
-            this.lock();
-
-            // Create item
-            this._onSubmitCreate(entity.value, formData)
-                // Check errors
-                .then(
-                    value => {
-
-                        // Check error
-                        if("errors" in value && Array.isArray(value.errors) && value.errors.length){
-
-                            // Parse errors
-                            window.Crazyobject.alert.parseErrors(value.errors as CrazyError|CrazyError[], {
-                                postAction: ():void => {
-
-                                    // Stop event
-                                    throw "";
-
-                                }
-                            });
-
-                        }
-
-                        // Check if not results
-                        if(!("results" in value)){
-
-                            // Unlock target
-                            this.unlock();
-
-                            // Stop
-                            throw "";
-
-                        }
-
-                        // Return value
-                        return value;
-
-                    }
-                )
-                .then(
-                    value => {
-
-                        // Check v
-                        if("results" in value && value.results.length)
-                            
-                            // Set values
+                            // Store the new identifier and normalized values
                             this.setValue(value.results[0], value.results[0]._id);
 
-                        // Check submit done
-                        if(this._options.onSubmitDone)
-
-                            // Call it
-                            this._options.onSubmitDone(value, entity.value, formData);
-
-                        // Unlock target
-                        this.unlock();
-    
-                    }
-                );
-
-        }else
-        // Check post url
-        if(postUrl !== null){
-
-            // Lock form
-            this.lock();
-
-            // Create item
-            this._onSubmitSend(postUrl.value, formData, "post")
-                // Check errors
-                .then(
-                    value => {
-
-                        // Check error
-                        if("errors" in value && Array.isArray(value.errors) && value.errors.length){
-
-                            // Parse errors
-                            window.Crazyobject.alert.parseErrors(value.errors as CrazyError|CrazyError[], {
-                                postAction: ():void => {
-
-                                    // Stop event
-                                    throw "";
-
-                                }
-                            });
-
-                        }
-
-                        // Check if not results
-                        if(!("results" in value)){
-
-                            // Unlock target
-                            this.unlock();
-
-                            // Stop
-                            throw "";
-
-                        }
-
-                        // Return value
-                        return value;
+                        // Preserve the original entity and submitted fields
+                        this._options.onSubmitDone?.(value, entity.value, formData);
 
                     }
-                )
-                .then(
-                    value => {
 
-                        // Unlock target
-                        this.unlock();
-    
-                    }
-                );
+                }
+
+            }).finally(() => {
+
+                // Allow corrections after a rejected form as well as a saved form
+                this.unlock();
+
+            });
 
         // Else if just a form where retreive data and that's all
         }else{
