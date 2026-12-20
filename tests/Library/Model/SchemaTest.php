@@ -334,4 +334,40 @@ class SchemaTest extends TestCase {
 
     }
 
+    /**
+     * Filter a summary without mutating the source rows.
+     *
+     * @return void
+     */
+    public function testSummarySkipsSelectedAttributesPerCall():void {
+
+        # Define independent identifiers and labels
+        $columns = [
+            ["name" => "id", "type" => "INT"],
+            ["name" => "label", "type" => "VARCHAR"]
+        ];
+
+        # Keep two distinct rows for the same schema
+        $rows = [
+            ["id" => 1, "label" => "First"],
+            ["id" => 2, "label" => "Second"]
+        ];
+
+        # Load both rows
+        $schema = new Schema($columns, $rows);
+
+        # Skip only the requested attribute on each row
+        $this->assertSame(
+            [["id" => 1], ["id" => 2]],
+            $schema->getResultSummary(["skipAttributes" => ["", "label", "unknown"]])
+        );
+
+        # Ignore malformed selection lists consistently with getResult
+        $this->assertSame($rows, $schema->getResultSummary(["skipAttributes" => "label"]));
+
+        # Leave subsequent unfiltered calls intact
+        $this->assertSame($rows, $schema->getResultSummary());
+
+    }
+
 }
