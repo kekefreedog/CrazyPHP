@@ -63,6 +63,44 @@ afterEach(() => {
 // Verify appending query parameters
 describe("Crazyurl.addQueryParameters", () => {
 
+    // Apply nested siblings in the same browser navigation
+    it("adds nested filters, indexed values and a page in one history entry", () => {
+
+        // Record the initial browser position
+        const length = window.history.length;
+
+        // Combine nested objects, a list and a top-level sibling
+        const url = Crazyurl.addQueryParameters({
+            filters: {owner: {id: 0, active: false}, labels: ["A & B", "C"], note: null},
+            page: 2,
+        });
+
+        // Inspect the URL actually visible to the user
+        const query = new URLSearchParams(window.location.search);
+
+        // Preserve the full nested path and list indices
+        assert.deepEqual(Array.from(query).filter(([key]) => key.startsWith("filters[")), [
+            ["filters[owner][id]", "0"],
+            ["filters[owner][active]", "false"],
+            ["filters[labels][0]", "A & B"],
+            ["filters[labels][1]", "C"],
+            ["filters[note]", ""],
+        ]);
+
+        // Keep both the sibling and an unrelated existing key
+        assert.equal(query.get("page"), "2");
+
+        // Preserve the original view
+        assert.equal(query.get("view"), "list");
+
+        // Return the committed address
+        assert.equal(url, window.location.href);
+
+        // Avoid intermediate entries for nested objects
+        assert.equal(window.history.length, length + 1);
+
+    });
+
     // Replace scalars and append new keys
     it("sets existing scalar keys and appends new and array keys", () => {
 
@@ -150,6 +188,42 @@ describe("Crazyurl.addQueryParameters", () => {
 
 // Verify updating query parameters
 describe("Crazyurl.updateQueryParameters", () => {
+
+    // Preserve update semantics at every depth
+    it("keeps, deletes and replaces nested values in one history entry", () => {
+
+        // Seed an existing nested filter
+        window.history.replaceState(null, "", "/reports?filters[owner][id]=8&filters[old]=y&filters[tags]=x&filters[extra]=1&view=list");
+
+        // Record the original history length
+        const length = window.history.length;
+
+        // Apply the changes under an explicit prefix
+        const url = Crazyurl.updateQueryParameters({
+            owner: {id: "__KEEP__", active: true},
+            tags: ["A", "B"],
+            old: null,
+            extra: undefined,
+            note: "",
+        }, "filters");
+
+        // Preserve unrelated values and the requested repeated keys
+        assert.deepEqual(readQuery(), [
+            ["filters[owner][id]", "8"],
+            ["view", "list"],
+            ["filters[owner][active]", "true"],
+            ["filters[tags]", "A"],
+            ["filters[tags]", "B"],
+            ["filters[note]", ""],
+        ]);
+
+        // Return the final URL
+        assert.equal(url, window.location.href);
+
+        // Commit just once
+        assert.equal(window.history.length, length + 1);
+
+    });
 
     // Accept browser parameter objects
     it("accepts URLSearchParams input", () => {
