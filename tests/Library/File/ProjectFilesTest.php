@@ -904,9 +904,18 @@ SH
         $this->assertSame("Reports.Collection.Invoice", $asset->getContext());
 
         # Select a single file by path
-        $asset->get("docs/public");
+        $relative = $asset->get("docs/public");
 
         # Resolve the current file directly
+        $this->assertSame($this->_root."/public.txt", $asset->getPath());
+
+        # A qualified key must advance past the Asset namespace
+        $this->assertSame($relative, $asset->get("Asset.docs.public"));
+
+        # Resolve the same file with slash separators
+        $asset->get("Asset/docs/public");
+
+        # Keep the qualified selection usable by file operations
         $this->assertSame($this->_root."/public.txt", $asset->getPath());
 
         # Switch to a collection
