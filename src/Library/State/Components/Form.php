@@ -381,14 +381,20 @@ class Form {
         # Set result
         $result = $input;
 
-        # Check is method exists for current item
-        if(($currentItem["type"] ?? false) && method_exists($this, "_processItemsType".ucfirst($currentItem["type"]))){
+        # Resolve the processor for the declared field type
+        $type = $currentItem["type"] ?? null;
 
-            # Process value
-            $v = $this->{"_pushItemsType".ucfirst($currentItem["type"])}($input, $currentItem);
+        # Preserve untyped values
+        if(is_string($type) && $type !== ""){
 
-            # Set result
-            $result = $v;
+            # Build the application hook name
+            $method = "_processItemsType".ucfirst($type);
+
+            # Dispatch to the same processor that was found
+            if(method_exists($this, $method))
+
+                # Pass both the submitted value and its field configuration
+                $result = $this->{$method}($input, $currentItem);
 
         }
 
