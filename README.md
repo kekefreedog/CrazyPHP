@@ -157,7 +157,7 @@ To remove generated Docker configuration, use `php vendor/kzarshenas/crazyphp/bi
 
 [Verify signed release assets and dependency reports](CONTRIBUTING.md#verify-a-release)
 
-[Report a bug or suggest a feature](https://github.com/kekefreedog/CrazyPHP/issues) · [Contribute code](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md)
+[Report a bug or suggest a feature](https://github.com/kekefreedog/CrazyPHP/issues) · [What to test](CONTRIBUTING.md#what-to-test) · [Open a pull request](CONTRIBUTING.md#prepare-a-pull-request) · [Review and approval](CONTRIBUTING.md#review-and-approval) · [Report a vulnerability privately](SECURITY.md)
 
 To work on CrazyPHP itself, run these commands from the **framework checkout**.
 
