@@ -611,6 +611,199 @@ class CommandLifecycleTest extends TestCase {
         # Check the new class name
         $this->assertSame("App\\Library\\Router\\Type\\Token", $config["Router"]["type"][0]["class"]);
 
+        # Check the registry again before writing any generated files
+        try{
+
+            # Prepare another request for the registered type
+            $command->runPrepareRouterType();
+
+            # Prevent duplicate declarations
+            $this->fail("The registered router type was accepted twice.");
+
+        }catch(CrazyException $exception){
+
+            # Identify the conflicting name
+            $this->assertStringContainsString('Given name "Token" already exists', $exception->getMessage());
+
+        }
+
+        # Preserve the original registration
+        $this->assertSame($config, Yaml::open("@app_root/config/Router.yml"));
+
+    }
+
+    /**
+     * Test Existing Page Directory
+     *
+     * @return void
+     */
+    public function testExistingPageDirectory():void {
+
+        # Prepare the application registry without registered routes
+        file_put_contents($this->_root."/config/Router.yml", "Router: {app: []}");
+
+        # Isolate all page files from the framework
+        $pages = $this->_root."/pages/";
+
+        # Create an empty destination left by a previous interrupted generation
+        mkdir($pages."Reports", 0700, true);
+
+        # Populate a separate page
+        mkdir($pages."Home");
+
+        # Preserve its original template
+        file_put_contents($pages."Home/template.hbs", "Welcome");
+
+        # Direct page setup into the temporary application
+        Env::set([
+            "router_app_path"    =>  $pages
+        ]);
+
+        # Request the existing page by its normalized name
+        $command = new \CrazyPHP\Model\Router\Create([
+            "router"    =>  [
+                [
+                    "name"     =>  "type",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  "app"
+                ],
+                [
+                    "name"     =>  "name",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  "reports"
+                ],
+                [
+                    "name"     =>  "prefix",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  ""
+                ],
+                [
+                    "name"     =>  "methods",
+                    "type"     =>  "ARRAY",
+                    "value"    =>  [
+                        "get"
+                    ]
+                ]
+            ]
+        ]);
+
+        # Prepare the generated page
+        $command->runPrepareRouter();
+
+        # Leave a destination for subsequent template generation
+        $this->assertDirectoryExists($pages."Reports");
+
+        # Leave the neighboring page unchanged
+        $this->assertSame("Welcome", file_get_contents($pages."Home/template.hbs"));
+
+    }
+
+    /**
+     * Test Incomplete Extension Selection
+     *
+     * @return void
+     */
+    public function testIncompleteExtensionSelection():void {
+
+        # Use a private catalog without touching bundled packages
+        Env::set([
+            "crazyphp_root"    =>  $this->_root
+        ]);
+
+        # Prepare a catalog containing one incomplete installation
+        $catalog = $this->_root."/resources/Extensions";
+
+        # Leave the unfinished directory without a manifest
+        mkdir($catalog."/Pending", 0700, true);
+
+        # Provide a complete extension beside it
+        mkdir($catalog."/Ready", 0700);
+
+        # Create an available script
+        $source = $catalog."/Ready/example.php";
+
+        # Supply deterministic source bytes
+        file_put_contents($source, "<?php echo 42;");
+
+        # Select a destination inside the disposable application
+        $target = $this->_root."/app/example.php";
+
+        # Combine incomplete entries with a valid script
+        Yaml::create($catalog."/Ready/Extension.yml", [
+            "Ready"    =>  [
+                "name"       =>  "Ready",
+                "scripts"    =>  [
+                    [
+                        "source"         =>  $source.".missing",
+                        "destination"    =>  $target.".missing"
+                    ],
+                    [
+                        "source"    =>  $source
+                    ],
+                    [
+                        "source"         =>  $source,
+                        "destination"    =>  $target
+                    ]
+                ]
+            ]
+        ]);
+
+        # Select both folders in one request
+        $selection = [
+            "extension"    =>  [
+                [
+                    "name"     =>  "name",
+                    "value"    =>  [
+                        "Ready",
+                        "Pending"
+                    ]
+                ],
+                [
+                    "name"     =>  "symlink",
+                    "value"    =>  false
+                ]
+            ]
+        ];
+
+        # Install only the script with an available source and destination
+        (new \CrazyPHP\Model\Extension\Create($selection))
+            ->runGetExtension()
+            ->runInstallScripts()
+        ;
+
+        # Preserve the selected extension when a later folder lacks a manifest
+        $this->assertFileEquals($source, $target);
+
+        # Avoid creating an empty placeholder
+        $this->assertFileDoesNotExist($target.".missing");
+
+        # Register only the installed file
+        Yaml::create($this->_root."/config/Extension.yml", [
+            "Extension"    =>  [
+                "installed"    =>  [
+                    "Ready"    =>  [
+                        "scripts"    =>  [
+                            [
+                                "destination"    =>  $target
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]);
+
+        # Apply the same selection to the installation registry
+        (new \CrazyPHP\Model\Extension\Delete($selection))
+            ->runGetExtension()
+            ->runRemoveScripts()
+        ;
+
+        # Remove only the installed copy
+        $this->assertFileDoesNotExist($target);
+
+        # Preserve the source in the catalog
+        $this->assertFileExists($source);
+
     }
 
     /**
