@@ -270,6 +270,7 @@ class Mangodb implements CrazyDatabaseDriver {
         $result = [];
 
         # Get list of databases
+        /** @disregard P1013 */
         $result = $this->client->listDatabases();
 
         # Return result

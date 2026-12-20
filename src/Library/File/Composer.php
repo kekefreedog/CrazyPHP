@@ -177,7 +177,7 @@ class Composer {
      *
      * @param string $parameter Parameter to read
      * @param string $file File to read data
-     * @return string
+     * @return array|string|int|float|bool Manifest value, or an empty string for a missing or falsy field
      */
     public static function read(string $parameter = "", string $file = "composer.json") {
 

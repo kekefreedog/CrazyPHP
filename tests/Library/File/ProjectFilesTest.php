@@ -15,27 +15,27 @@ namespace Tests\Library\File;
 /**
  * Dependances
  */
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
-use PHPUnit\Framework\Attributes\RunInSeparateProcess;
-use Tests\Library\File\Fixtures\Commands;
-use CrazyPHP\Library\File\Front;
+use CrazyPHP\Model\RouterType\Delete as RemoveRouterType;
 use CrazyPHP\Model\Extension\Create as InstallExtension;
 use CrazyPHP\Model\Extension\Delete as RemoveExtension;
-use CrazyPHP\Model\RouterType\Delete as RemoveRouterType;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use CrazyPHP\Model\Config as ApplicationConfig;
-use CrazyPHP\Library\Migration\Migration;
-use CrazyPHP\Library\Template\Handlebars;
-use CrazyPHP\Library\Extension\Extension;
 use PHPUnit\Framework\Attributes\TestWith;
+use CrazyPHP\Library\Extension\Extension;
+use CrazyPHP\Library\Migration\Migration;
+use Tests\Library\File\Fixtures\Commands;
+use CrazyPHP\Library\Template\Handlebars;
 use CrazyPHP\Exception\CrazyException;
-use CrazyPHP\Library\Router\Router;
 use CrazyPHP\Library\File\Structure;
+use CrazyPHP\Core\File as CoreFile;
+use CrazyPHP\Library\Router\Router;
 use CrazyPHP\Library\File\Composer;
 use CrazyPHP\Library\File\Package;
-use CrazyPHP\Core\File as CoreFile;
-use CrazyPHP\Library\File\Config;
-use CrazyPHP\Core\Media\Favicon;
 use CrazyPHP\Library\File\Docker;
+use CrazyPHP\Library\File\Config;
+use CrazyPHP\Library\File\Front;
+use CrazyPHP\Core\Media\Favicon;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Asset;
@@ -399,7 +399,9 @@ class ProjectFilesTest extends TestCase {
         $this->assertContains("preview", Package::getScriptsName());
 
         # Confirm nested changes survived serialization
-        $this->assertSame("vite preview --open", Package::read("scripts")["preview"]);
+        $this->assertSame([
+            "preview"    =>  "vite preview --open"
+        ], Package::read("scripts"));
 
         # Check an absent script
         $this->assertFalse(Package::hasScript("missing"));
@@ -432,7 +434,9 @@ class ProjectFilesTest extends TestCase {
         ], Composer::get("require"));
 
         # Preserve the npm manifest across all Composer changes
-        $this->assertSame("^1.4.3", Package::read("devDependencies")["crazyphp"]);
+        $this->assertSame([
+            "crazyphp"    =>  "^1.4.3"
+        ], Package::read("devDependencies"));
 
     }
 
@@ -666,17 +670,17 @@ SH
             # Reject invalid JSON
             self::assertFalse(Composer::checkPackageExists("demo/invalid"));
 
-            # Check both public dependency entrypoints
+            # Check both public dependency entrypoints without updating Composer
             foreach([
-                "requirePackage",
-                "requirePackageWithSpecificVersion"
-            ] as $method){
+                static fn() => Composer::requirePackage("demo/missing", updateComposer: false, file: $file),
+                static fn() => Composer::requirePackageWithSpecificVersion("demo/missing", updateComposer: false, file: $file)
+            ] as $requirePackage){
 
                 # Require the lookup to fail before a manifest write
                 try{
 
-                    # Keep updates disabled in the disposable project
-                    Composer::$method("demo/missing", updateComposer: false, file: $file);
+                    # Request the missing dependency
+                    $requirePackage();
 
                     # Reject a silent update
                     self::fail("A missing package was accepted.");
@@ -1106,7 +1110,7 @@ SH
     /**
      * Test Ambiguous Configuration
      *
-     * @param string $operation Write operation
+     * @param "set"|"setValue"|"removeValue" $operation Write operation
      * @return void
      */
     #[TestWith([
@@ -1136,7 +1140,11 @@ SH
         try{
 
             # Attempt to change the shared setting
-            Config::{$operation}("Reports.format");
+            match($operation){
+                "set"            => Config::set("Reports.format"),
+                "setValue"       => Config::setValue("Reports.format"),
+                "removeValue"    => Config::removeValue("Reports.format")
+            };
 
             # Prevent silent selection based on directory order
             $this->fail("Ambiguous configuration must be rejected");
@@ -1829,7 +1837,7 @@ SH
 
         # Let the framework translate the failed filesystem call into its exception
         set_error_handler(static fn(int $level, string $message):bool =>
-            str_starts_with($message, $operation."("), E_WARNING
+            $level === E_WARNING && str_starts_with($message, $operation."("), E_WARNING
         );
 
         # Restore the warning handler even if the operation fails unexpectedly
@@ -2240,7 +2248,7 @@ SH
      *
      * Reject a valid JSON null document before writing a nested value.
      *
-     * @param string $operation API and operation to exercise
+     * @param "config-set"|"config-remove"|"composer-set"|"composer-remove" $operation API and operation to exercise
      * @return void
      */
     #[TestWith([
@@ -2312,7 +2320,7 @@ YAML
         self::assertSame(8080, Docker::getLocalHostPort());
 
         # Leave an unbound publication unresolved
-        self::assertNull(Docker::getLocalHostPort("443"));
+        self::assertNull(Docker::getLocalHostPort(443));
 
     }
 
@@ -2353,7 +2361,9 @@ YAML
         Package::setCrazyphpPackage("", false);
 
         # Verify the production dependency section
-        self::assertSame(Package::CRAZYPHP_PACKAGE_VALUE_DEFAULT, Package::read("dependencies")["crazyphp"]);
+        self::assertSame([
+            "crazyphp"    =>  Package::CRAZYPHP_PACKAGE_VALUE_DEFAULT
+        ], Package::read("dependencies"));
 
     }
 
