@@ -1771,6 +1771,102 @@ SH
     }
 
     /**
+     * Test Extension Destination Conflict
+     *
+     * Preserve a destination created between validation and installation.
+     *
+     * @param bool $link Install a symbolic link
+     * @return void
+     */
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function testExtensionDestinationConflict(bool $link):void {
+
+        # A link fixture needs a POSIX host
+        if($link && DIRECTORY_SEPARATOR !== "/")
+
+            # Avoid requesting Windows link privileges
+            self::markTestSkipped("Requires POSIX symbolic links");
+
+        # Keep the application registry isolated
+        file_put_contents($this->_root."/config/Extension.json", '{"Extension":{"installed":[]}}');
+
+        # Prepare a normal extension installation
+        $install = new InstallExtension([
+            "extension"    =>  [
+                [
+                    "name"     =>  "name",
+                    "value"    =>  [
+                        "CrazyTest"
+                    ]
+                ],
+                [
+                    "name"     =>  "symlink",
+                    "value"    =>  $link
+                ]
+            ]
+        ]);
+
+        # Verify the original destination is available
+        $install->runCheckOs()->runGetExtension()->runCheckPotentialConflict();
+
+        # Simulate another writer claiming the target after validation
+        $target = $this->_root."/phpunit.xml";
+
+        # An existing regular file prevents creating a new link
+        if($link)
+
+            # Preserve the other writer's content
+            file_put_contents($target, "local");
+
+        else
+
+            # A directory cannot be overwritten by a regular file
+            mkdir($target);
+
+        # Capture only the expected filesystem warning for this destination
+        $operation = $link ? "symlink" : "copy";
+
+        # Let the framework translate the failed filesystem call into its exception
+        set_error_handler(static fn(int $level, string $message):bool =>
+            str_starts_with($message, $operation."("), E_WARNING
+        );
+
+        # Restore the warning handler even if the operation fails unexpectedly
+        try{
+
+            # Attempt the previously validated install
+            $install->runInstallScripts();
+
+            # The failed file operation must stop the installation
+            self::fail("Expected a destination conflict.");
+
+        }catch(CrazyException $exception){
+
+            # Report the failing operation
+            self::assertStringContainsString($link ? "Failed to create symlink" : "Failed to copy", $exception->getMessage());
+
+        }finally{
+
+            # Restore PHPUnit's error handler
+            restore_error_handler();
+
+        }
+
+        # Preserve the other writer's destination
+        if($link)
+
+            # Leave the regular file intact
+            self::assertSame("local", file_get_contents($target));
+
+        else
+
+            # Leave the directory intact
+            self::assertDirectoryExists($target);
+
+    }
+
+    /**
      * Linked Extension
      *
      * Install linked files separately from package management and detect script conflicts.

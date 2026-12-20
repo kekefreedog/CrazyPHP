@@ -18,8 +18,10 @@ use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Cli\Command;
 use CrazyPHP\Library\Cli\Runtime;
 use PHPUnit\Runner\CodeCoverage;
+use splitbrain\phpcli\Options;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
+use CrazyPHP\Cli\Core;
 use CrazyPHP\Model\Env;
 
 /**
@@ -68,6 +70,101 @@ class RuntimeTest extends TestCase {
 
         # Reset application environment state
         Env::reset();
+
+    }
+
+    /**
+     * Test Command Registration
+     *
+     * Parse a custom option and an argument registered for a single command.
+     *
+     * @return void
+     */
+    public function testCommandRegistration():void {
+
+        # Supply application metadata for the CLI help screen
+        file_put_contents($this->_root."/composer.json", '{"description":"Example application"}');
+
+        # Register a command with a scalar command name on its required argument
+        file_put_contents($this->_root."/commands.yml", <<<'YAML'
+CliRegister:
+  Example:
+    - { type: option, long: preview, short: p, help: Preview changes }
+    - { type: command, long: show, help: Show a report }
+    - { type: argument, command: show, long: report, help: Report name }
+YAML
+        );
+
+        # Preserve PHPUnit's arguments
+        $arguments = $GLOBALS["argv"];
+
+        # Preserve the script name used by the runner
+        $script = $_SERVER["SCRIPT_NAME"];
+
+        # Limit the temporary command line to this test
+        try{
+
+            # Select the registered script
+            $_SERVER["SCRIPT_NAME"] = "Example.php";
+
+            # Invoke the command with its short option
+            $GLOBALS["argv"] = [
+                "Example.php",
+                "-p",
+                "show",
+                "Quarterly"
+            ];
+
+            # Exercise the actual parser without running the command
+            $options = new Options();
+
+            # Register this application's local commands
+            (new ExampleCli(false))->setup($options);
+
+            # Resolve the selected command and its arguments
+            $options->parseOptions();
+
+            # Verify the option alias
+            self::assertTrue($options->getOpt("preview"));
+
+            # Select the expected command
+            self::assertSame("show", $options->getCmd());
+
+            # Retain the single registered argument
+            self::assertSame([
+                "Quarterly"
+            ], $options->getArgs());
+
+        }finally{
+
+            # Restore the original arguments
+            $GLOBALS["argv"] = $arguments;
+
+            # Restore the active script
+            $_SERVER["SCRIPT_NAME"] = $script;
+
+        }
+
+    }
+
+    /**
+     * Test Invalid Router Document
+     *
+     * @return void
+     */
+    public function testInvalidRouterDocument():void {
+
+        # Provide a readable document that contains no route table
+        file_put_contents($this->_root."/routes.txt", "unstructured content");
+
+        # Expose the reason the CLI cannot dispatch a command
+        self::expectException(CrazyException::class);
+
+        # Name the failing configuration
+        self::expectExceptionMessage("routes.txt");
+
+        # Read through the public router API
+        ExampleCli::getRouters();
 
     }
 
@@ -560,6 +657,34 @@ class ProbedRuntime extends Runtime {
 
         # Return the selected probe result
         return $this->status;
+
+    }
+
+}
+
+/**
+ * Example CLI
+ *
+ * Expose registration with configuration from the isolated application.
+ */
+final class ExampleCli extends Core {
+
+    /** @var string Local command registration */
+    public const CLI_REGISTERED_PATH = "@app_root/commands.yml";
+
+    /** @var string Local router document */
+    public const ROUTERS_PATH = "@app_root/routes.txt";
+
+    /**
+     * Register Options
+     *
+     * @param Options $options Command parser
+     * @return void
+     */
+    public function setup(Options $options):void {
+
+        # Use the framework's command registration
+        parent::setup($options);
 
     }
 
