@@ -83,11 +83,11 @@ export default class PythonCollection {
             result = input ? "True" : "False";
     
         else
-        // If number of string
+        // Encode numbers without quoting them
         if(typeof input === "number")
 
-            // handles quotes and escape sequences correctly
-            result = JSON.stringify(result); 
+            // Serialize the supplied value, including zero
+            result = JSON.stringify(input);
     
         else
         // If is string
