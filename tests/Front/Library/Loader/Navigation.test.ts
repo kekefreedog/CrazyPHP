@@ -809,7 +809,7 @@ for(const status of [200, 304]){
             public static readonly className = "Reports";
 
             /** Page-scoped stylesheet */
-            public static readonly css = {default: ".report { color: blue }"};
+            public static readonly css = {default: status === 304 ? "" : ".report { color: blue }"};
 
             /** Content loaded after the first page */
             public static readonly html = () => '<main id="crazy-root">Reports</main>';
@@ -854,6 +854,9 @@ for(const status of [200, 304]){
 
         // Install scoped styles for the mounted page
         assert.equal(document.querySelector("[specific-to-page]")?.getAttribute("specific-to-page"), "Reports");
+
+        // Preserve an empty compiled stylesheet without inserting placeholder text
+        assert.equal(document.querySelector<HTMLElement>("[specific-to-page]")?.innerText, reportsPage.css.default);
 
         // The one-shot registration listeners should be detached
         document.dispatchEvent(new CustomEvent("routerReady", {detail: routes}));
@@ -1412,6 +1415,40 @@ it("runs waits and alerts in order and stops after redirection", async(context) 
 
 });
 
+// A failed alert should not suppress later notifications
+it("continues the response event queue after a driver fails", async() => {
+
+    // Simulate an unavailable widget
+    const warning = mock.fn(() => {
+
+        // Report the rendering failure to the loader
+        throw new Error("Warning widget unavailable");
+
+    });
+
+    // Record a subsequent message
+    const success = mock.fn();
+
+    // Supply independent alert handlers
+    Object.assign(window.Crazyobject, {alert: {warning, success}});
+
+    // Run both notifications through the loader
+    new Events({_events: [
+        {type: "alert", message: "Warning", messageType: "warning"},
+        {type: "alert", message: "Saved", messageType: "success"}
+    ]});
+
+    // Wait for the promise chain to settle
+    await new Promise(resolve => setImmediate(resolve));
+
+    // Avoid retrying the failed widget
+    assert.equal(warning.mock.callCount(), 1);
+
+    // Preserve the next message and its level
+    assert.deepEqual(success.mock.calls.map(call => call.arguments[0]), [{type: "success", detail: "Saved"}]);
+
+});
+
 // Uses the refreshed build hash in watch mode
 it("uses the refreshed build hash in watch mode", async() => {
 
@@ -1887,6 +1924,15 @@ it("updates the material palette on a matching dark mode event", async() => {
 
     // Reflect the preference without reloading the document
     assert.notEqual(primary(), light);
+
+    // Switch the operating system back to light mode
+    matches = false;
+
+    // Notify the matching light-mode listener
+    addEventListener.mock.calls[1].arguments[1]({matches: true});
+
+    // Restore the original palette
+    assert.equal(primary(), light);
 
 });
 

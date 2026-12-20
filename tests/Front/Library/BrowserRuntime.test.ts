@@ -522,6 +522,63 @@ it("executes runner steps in order and reports the completed progress", async co
 
 });
 
+// Keep progress usable when application setup omits a display label
+it("finishes an unnamed runner step and releases the guard", async context => {
+
+    // Track the fallback progress notification
+    const update = context.mock.fn();
+
+    // Observe normal completion
+    const close = context.mock.fn();
+
+    // Register a single task with application-specific setup
+    const runner = Object.assign(new Runner(), {
+        setUpBeforeClass: async(options:RunnerOption) => {
+
+            // Prepare the application context
+            const result = options;
+
+            // Omit display labels in the public setup hook
+            result._info.run.name = [];
+
+            // Pass the context to the task
+            return result;
+
+        },
+        runSave: (options:RunnerOption) => {
+
+            // Keep the task result
+            const result = options;
+
+            // Complete the save with navigation protected
+            result.result.saved = preventsUnload();
+
+            // Forward the completed context
+            return result;
+
+        }
+    });
+
+    // Install the application progress viewer
+    runner.viewer = {open: context.mock.fn(), update, close};
+
+    // Execute the task without a display name
+    const completed = await runner.execute();
+
+    // Keep progress visible with the fallback label
+    assert.deepEqual(update.mock.calls.map(call => call.arguments[0]), [{progression: "1/1", text: "Oups"}]);
+
+    // Run the protected task despite the missing label
+    assert.equal(completed.result.saved, true);
+
+    // Dismiss the viewer once
+    assert.equal(close.mock.callCount(), 1);
+
+    // Restore navigation after completion
+    assert.equal(preventsUnload(), false);
+
+});
+
 // Exercise the lifecycle even when no work is registered
 it("releases the navigation guard after an empty run", async() => {
 
