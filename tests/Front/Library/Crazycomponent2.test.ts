@@ -547,3 +547,135 @@ it("creates typed empty values independently for each component", () => {
     assert.notEqual(element.getProperty("items"), new defaults().getProperty("items"));
 
 });
+
+// Verify attribute parsing and unregistered callback names
+it("falls back on invalid boolean text and ignores attributes outside the schema", async() => {
+
+    // Prepare a component with a reactive boolean property
+    const {element} = fixture();
+
+    // Supply an explicit true value
+    element.setAttribute("enabled", "true");
+
+    // Confirm the initial value
+    assert.equal(element.getProperty("enabled"), true);
+
+    // Replace the valid value with unsupported text
+    element.setAttribute("enabled", "sometimes");
+
+    // Restore the schema default
+    assert.equal(element.getProperty("enabled"), false);
+
+    // Wait for pending initialization
+    await element.updateComplete;
+
+    // Record the current update
+    const previous = element.updateComplete;
+
+    // Simulate a subclass forwarding one of its extra observed attributes
+    element.attributeChangedCallback("data-host", null, "active");
+
+    // Avoid scheduling an unrelated render
+    assert.equal(element.updateComplete, previous);
+
+});
+
+// Keep the active DOM when a style module has no CSS serialization
+it("rejects malformed style exports before replacing mounted content", async(context) => {
+
+    // Render a working component
+    const {element} = fixture();
+
+    // Detach it after the check
+    context.after(() => element.remove());
+
+    // Attach the fixture
+    dom.window.document.body.append(element);
+
+    // Wait for the first render
+    await element.updateComplete;
+
+    // Record the active button
+    const button = element.querySelector("button");
+
+    // Supply an object with only Object.prototype.toString
+    element.setHtmlAndCss("<span>Replacement</span>", {});
+
+    // Reject the invalid module
+    await assert.rejects(element.updateComplete, /CSS text or a css-loader export/);
+
+    // Retain the original element and its listeners
+    assert.equal(element.querySelector("button"), button);
+
+    // Avoid premature disposal of the active view
+    assert.equal(element.cleanups, 0);
+
+});
+
+// Propagate the final failure after releasing every resource
+it("runs all component disposers in reverse order even when several fail", async(context) => {
+
+    // Prepare the mounted widget
+    const {element} = fixture();
+
+    // Remove the fixture after the failed render
+    context.after(() => element.remove());
+
+    // Connect the component
+    dom.window.document.body.append(element);
+
+    // Register the original widget listener
+    await element.updateComplete;
+
+    // Keep the disposal order visible
+    const order:string[] = [];
+
+    // Register independent resources that both fail on release
+    for(const resource of ["editor", "menu"]){
+
+        // Dispose the most recently attached resource first
+        element.onCleanup(() => {
+
+            // Record the attempted release
+            order.push(resource);
+
+            // Simulate a widget reporting an error
+            throw new Error(resource);
+
+        });
+
+    }
+
+    // Report the final cleanup failure
+    await assert.rejects(element.requestUpdate(), {message: "editor"});
+
+    // Continue through every disposer
+    assert.deepEqual(order, ["menu", "editor"]);
+
+    // Release the original button listener too
+    assert.equal(element.cleanups, 1);
+
+    // Allow a new render without repeating the failed cleanups
+    assert.equal(await element.requestUpdate(), true);
+
+});
+
+// Reject attribute names that cannot be observed consistently
+it("rejects an uppercase component attribute mapping before registration", () => {
+
+    /**
+     * Invalid Attribute Mapping
+     *
+     * Exercise validation of explicit names in a component schema.
+     */
+    class invalidMapping extends Base {
+
+        /** @var properties Explicit names must already be lowercase */
+        static properties = {label: {type: "string", attribute: "displayName"}} satisfies Crazycomponent2Properties;
+
+    }
+
+    // Validate the mapping before registering a custom element
+    assert.throws(() => invalidMapping.observedAttributes, /Invalid component attribute name: displayName/);
+
+});

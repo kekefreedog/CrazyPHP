@@ -23,6 +23,17 @@ import { JSDOM } from "jsdom";
  */
 describe("Front/Library/Utility/Strings", () => {
 
+    // Require a build hash directly before the script extension
+    it("distinguishes hashed bundles from ordinary scripts", () => {
+
+        // Read a published hash
+        assert.equal(Strings.extractHash("/dist/app.00abc1.js"), "00abc1");
+
+        // Ignore an unhashed bundle
+        assert.equal(Strings.extractHash("/dist/app.js"), null);
+
+    });
+
     /** removeDuplicateLines
      ******************************************************
      */
@@ -72,6 +83,14 @@ describe("Front/Library/Utility/Strings", () => {
      ******************************************************
      */
     describe("ucwords", () => {
+
+        // Preserve empty labels
+        it("preserves empty input", () => {
+
+            // Avoid adding placeholder text
+            assert.equal(Strings.ucwords(""), "");
+
+        });
 
         it("capitalizes the first character of each word", () => {
 
@@ -241,6 +260,8 @@ describe("Front/Library/Utility/Strings", () => {
             ["42", true],
             ["42.5", true],
             ["", false],
+            ["   ", false],
+            [null, false],
             ["foo", false],
             [NaN, false],
         ];
@@ -295,6 +316,7 @@ describe("Front/Library/Utility/Strings", () => {
             ["A", "B"],
             ["Z", "AA"],
             ["AZ", "BA"],
+            ["ABA", "ABB"],
         ];
 
         for(const [value, expected] of cases){

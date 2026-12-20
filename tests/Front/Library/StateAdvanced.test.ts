@@ -10,6 +10,7 @@
 import {equal, read, snapshot} from "../../../src/Front/Library/stateValues";
 import Crazypage from "../../../src/Front/Library/Crazypage";
 import State from "../../../src/Front/Library/State";
+import {EventEmitter, once} from "node:events";
 import {afterEach, it, mock} from "node:test";
 import assert from "node:assert/strict";
 
@@ -21,6 +22,173 @@ afterEach(() => {
 
     // Restore data and methods
     State.get().reset();
+
+});
+
+// Reject actual asynchronous callbacks before they register any side effects
+it("rejects an asynchronous event wait before subscribing and restores immediate writes", () => {
+
+    // Prepare the event source
+    const source = new EventEmitter();
+
+    // Use a native async callback independent of TypeScript's compilation target
+    const wait = once.bind(null, source, "ready");
+
+    // Reject the wait before it starts
+    assert.throws(() => State.batch(wait), /synchronous callback/);
+
+    // Leave no listener waiting outside the transaction
+    assert.equal(source.listenerCount("ready"), 0);
+
+    // Confirm immediate edits resume after rejection
+    State.set().page("Home.loaded", true);
+
+    // Read the committed update
+    assert.equal(State.get().page("Home.loaded"), true);
+
+});
+
+// Keep user-defined methods separate from the framework API
+it("allows application method replacement while protecting built-ins and unnamed partials", () => {
+
+    // Remember the framework implementation
+    const original = State.get().page;
+
+    // Try to override a framework method
+    State.set().method("page", () => "override");
+
+    // Preserve the original binding
+    assert.equal(State.get().page, original);
+
+    // Register the first application implementation
+    State.set().method("caption", () => "first");
+
+    // Replace the application-owned binding
+    State.set().method("caption", () => "second");
+
+    // Resolve the new implementation
+    assert.equal(State.get().method("caption")(), "second");
+
+    // Ignore writes without a partial name
+    assert.equal(State.set().globalPartial("", {value: 1}), null);
+
+    // Preserve the shared namespace
+    assert.deepEqual(State.get().all()._partial, {});
+
+});
+
+// Supply a complete detached replacement through the stable store handle
+it("isolates custom resets and ignores an empty update from a JavaScript callback", () => {
+
+    // Retain a single handle across resets
+    const store = State.get().store();
+
+    // Supply a complete initial document
+    const initial = {_global: {locale: "fr"}, _page: {}, _partial: {}};
+
+    // Reset directly to the custom document
+    store.resetState(initial);
+
+    // Mutate the caller's original object
+    initial._global.locale = "en";
+
+    // Observe subsequent publications
+    const changed = mock.fn();
+
+    // Watch the entire store
+    store.subscribe(changed);
+
+    // Simulate a JavaScript updater without a return value
+    Reflect.apply(store.setState, store, [() => undefined]);
+
+    // Skip empty updates
+    assert.equal(changed.mock.callCount(), 0);
+
+    // Keep the isolated reset value intact
+    assert.equal(State.get().data("_global.locale"), "fr");
+
+    // Reset to the built-in schema
+    store.resetState();
+
+    // Deliver the restored document and previous custom value
+    assert.deepEqual(changed.mock.calls[0].arguments, [State.defaultSchema, {_global: {locale: "fr"}, _page: {}, _partial: {}}]);
+
+});
+
+// Verify subscriptions that intentionally omit selectors
+it("resolves the active page on each delivery and keeps unscoped selections at the root", context => {
+
+    // Save the browser global for the surrounding tests
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+
+    // Start on the home page
+    let active = "Home";
+
+    // Restore the original environment even after a failed assertion
+    context.after(() => {
+
+        // Restore the existing descriptor when present
+        if(previous)
+
+            // Return the previous window
+            Object.defineProperty(globalThis, "window", previous);
+
+        else
+
+            // Remove the test window
+            Reflect.deleteProperty(globalThis, "window");
+
+    });
+
+    // Expose the current page dynamically
+    Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: {Crazyobject: {currentPage: {get: () => ({name: active})}}}
+    });
+
+    // Track page deliveries
+    const page = mock.fn();
+
+    // Track root deliveries without a selector
+    const root = mock.fn();
+
+    // Observe only changes to the first page
+    const home = mock.fn();
+
+    // Observe the active page without fixing a target
+    State.set().event("page", page, undefined, {context: "page"});
+
+    // Request selected snapshots without narrowing the root
+    State.set().event("root", root, undefined, {payload: "selection"});
+
+    // Filter entire root snapshots using application equality
+    State.set().event("home", home, undefined, {
+        equality: (next, previous) => next._page.Home?.title === previous._page.Home?.title
+    });
+
+    // Publish the home page
+    State.set().page("Home", {title: "Welcome"});
+
+    // Navigate before the next delivery
+    active = "Reports";
+
+    // Publish a second page
+    State.set().page("Reports", {title: "Totals"});
+
+    // Resolve the current page without an explicit name
+    assert.deepEqual(State.get().page(), {title: "Totals"});
+
+    // Suppress unrelated page writes through the root comparator
+    assert.equal(home.mock.callCount(), 1);
+
+    // Resolve both current and previous values against the active page
+    assert.deepEqual(page.mock.calls.map(call => call.arguments), [[{title: "Welcome"}, null], [{title: "Totals"}, null]]);
+
+    // Retain both pages in the full selection
+    assert.deepEqual(root.mock.calls[1].arguments[0]._page, {Home: {title: "Welcome"}, Reports: {title: "Totals"}});
+
+    // Preserve only the prior page in the earlier snapshot
+    assert.deepEqual(root.mock.calls[1].arguments[1]._page, {Home: {title: "Welcome"}});
 
 });
 

@@ -129,6 +129,32 @@ describe("Front/Library/Utility/Hash", () => {
 
     describe("get", () => {
 
+        // Avoid a background request when the caller only wants the stored hash
+        it("refreshes only on demand in watch mode", (context) => {
+
+            // Provide an existing build hash
+            const hash = new Hash("previous");
+
+            // Enable watch mode without editing shared metadata
+            context.mock.method(hash, "isWatch", () => true);
+
+            // Record the background refresh without network access
+            const refresh = context.mock.method(hash, "setFromRequest", async() => null);
+
+            // Suppress refresh for a cached read
+            assert.equal(hash.get(false), "previous");
+
+            // No request should have started
+            assert.equal(refresh.mock.callCount(), 0);
+
+            // Return the cached value while refreshing
+            assert.equal(hash.get(), "previous");
+
+            // Trigger a single background request
+            assert.equal(refresh.mock.callCount(), 1);
+
+        });
+
         it("returns null before any hash has been set", () => {
 
             // Set instance

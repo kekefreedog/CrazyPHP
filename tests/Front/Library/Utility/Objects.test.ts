@@ -22,6 +22,53 @@ import assert from "node:assert/strict";
  */
 describe("Front/Library/Utility/Objects", () => {
 
+    // Protect earlier entries when a third value shares a key
+    it("appends repeated legacy values in input order", () => {
+
+        // Collect three independent submissions
+        const merged = Objects.deepMergeOld(true, {id: 4}, {id: 7}, {id: 8});
+
+        // Preserve a flat ordered list
+        assert.deepEqual(merged, {id: [4, 7, 8]});
+
+    });
+
+    // Merge arrays index by index
+    it("retains untouched rows during partial array updates", () => {
+
+        // Supply a replacement for the first row
+        const merged = Objects.deepMerge(true, {rows: [1, 2]}, {rows: [3]});
+
+        // Keep the remaining row
+        assert.deepEqual(merged, {rows: [3, 2]});
+
+    });
+
+    // Compare records that change their shape
+    it("reports all fields when a scalar becomes an object", () => {
+
+        // Replace a numeric identifier with a full record
+        const change = Objects.difference(false, {user: 7}, {user: {id: 7, name: "Ada"}});
+
+        // Retain every newly introduced field
+        assert.deepEqual(change, {user: {id: 7, name: "Ada"}});
+
+    });
+
+    // Enforce nested property descriptors
+    it("rejects updates to frozen fields without mutating their owner", () => {
+
+        // Freeze the nested object only
+        const record = {user: Object.freeze({id: 7})};
+
+        // Reject the nested write
+        assert.throws(() => Objects.setValue(record, "user.id", 8), TypeError);
+
+        // Keep the existing identifier
+        assert.equal(record.user.id, 7);
+
+    });
+
     /** convertToNestedObject
      ******************************************************
      */

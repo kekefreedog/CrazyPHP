@@ -129,6 +129,14 @@ function field(form:HTMLFormElement, name:string):HTMLInputElement {
 // Verify actual localStorage persistence without touching an application session
 describe("Form persistence", () => {
 
+    // Reject invalid storage namespaces before opening any browser database
+    it("requires a nonempty cache name", () => {
+
+        // Avoid silently reusing the default namespace
+        assert.throws(() => new Cache(""), /Cache name can't be empty/);
+
+    });
+
     // Remember supported controls while excluding paths and credentials
     it("stores values in localStorage and restores parent fields before remote defaults", async() => {
 
