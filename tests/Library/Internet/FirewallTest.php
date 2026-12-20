@@ -178,6 +178,69 @@ class FirewallTest extends TestCase {
     }
 
     /**
+     * Apply the configured host lists to a local request.
+     *
+     * @param string $address Client address
+     * @param array $allowed Permitted hosts
+     * @param array $excluded Explicitly denied hosts
+     * @param bool $blocked Expected policy decision
+     * @return void
+     */
+    #[TestWith(["192.0.2.7", ["192.0.2.7"], [], false])]
+    #[TestWith(["192.0.2.8", ["192.0.2.7"], [], true])]
+    #[TestWith(["192.0.2.8", ["192.0.2.0/24"], [], false])]
+    #[TestWith(["198.51.100.8", ["192.0.2.0/24"], [], true])]
+    #[TestWith(["192.0.2.7", ["192.0.2.0/24"], ["192.0.2.7"], true])]
+    #[TestWith(["192.0.2.7", [], [], false])]
+    #[TestWith(["192.0.2.7", ["*"], [], false])]
+    #[TestWith(["2001:db8::7", ["*"], [], false])]
+    #[TestWith(["2001:db8::7", ["2001:db8::7"], [], false])]
+    #[TestWith(["2001:db8::7", ["2001:0db8:0:0:0:0:0:7"], [], false])]
+    #[TestWith(["2001:db8::8", ["2001:db8::7"], [], true])]
+    #[TestWith(["2001:db8::7", ["*"], ["2001:db8::7"], true])]
+    public function testHostRules(string $address, array $allowed, array $excluded, bool $blocked):void {
+
+        # Save the existing configuration
+        $previous = $GLOBALS[Config::PREFIX] ?? [];
+
+        # Isolate each set of rules
+        try{
+
+            # Configure the current policy in memory
+            $GLOBALS[Config::PREFIX]["Firewall"] = [
+                "Firewall" => ["host" => ["allowed" => $allowed, "excluded" => $excluded]]
+            ];
+
+            # Verify the decision before applying it to the request
+            $this->assertSame($blocked, Firewall::isBlocked($address));
+
+            # Construct a request without opening a network connection
+            $request = new ServerRequest("GET", "/", [], null, "1.1", ["REMOTE_ADDR" => $address]);
+
+            # Check the status produced for a denied request
+            if($blocked){
+
+                # Require the framework exception
+                $this->expectException(CrazyException::class);
+
+                # Verify the forbidden response
+                $this->expectExceptionCode(403);
+
+            }
+
+            # Allow accepted requests to proceed without an exception
+            Firewall::check($request);
+
+        }finally{
+
+            # Restore unrelated application settings
+            $GLOBALS[Config::PREFIX] = $previous;
+
+        }
+
+    }
+
+    /**
      * Test Request Addresses
      *
      * Read valid client address metadata and check the default rules.

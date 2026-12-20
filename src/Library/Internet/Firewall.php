@@ -120,12 +120,8 @@ class Firewall {
             # Get white list
             $whitelist = self::whitelist();
                 
-            # If whitelist exists, IP must match
-            if(!empty($whitelist) && !self::_match($ip, $whitelist)){
-
-                $result = false;
-
-            }
+            # Require a match when the application restricts allowed hosts
+            $result = !empty($whitelist) && !self::_match($ip, $whitelist);
 
         }
 
@@ -194,7 +190,7 @@ class Firewall {
     /**
      * Match
      * 
-     * Match IP against rules (IPv4 + CIDR)
+     * Match wildcards, individual IP addresses and IPv4 CIDR ranges
      * 
      * @param string $ip Client IP
      * @param array $rules Rules list
@@ -208,11 +204,34 @@ class Firewall {
         # Convert IP to long
         $ipLong = ip2long($ip);
 
-        # Check ip long
-        if($ipLong === false)
+        # Preserve wildcard and exact address rules on IPv6 hosts
+        if($ipLong === false){
 
-            # Set result
-            $result = false;
+            # Only compare valid IPv6 addresses
+            if(filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)){
+
+                # Normalize compressed and expanded representations
+                $address = inet_pton($ip);
+
+                # Apply the same rules to allowed and excluded hosts
+                foreach($rules as $rule){
+
+                    # Accept a wildcard or a matching individual address
+                    if($rule === "*" || (filter_var($rule, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) && inet_pton($rule) === $address)){
+
+                        # Record the matching rule
+                        $result = true;
+
+                        # Stop after the first match
+                        break;
+
+                    }
+
+                }
+
+            }
+
+        }
 
         # Loop rules
         else foreach($rules as $rule){
