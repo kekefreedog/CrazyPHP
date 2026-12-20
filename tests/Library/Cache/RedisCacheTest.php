@@ -15,6 +15,7 @@ use Phpfastcache\Core\Pool\ExtendedCacheItemPoolInterface;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use Tests\Library\Cache\Fixtures\RemotePool;
+use Tests\Library\File\Fixtures\Commands;
 use Phpfastcache\Drivers\Redis\Config as RedisConfig;
 use Phpfastcache\Config\ConfigurationOption;
 use CrazyPHP\Exception\CrazyException;
@@ -474,6 +475,57 @@ class RedisCacheTest extends TestCase {
     }
 
     /**
+     * Test Missing Mongo Cache Package
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMissingMongoCachePackage():void {
+
+        # Limit the test to installations without the optional driver
+        if(class_exists(\Phpfastcache\Drivers\Mongodb\Config::class))
+
+            # Avoid opening an actual database connection
+            self::markTestSkipped("The MongoDB cache package is installed.");
+
+        # Capture package queries without invoking Composer
+        require __DIR__."/../File/fixtures/Commands.php";
+
+        # Simulate a registry that lacks the requested extension
+        Commands::$output = "[]";
+
+        # Provide valid settings to reach driver selection
+        $this->_configureMongoCache();
+
+        # Reject the missing backend before attempting an update
+        try{
+
+            # Request the unavailable driver
+            new Cache("Mongodb");
+
+            # Prevent silent fallback to another driver
+            self::fail("A missing MongoDB cache package must be reported.");
+
+        }catch(CrazyException $exception){
+
+            # Identify the unavailable package
+            self::assertStringContainsString("phpfastcache/mongodb-extension", $exception->getMessage());
+
+        }
+
+        # Stop after the lookup without invoking installation
+        self::assertCount(1, Commands::$calls);
+
+        # Verify the selected command
+        self::assertStringContainsString("composer search", Commands::$calls[0]);
+
+        # Keep the application manifest untouched
+        self::assertFileDoesNotExist($this->_root."/composer.json");
+
+    }
+
+    /**
      * Test Remote Pool Selection
      *
      * Verify the settings handed to both optional backends without connecting.
@@ -493,23 +545,8 @@ class RedisCacheTest extends TestCase {
         # Supply an inert pool to the real PSR adapter
         RemotePool::$pool = $this->createStub(ExtendedCacheItemPoolInterface::class);
 
-        # Prepare a project with an explicitly configured database user
-        Yaml::create($this->_root."/config/Database.yml", [
-            "Database"    =>  [
-                "collection"    =>  [
-                    "mongodb"    =>  [
-                        "host"     =>  "mongo.test",
-                        "port"     =>  27019,
-                        "users"    =>  [
-                            [
-                                "login"       =>  "cache",
-                                "password"    =>  "fixture"
-                            ]
-                        ]
-                    ]
-                ]
-            ]
-        ]);
+        # Prepare the connection settings
+        $this->_configureMongoCache();
 
         # Initialize the database cache
         $cache = new Cache("Mongodb");
@@ -601,6 +638,37 @@ class RedisCacheTest extends TestCase {
 
         # Validate before accessing a pool
         $this->_reader->getConfiguration("Unsupported");
+
+    }
+
+    /** Private Methods
+     ******************************************************
+     */
+
+    /**
+     * Configure Mongo Cache
+     *
+     * @return void
+     */
+    private function _configureMongoCache():void {
+
+        # Prepare a project with an explicitly configured database user
+        Yaml::create($this->_root."/config/Database.yml", [
+            "Database"    =>  [
+                "collection"    =>  [
+                    "mongodb"    =>  [
+                        "host"     =>  "mongo.test",
+                        "port"     =>  27019,
+                        "users"    =>  [
+                            [
+                                "login"       =>  "cache",
+                                "password"    =>  "fixture"
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]);
 
     }
 

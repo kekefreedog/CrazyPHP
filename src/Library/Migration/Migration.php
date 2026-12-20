@@ -238,6 +238,9 @@ class Migration {
                 # Continue iteration
                 continue;
 
+            # Keep previews local to the current action even when its handler is missing
+            $previewResult = null;
+
             # Preview method
             $previewMethodName = $this->_getMethodName($action["action"]["type"]);
 
