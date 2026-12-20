@@ -13,9 +13,11 @@ namespace Tests\Library\Cli;
 /**
  * Dependencies
  */
+use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Cli\Command;
 use CrazyPHP\Library\Cli\Runtime;
+use PHPUnit\Runner\CodeCoverage;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
@@ -358,6 +360,104 @@ class RuntimeTest extends TestCase {
 
         # Keep the exit status
         $this->assertSame(7, $result["result_code"]);
+
+    }
+
+    /**
+     * Test Live Command Output
+     *
+     * Run outside PHPUnit's output buffers because live mode flushes all buffers.
+     *
+     * @return void
+     */
+    public function testLiveCommandOutput():void {
+
+        # Generate more data than a single read can hold
+        $expected = str_repeat("0123456789", 1000).PHP_EOL;
+
+        # Run the actual live command and keep its collected output separate
+        $script = <<<'PHP'
+# Load the application dependencies
+require $argv[1];
+
+# Collect coverage only when enabled by the parent test
+require $argv[2];
+
+# Run a local PHP command with deterministic output
+$response = CrazyPHP\Library\Cli\Command::exec(
+    escapeshellarg(PHP_BINARY),
+    "-r ".escapeshellarg('echo str_repeat("0123456789", 1000), PHP_EOL;'),
+    true
+);
+
+# Retain the chunks returned to the caller
+file_put_contents("collected", implode("", $response["output"]));
+PHP;
+
+        # Limit the child process to the current PHP configuration
+        $environment = [];
+
+        # Reuse the CLI coverage collector when PCOV is active
+        $runner = CodeCoverage::instance();
+
+        # Collect the live command in the same report as other CLI tests
+        if($runner->isActive() && $runner->codeCoverage()->driverIsPcov()){
+
+            # Keep coverage inside the disposable project
+            $environment["CRAZY_CLI_REPORT"] = $this->_root."/live.json";
+
+            # Preserve optional PCOV configuration
+            if(getenv("PHP_INI_SCAN_DIR") !== false)
+
+                # Pass custom configuration to the child
+                $environment["PHP_INI_SCAN_DIR"] = getenv("PHP_INI_SCAN_DIR");
+
+        }
+
+        # Send stdout and diagnostics to separate files so neither stream can block
+        $process = proc_open([
+            PHP_BINARY,
+            "-d",
+            "pcov.directory=".dirname(__DIR__, 3)."/src",
+            "-r",
+            $script,
+            dirname(__DIR__, 3)."/vendor/autoload.php",
+            __DIR__."/collect.php"
+        ], [
+            1    =>  [
+                "file",
+                $this->_root."/displayed",
+                "w"
+            ],
+            2    =>  [
+                "file",
+                $this->_root."/errors",
+                "w"
+            ]
+        ], $pipes, $this->_root, $environment);
+
+        # Wait for the child to finish writing all three files
+        $status = proc_close($process);
+
+        # Report any command failure with its diagnostics
+        self::assertSame(0, $status, file_get_contents($this->_root."/errors"));
+
+        # Preserve every byte displayed to the terminal
+        self::assertStringEqualsFile($this->_root."/displayed", $expected);
+
+        # Return the same output to callers
+        self::assertStringEqualsFile($this->_root."/collected", $expected);
+
+        # Attach subprocess coverage to the active test
+        if(isset($environment["CRAZY_CLI_REPORT"])){
+
+            # Read the completed report
+            $lines = json_decode(file_get_contents($environment["CRAZY_CLI_REPORT"]), true, flags: JSON_THROW_ON_ERROR);
+
+            # Reuse PHPUnit's source filtering
+            $runner->codeCoverage()->append(RawCodeCoverageData::fromXdebugWithoutPathCoverage($lines));
+
+        }
 
     }
 
