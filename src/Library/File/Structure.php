@@ -625,13 +625,11 @@ class Structure{
                     # Delete folder
                     unlink($path.$folderName); */
 
-            # Return result
-            return empty($result) ?
-                false :
-                    $result;
-        
-    }    
-    
+        # Keep the declared array type even when there are no folders
+        return $result;
+
+    }
+
     /**
      * Get File Tree Simple
      * 

@@ -99,12 +99,6 @@ parameters:
 			path: src/Core/Controller.php
 
 		-
-			message: '#^Variable \$collectionParsed in empty\(\) always exists and is not falsy\.$#'
-			identifier: empty.variable
-			count: 1
-			path: src/Core/Router.php
-
-		-
 			message: '#^Access to static property \$command on an unknown class Workerman\\Worker\.$#'
 			identifier: class.notFound
 			count: 4
@@ -577,24 +571,6 @@ parameters:
 			identifier: classConstant.notFound
 			count: 1
 			path: src/Library/Model/CrazyModel.php
-
-		-
-			message: '#^Undefined variable\: \$option$#'
-			identifier: variable.undefined
-			count: 2
-			path: src/Library/Model/Schema.php
-
-		-
-			message: '#^Variable \$option in empty\(\) is never defined\.$#'
-			identifier: empty.variable
-			count: 1
-			path: src/Library/Model/Schema.php
-
-		-
-			message: '#^Variable \$option in isset\(\) is never defined\.$#'
-			identifier: isset.variable
-			count: 1
-			path: src/Library/Model/Schema.php
 
 		-
 			message: '#^Method CrazyPHP\\Library\\Router\\Middleware\:\:getAllFromCore\(\) should return array\<ReflectionMethod\> but returns list\<array\<string, string\>\>\.$#'

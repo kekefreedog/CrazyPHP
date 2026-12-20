@@ -457,26 +457,16 @@ class Schema {
      * 
      * Return summary of the schema [(key:value)]
      * 
+     * @param array $option Optional list of field names under skipAttributes
      * @return array|null
      */
-    public function getResultSummary():array|null {
+    public function getResultSummary(array $option = []):array|null {
 
-        # Set result
+        # Prepare the summary
         $result = [];
 
-        # Set skip Attributes
-        $skipAttributes = [];
-
-        # Check option
-        if(!empty($option)){
-
-            # Check if skipAttributes
-            if(isset($option["skipAttributes"]) && is_array($option["skipAttributes"]))
-
-                # Set skipAttributes
-                $skipAttributes = $option["skipAttributes"];
-
-        }
+        # Accept the same list of field names as getResult
+        $skipAttributes = is_array($option["skipAttributes"] ?? null) ? $option["skipAttributes"] : [];
 
         # Check is attributes as values is not enable
         if(!$this->attributesAsValues){

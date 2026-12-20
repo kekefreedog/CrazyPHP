@@ -268,7 +268,30 @@ class StructureTest extends TestCase{
     }
 
     /**
-     * Test structure delete
+     * Preview empty folders and nested files without writing to disk.
+     *
+     * @return void
      */
+    public function testFolderPreviewPreservesAnArrayForEmptyAndNestedTrees():void {
+
+        # Return the declared array type for an empty template
+        $this->assertSame([], Structure::treeFolderGeneratorPreview([]));
+
+        # Include a file alongside an empty subfolder
+        $tree = ["docs" => [
+            "files" => ["index.html" => []],
+            "folders" => ["images" => []]
+        ]];
+
+        # Preserve both entries and the preview format
+        $expected = ["docs" => ["index.html" => null, "images" => null]];
+
+        # Preview creation without touching application files
+        $this->assertSame($expected, Structure::treeFolderGeneratorPreview($tree));
+
+        # Use the same preview for updates
+        $this->assertSame($expected, Structure::treeFolderGeneratorPreview($tree, "update"));
+
+    }
 
 }
