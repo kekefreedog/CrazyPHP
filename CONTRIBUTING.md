@@ -2,6 +2,11 @@
 
 For suspected vulnerabilities, follow the [private reporting procedure](SECURITY.md).
 
+Every update to `main` goes through a pull request, including documentation,
+dependency and version changes. Start with an [issue](#report-bugs-and-suggest-features),
+create a [branch](#set-up-the-framework), [test the change](#what-to-test),
+then [open a PR](#prepare-a-pull-request) for [review and approval](#review-and-approval).
+
 ## Maintainers and contributors
 
 [@kekefreedog](https://github.com/kekefreedog) is the sole maintainer with
@@ -18,16 +23,30 @@ under [section D.6 of GitHub's terms](https://docs.github.com/en/site-policy/git
 ## Report bugs and suggest features
 
 Search the [issue tracker](https://github.com/kekefreedog/CrazyPHP/issues)
-for an existing report. If none matches, open an issue. For a bug, include the
+for an existing report. If none matches, [open an issue](https://github.com/kekefreedog/CrazyPHP/issues/new).
+For a bug, include the
 CrazyPHP version, runtime versions, minimal reproduction, expected behavior and
 actual result. Remove credentials and private data. For a feature, describe the
-use case and show how you would use the proposed API.
+use case and show how you would use the proposed API. For other changes,
+describe the problem and how a reviewer can verify the result. Record
+the expected behavior in the issue before implementing it.
 
 ## Set up the framework
 
-Fork [CrazyPHP](https://github.com/kekefreedog/CrazyPHP), clone your fork and
-create a branch from `main`. Work in the framework root. PHP 8.5, Composer 2
-and Node.js 24 with npm are a suitable local setup.
+Clone [CrazyPHP](https://github.com/kekefreedog/CrazyPHP) if you have write
+access. Otherwise, fork the repository and clone your fork. Start with a
+clean working tree and create one branch per change from the latest upstream
+`main`. Replace `123` and the short description with your issue number and topic.
+
+```sh
+git status --short
+git fetch https://github.com/kekefreedog/CrazyPHP.git main
+git switch -c fix/123-preserve-saved-values FETCH_HEAD
+```
+
+Use a descriptive name such as `feature/123-export-csv` or
+`docs/123-update-quick-start` for other changes. Run the following commands
+from the framework root with PHP 8.5, Composer 2 and Node.js 24 with npm.
 
 ```sh
 composer install
@@ -38,12 +57,43 @@ composer test:owasp
 TZ=UTC npm test
 ```
 
-For a focused check, pass a test file to the relevant runner.
+## What to test
+
+Put each test beside the tests for the affected module. Exercise the public
+API and assert what a caller sees, including any changes to stored data.
+
+| Change | Tests to include in the same PR |
+|---|---|
+| New feature | Show a typical successful call, a boundary or empty input, and the expected behavior for invalid input where applicable. Check existing defaults when the feature is optional. |
+| Bug fix | Reproduce the smallest failing case **before** editing the implementation. Confirm it fails for the reported reason. Keep that test, run it again after the fix and add a nearby case that already worked. |
+| Refactor | Run the existing tests. If the behavior is undocumented by tests, capture it before restructuring the code. |
+| Documentation only | Check links, anchors and example commands. Preview the rendered Markdown and explain what you verified in the PR. |
+
+For example, the [schema tests](tests/Library/Model/SchemaTest.php) check that
+`skipAttributes` filters multiple rows and that the next call still returns
+all fields. The [browser tests](tests/Front/Library/BrowserRuntime.test.ts)
+check that applying a default preserves saved values of `false`, `0` and `""`.
+Run either file while developing.
 
 ```sh
-php vendor/bin/phpunit tests/Library/State/PageTest.php
-node --import tsx --test tests/Front/Library/Crazycomponent2.test.ts
+php vendor/bin/phpunit tests/Library/Model/SchemaTest.php
+TZ=UTC node --import tsx --test tests/Front/Library/BrowserRuntime.test.ts
 ```
+
+Before opening the PR, run the checks for every layer you changed.
+
+| Affected area | Checks |
+|---|---|
+| PHP or CLI | Add PHPUnit cases under `tests/` alongside the corresponding suite. Run `composer analyse` and `composer test`. |
+| TypeScript or browser | Add a `*.test.ts` file or extend a suite under `tests/Front/`. Run `TZ=UTC npm test`. For UI changes, assert the rendered result and relevant events. |
+| HTTP or shared behavior | Check the status, headers and body in [HTTP tests](#owasp-http-checks) with `composer test:owasp`. Run both PHP and browser tests when a response contract changes. |
+| Database or cache | Check reads, writes and cleanup against disposable services. See [SQL setup](#sql-integration-tests). Use isolated test keys and keep application data untouched. |
+| Project generation or Docker | Run `CRAZY_E2E_STRATEGY=default composer test:e2e` with Docker running. Check the [generated project](#project-creation-coverage) for the affected configuration. |
+
+Use deterministic fixtures. Restore environment variables, DOM state and
+temporary files after each test. Report any skipped tests and their missing
+prerequisites. Check the [coverage report](#coverage-on-codecov) for the
+changed paths, especially new files that the suite might never load.
 
 Run `node --import tsx --test tests/Front/Package.test.ts` to check the library's
 browser imports. The test bundles the public TypeScript entry in memory and
@@ -106,19 +156,54 @@ lockfile against the release version. Only the publication job signs files.
 
 ## Prepare a pull request
 
-1. Keep changes focused. Follow the style of nearby files and the
-   [comment header guide](docs/Src/CommentHeaders.md).
-2. Update the source in `src/` and any affected project templates in `resources/`.
-   Include automated tests under `tests/` for new features and regression tests
-   for bug fixes. Update the documentation for public changes.
-3. Run the relevant suites. For changes to project generation or Docker setup,
-   run `CRAZY_E2E_STRATEGY=default composer test:e2e` with Docker running.
-   Use disposable databases for optional integration tests.
-4. Open a pull request against `main`. Link any related issue, explain the
-   behavior change and list tests run, skipped checks and migration steps.
-5. For new features or breaking changes, update the [system design, external
-   interfaces and risk assessment](docs/Security.md). Describe which actors
-   can use the feature, what data crosses a boundary and how to verify safeguards.
+Keep the change focused. Follow the [comment header guide](docs/Src/CommentHeaders.md)
+and update affected templates in `resources/` and public documentation.
+For new features or breaking changes, update the [security assessment](docs/Security.md)
+with the actors, data flows and safeguards a reviewer should verify.
+
+Stage only the files for this issue. For example, a change to saved browser
+preferences might include these two files.
+
+```sh
+git add -- src/Front/Library/Crazystate.ts tests/Front/Library/BrowserRuntime.test.ts
+git diff --cached --check
+git diff --cached
+git commit -m "Preserve saved preferences when applying defaults"
+git push -u origin HEAD
+```
+
+1. Open a [new pull request](https://github.com/kekefreedog/CrazyPHP/compare)
+   from the pushed branch to `kekefreedog/CrazyPHP` on `main`. Select **compare
+   across forks** if needed.
+2. Fill in the [PR template](.github/pull_request_template.md). Use
+   [`Closes #123`](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue)
+   for a completed issue or `Part of #123` if more work remains. Include
+   test results, skipped checks and any migration steps.
+3. Mark the PR ready for review when the change is complete. For a failed
+   check, inspect its log, fix the cause and push to the same branch.
+
+## Review and approval
+
+- **Workflow permission.** If GitHub asks to run workflows, the maintainer
+  inspects the proposed changes before allowing CI to run. This grants
+  permission to run checks only.
+- **Code review.** For a contributor PR, request review from
+  [@kekefreedog](https://github.com/kekefreedog). The reviewer checks
+  **Files changed**, the regression or feature tests and the CI results,
+  then uses **Review changes** to approve or request changes. Address feedback
+  on the same branch and request another review after revisions.
+- **Sole maintainer.** [GitHub prevents authors from approving their own PRs](https://docs.github.com/en/pull-requests/reference/pull-request-reviews).
+  The current ruleset allows a merge without a second reviewer. For your own
+  PR, review the final diff and record the checks and merge decision in the PR.
+  Request an independent review when another reviewer is available.
+- **Delegated work.** If someone else prepares the branch or opens the PR
+  on your behalf, specify who may merge it. When asked to wait for approval,
+  leave the PR open until the maintainer explicitly approves the final changes.
+- **Merge.** The maintainer verifies the [required checks](#repository-protections)
+  on the latest commit, resolves outstanding feedback and merges through GitHub.
+  If the commit changes, repeat the review and checks. Confirm the
+  [workflows on `main`](https://github.com/kekefreedog/CrazyPHP/actions)
+  pass and check that the issue closed or records the remaining work.
 
 ## Prepare a release
 
@@ -160,7 +245,7 @@ has already been published, prepare a new version and leave the old tag intact.
 Keep GitHub Actions allowed to create pull requests in **Settings → Actions →
 General**. The workflow uses the repository token. If GitHub asks for
 [workflow approval](https://docs.github.com/en/actions/using-workflows/triggering-a-workflow),
-inspect the two manifest changes and choose **Approve workflows to run**.
+inspect both manifests and the lockfile, then choose **Approve workflows to run**.
 Wait for the checks before merging. A retry reuses an open PR or a matching
 branch. Investigate conflicting branch contents before retrying.
 
@@ -439,15 +524,16 @@ on pushes to `main`, branch protection changes and weekly runs. Review each
 finding against the linked commit. Update action pins using the full commit
 SHA of the reviewed release and keep its version comment in sync.
 
-Maintainers can configure a [branch ruleset](https://github.com/kekefreedog/CrazyPHP/settings/rules)
-for `main` after the checks have run.
+The [rules for main](https://github.com/kekefreedog/CrazyPHP/rules) block
+force pushes and branch deletion and require pull requests with 12 checks.
 
-- Block force pushes and branch deletion. Keep default workflow permissions
-  read-only and review who has write access.
-- Require pull requests for changes to `main`, including version updates.
-  Add required reviewer approvals when an independent reviewer is available.
-- Require all pull request checks before merging. Use the exact check names
-  from the PR and update the ruleset when renaming jobs or changing a matrix.
-  Check PHPUnit, both frontend jobs, Gitleaks, dependency audits, Semgrep,
-  PHPStan, OWASP HTTP checks, both CodeQL jobs, the CodeQL result and the
-  release preview. Scorecard and release signing run outside the PR checks.
+| Area | Required check names |
+|---|---|
+| Tests | `phpunit`, `front (20)`, `front (24)`, `OWASP HTTP checks` |
+| Analysis | `Gitleaks`, `dependencies`, `semgrep`, `phpstan` |
+| CodeQL | `CodeQL (actions)`, `CodeQL (javascript-typescript)`, `CodeQL` |
+| Release preview | `Build source and CycloneDX reports` |
+
+Review additional results such as Codecov when available. Keep default workflow
+permissions read-only and review write access regularly. When renaming jobs
+or changing a matrix, update the ruleset and this list together.
