@@ -603,6 +603,106 @@ SH
     }
 
     /**
+     * Test Composer Search
+     *
+     * Reject unsuccessful searches before modifying the application manifest.
+     *
+     * @return void
+     */
+    public function testComposerSearch():void {
+
+        # Restrict the executable fixture to POSIX systems
+        if(DIRECTORY_SEPARATOR !== "/")
+
+            # Skip systems without a POSIX shell
+            self::markTestSkipped("Requires a POSIX shell");
+
+        # Start with a known application manifest
+        $file = $this->_root."/composer.json";
+
+        # Preserve the exact bytes for comparison
+        $manifest = '{"require":{"php":"^8.3"}}';
+
+        # Write the isolated manifest
+        file_put_contents($file, $manifest);
+
+        # Emulate Composer JSON output without contacting a registry
+        file_put_contents($this->_root."/composer", <<<'SH'
+#!/bin/sh
+case "$5" in
+    demo/found) echo '[{"name":"demo/found-extra"},{"name":"demo/found","description":"Example"}]' ;;
+    demo/failed) echo '[{"name":"demo/failed"}]'; exit 1 ;;
+    demo/empty) echo '[]' ;;
+    demo/invalid) echo 'Invalid response' ;;
+    *) echo '[{"name":"demo/missing-extra","description":"demo/missing"}]' ;;
+esac
+SH
+        );
+
+        # Make the local search command executable
+        chmod($this->_root."/composer", 0700);
+
+        # Preserve the current executable path
+        $path = getenv("PATH");
+
+        # Isolate all searches
+        try{
+
+            # Allow only the local Composer fixture
+            putenv("PATH=".$this->_root);
+
+            # Look beyond the first search result
+            self::assertTrue(Composer::checkPackageExists("demo/found"));
+
+            # Ignore a partial name and an exact match in a description
+            self::assertFalse(Composer::checkPackageExists("demo/missing"));
+
+            # Reject a failed command even when it printed an exact match
+            self::assertFalse(Composer::checkPackageExists("demo/failed"));
+
+            # Handle an empty result set
+            self::assertFalse(Composer::checkPackageExists("demo/empty"));
+
+            # Reject invalid JSON
+            self::assertFalse(Composer::checkPackageExists("demo/invalid"));
+
+            # Check both public dependency entrypoints
+            foreach([
+                "requirePackage",
+                "requirePackageWithSpecificVersion"
+            ] as $method){
+
+                # Require the lookup to fail before a manifest write
+                try{
+
+                    # Keep updates disabled in the disposable project
+                    Composer::$method("demo/missing", updateComposer: false, file: $file);
+
+                    # Reject a silent update
+                    self::fail("A missing package was accepted.");
+
+                }catch(CrazyException $exception){
+
+                    # Identify the rejected package
+                    self::assertStringContainsString("demo/missing", $exception->getMessage());
+
+                }
+
+                # Preserve the complete manifest
+                self::assertSame($manifest, file_get_contents($file));
+
+            }
+
+        }finally{
+
+            # Restore the original executable path
+            putenv($path === false ? "PATH" : "PATH=".$path);
+
+        }
+
+    }
+
+    /**
      * Test Extension Lifecycle
      *
      * Install a bundled extension and preserve the edited files on removal.
@@ -628,7 +728,7 @@ SH
 #!/bin/sh
 printf '%s\n' "$*" >> "$0.calls"
 case "$1" in
-    search) echo 'phpunit/phpunit' ;;
+    search) echo '[{"name":"phpunit/phpunit"}]' ;;
     u) exit 0 ;;
     *) exit 1 ;;
 esac
@@ -724,7 +824,7 @@ SH
 
             # Perform only the expected dependency operations
             $this->assertSame([
-                "search -N phpunit/phpunit",
+                "search -N --format=json -- phpunit/phpunit",
                 "u",
                 "u"
             ], file($this->_root."/composer.calls", FILE_IGNORE_NEW_LINES));

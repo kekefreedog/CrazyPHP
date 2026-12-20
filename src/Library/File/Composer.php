@@ -655,12 +655,12 @@ class Composer {
                 ]
             );
         
-        # Check chack package
+        # Confirm the requested package before editing the manifest
         if($checkPackage && !self::checkPackageExists($package))
                     
             # New error
             throw new CrazyException(
-                "Package  \"$package\” doesn't exit on composer db.", 
+                "Composer could not confirm the package \"$package\".",
                 500,
                 [
                     "custom_code"    =>  "composer-005",
@@ -716,12 +716,12 @@ class Composer {
                 ]
             );
         
-        # Check chack package
+        # Confirm the requested package before editing the manifest
         if($checkPackage && !self::checkPackageExists($package))
                     
             # New error
             throw new CrazyException(
-                "Package  \"$package\” doesn't exit on composer db.", 
+                "Composer could not confirm the package \"$package\".",
                 500,
                 [
                     "custom_code"    =>  "composer-005",
@@ -800,31 +800,35 @@ class Composer {
 
     /**
      * Check Package Exists
-     * 
-     * Check package exists on composer
-     * 
+     *
+     * Require an exact package name in a successful Composer search.
+     *
      * @param string $package Package name
      * @return bool
      */
-    public static function checkPackageExists(string $package = ""){
+    public static function checkPackageExists(string $package = ""):bool {
 
-        # Set result
+        # Treat empty input and failed searches as unconfirmed
         $result = false;
 
-        # Check name
-        if(!$package)
+        # Search only for a supplied name
+        if($package !== ""){
 
-            # Return result
-            return $result;
+            # Keep the query separate from options and request structured package names
+            $search = self::exec("search", "-N --format=json -- ".escapeshellarg($package), false);
 
-        # Search package
-        $result = self::exec("search", "-N $package", false);
+            # Discard partial output from failed commands
+            if(($search["result_code"] ?? null) === 0){
 
-        # Check result
-        if(isset($result["output"]) && $result["output"][0] == $package)
+                # Parse the complete output including multi-line responses
+                $matches = json_decode(implode(PHP_EOL, $search["output"]), true);
 
-            # Set result
-            $result = true;
+                # Compare names without matching descriptions or similarly named packages
+                $result = is_array($matches) && in_array($package, array_column($matches, "name"), true);
+
+            }
+
+        }
 
         # Return result
         return $result;
