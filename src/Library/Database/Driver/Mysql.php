@@ -405,14 +405,10 @@ class Mysql implements CrazyDatabaseDriver {
                     : 'NULL'
                 ;
 
-                # Set default
-                $default = isset($attribute['default']) 
-                    ? (
-                        $attribute['default'] === null 
-                            ? "DEFAULT NULL"
-                            : "DEFAULT ".$this->client->quote((string)$attribute["default"])
-                    ) 
-                    : ''
+                # Omit null defaults while preserving zero and empty strings
+                $default = isset($attribute["default"])
+                    ? "DEFAULT ".$this->client->quote((string)$attribute["default"])
+                    : ""
                 ;
 
             }else
@@ -434,14 +430,10 @@ class Mysql implements CrazyDatabaseDriver {
                     : 'NULL'
                 ;
 
-                # Set default
-                $default = isset($attribute['default']) 
-                    ? (
-                        $attribute['default'] === null 
-                            ? "DEFAULT NULL"
-                            : "DEFAULT ".$this->client->quote((string)$attribute["default"])
-                    ) 
-                    : ''
+                # Omit null defaults while preserving zero and empty strings
+                $default = isset($attribute["default"])
+                    ? "DEFAULT ".$this->client->quote((string)$attribute["default"])
+                    : ""
                 ;
 
             }else
@@ -523,14 +515,10 @@ class Mysql implements CrazyDatabaseDriver {
                     : 'NULL'
                 ;
 
-                # Set default
-                $default = isset($attribute['default']) 
-                    ? (
-                        $attribute['default'] === null 
-                            ? "DEFAULT NULL"
-                            : "DEFAULT ".$this->client->quote((string)$attribute["default"])
-                    ) 
-                    : ''
+                # Omit null defaults while preserving zero and empty strings
+                $default = isset($attribute["default"])
+                    ? "DEFAULT ".$this->client->quote((string)$attribute["default"])
+                    : ""
                 ;
 
             }else
