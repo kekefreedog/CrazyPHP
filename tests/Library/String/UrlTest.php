@@ -15,6 +15,8 @@ namespace Tests\Library\String;
 /**
  * Dependances
  */
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use CrazyPHP\Library\String\Url;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
@@ -134,6 +136,38 @@ class UrlTest extends TestCase{
             $this->assertFalse(Url::getHttpResponseCode_using_getheaders($input));
 
         }
+
+    }
+
+    /**
+     * Test Missing Http Status
+     *
+     * @return void
+     */
+    public function testMissingHttpStatus():void {
+
+        # Reject an invalid IPv6 literal before any network connection
+        $this->assertFalse(Url::getHttpResponseCode_using_curl("http://[incorrect"));
+
+        # A local file cannot provide HTTP response headers
+        $this->assertFalse(Url::getHttpResponseCode_using_getheaders("file://".__FILE__));
+
+    }
+
+    /**
+     * Test Header Lines Without A Status
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testHeaderLinesWithoutStatus():void {
+
+        # Isolate the header reader from the network and other URL tests
+        require __DIR__."/fixtures/ResponseHeaders.php";
+
+        # Ignore status-like text in ordinary response headers
+        $this->assertFalse(Url::getHttpResponseCode_using_getheaders("https://example.test/"));
 
     }
 

@@ -844,6 +844,80 @@ final class OwaspHttpTest extends TestCase {
     }
 
     /**
+     * Plain Browser Redirect
+     *
+     * @return void
+     */
+    public function testPlainBrowserRedirect():void {
+
+        # Request a location without parameters
+        $response = $this->_request("/browser/plain-redirect", "text/html");
+
+        # Keep the temporary redirect status
+        self::assertSame(302, $response["status"], $response["body"]);
+
+        # Avoid appending an empty query delimiter
+        self::assertMatchesRegularExpression("~^Location: [^?\\r\\n]*/help/\\r?$~mi", $response["headers"]);
+
+    }
+
+    /**
+     * Controller State Fallback
+     *
+     * @return void
+     */
+    public function testControllerStateFallback():void {
+
+        # Request state before the controller prepares an HTML response
+        $response = $this->_request("/controller-state?catch_state=true", "application/json");
+
+        # Serve the empty state successfully
+        self::assertSame(200, $response["status"], $response["body"]);
+
+        # Return the API representation
+        self::assertSame("application/json", $response["type"]);
+
+        # Avoid exposing page markup
+        self::assertSame([], json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR));
+
+        # Clear the one-time state identifier
+        self::assertStringContainsString("crazy_state_uuid=", $response["headers"]);
+
+    }
+
+    /**
+     * Watch Manifest
+     *
+     * @return void
+     */
+    public function testWatchManifest():void {
+
+        # Trigger the watched build lookup through the middleware
+        $response = $this->_request("/browser/watch", "application/json");
+
+        # Verify the response before decoding
+        self::assertSame(200, $response["status"], $response["body"]);
+
+        # Verify the serialized configuration
+        self::assertJson($response["body"], $response["body"]);
+
+        # Read the refreshed build
+        $manifest = json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR);
+
+        # Retain watch mode
+        self::assertTrue($manifest["watch"]);
+
+        # Replace the obsolete build identifier
+        self::assertSame("rev", $manifest["hash"]);
+
+        # Publish matching scripts
+        self::assertSame([
+            "index.rev.js"
+        ], $manifest["files"]);
+
+    }
+
+    /**
      * Public Error Page
      *
      * Render a complete error document without exposing private diagnostics.
@@ -889,6 +963,57 @@ final class OwaspHttpTest extends TestCase {
 
         # Set the JavaScript media type
         self::assertSame("application/javascript", $response["type"]);
+
+    }
+
+    /**
+     * Missing Page Script
+     *
+     * @return void
+     */
+    public function testMissingPageScript():void {
+
+        # Fail the selected bundle read
+        $response = $this->_request("/browser/dist/page/app/Unavailable.old.js", "application/javascript");
+
+        # Keep the error free of filesystem paths and unrelated script content
+        self::assertSame("Error reading the file.", $response["body"]);
+
+    }
+
+    /**
+     * Route Staging
+     *
+     * @param string $operation Failed filesystem operation
+     * @param string $message Expected diagnostic
+     * @return void
+     */
+    #[TestWith([
+        "allocation",
+        "Unable to create a temporary route file."
+    ])]
+    #[TestWith([
+        "write",
+        "Unable to write compiled routes."
+    ])]
+    #[TestWith([
+        "permissions",
+        "Unable to configure compiled route file permissions."
+    ])]
+    public function testRouteStaging(string $operation, string $message):void {
+
+        # Attempt to restore the route table in a disposable file pool
+        $response = $this->_request("/browser/cache-".$operation, "application/json");
+
+        # Require a report from the fixture
+        self::assertJson($response["body"], $response["body"]);
+
+        # Keep the cache clear of incomplete or incorrectly permissioned PHP files
+        self::assertSame([
+            "error"        =>  $message,
+            "staged"       =>  [],
+            "published"    =>  []
+        ], json_decode($response["body"], true, flags: JSON_THROW_ON_ERROR));
 
     }
 

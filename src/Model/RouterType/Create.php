@@ -172,8 +172,8 @@ class Create extends CrazyModel implements CrazyCommand {
             "."
         ], "_", $this->routerType["Name"]), true);
 
-        # Check if router name alreay exists
-        if(!empty(@Arrays::filterByKey($routerTypeCollection, "name", $this->routerType["name"])))
+        # Compare the submitted name with the value stored in the type registry
+        if(!empty(Arrays::filterByKey($routerTypeCollection, "name", $this->routerType["Name"])))
             
             # New error
             throw new CrazyException(

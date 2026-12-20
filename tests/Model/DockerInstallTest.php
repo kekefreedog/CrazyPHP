@@ -14,6 +14,7 @@ namespace Tests\Model;
  * Dependances
  */
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Form\Validate;
 use CrazyPHP\Library\Form\Process;
@@ -594,6 +595,190 @@ class DockerInstallTest extends TestCase {
 
         # Show the chosen ports in the summary
         $this->assertStringContainsString("HTTP port: 8081", $install->describe());
+
+    }
+
+    /**
+     * Test Interactive Port Defaults
+     *
+     * @return void
+     */
+    public function testInteractivePortDefaults():void {
+
+        # Use the backend port behind an existing proxy
+        $this->assertSame(8080, Install::defaultHttpPort([
+            "proxy"    =>  [
+                "value"    =>  "yes"
+            ]
+        ], $this->_runtime));
+
+        # Exclude an HTTP port selected by an earlier form question
+        $this->assertSame(8443, Install::defaultHttpsPort([
+            "http_port"    =>  [
+                "value"    =>  "443"
+            ]
+        ], $this->_runtime));
+
+        # Occupy the standard port and every allowed fallback
+        $this->_runtime->busyPorts = [
+            80,
+            ...range(8080, 9079)
+        ];
+
+        # Keep the standard proposal for manual correction
+        $this->assertSame(80, Install::defaultHttpPort([
+            "proxy"    =>  []
+        ], $this->_runtime));
+
+    }
+
+    /**
+     * Test Unpinned Service Image
+     *
+     * @return void
+     */
+    public function testUnpinnedServiceImage():void {
+
+        # Load the reviewed catalog without changing the source file
+        $path = "/resources/Docker/server/docker-compose.yml";
+
+        # Use a valid runtime and corrupt only the web service reference
+        $catalog = Yaml::open("@crazyphp_root".$path);
+
+        # Simulate a tag that can change after review
+        $catalog["services"]["nginx"]["image"] = "nginx:latest";
+
+        # Isolate the modified catalog in the application fixture
+        mkdir(dirname($this->_root.$path), 0700, true);
+
+        # Store the selected catalog
+        Yaml::create($this->_root.$path, $catalog);
+
+        # Direct the installer to the fixture
+        Env::set([
+            "crazyphp_root"    =>  $this->_root
+        ]);
+
+        # Reject the invalid service before generation
+        try{
+
+            # Resolve the selected images
+            new Install([], $this->_runtime);
+
+            # Reject mutable references
+            $this->fail("An unpinned service image was accepted.");
+
+        }catch(CrazyException $exception){
+
+            # Identify the affected service
+            $this->assertSame("Invalid Docker image reference for nginx.", $exception->getMessage());
+
+        }
+
+        # Avoid launching any external command
+        $this->assertSame([], $this->_runtime->commands);
+
+        # Avoid a partial stack
+        $this->assertDirectoryDoesNotExist($this->_root."/docker");
+
+    }
+
+    /**
+     * Test Concurrent Docker Destination
+     *
+     * @param string $path Conflicting destination
+     * @param string $operation Expected filesystem call
+     * @param string $message Error reported by the installer
+     * @return void
+     */
+    #[TestWith([
+        "docker/php",
+        "mkdir",
+        "Could not create docker/php."
+    ])]
+    #[TestWith([
+        "docker/bin/SetupDatabase",
+        "file_put_contents",
+        "Could not write docker/bin/SetupDatabase."
+    ])]
+    public function testConcurrentDockerDestination(string $path, string $operation, string $message):void {
+
+        # Validate a clean project before introducing the competing writer
+        $installer = (new Install([], $this->_runtime))->runCheck();
+
+        # Resolve the conflicting destination
+        $target = $this->_root."/".$path;
+
+        # Block a directory with a file or a file with a directory
+        if($operation === "mkdir"){
+
+            # Prepare the shared parent
+            mkdir(dirname($target));
+
+            # Simulate content written after preflight
+            file_put_contents($target, "local");
+
+        }else{
+
+            # Block the generated script
+            mkdir($target, 0700, true);
+
+        }
+
+        # Collect only the expected filesystem warning
+        $warnings = [];
+
+        # Record the operation before the installer translates its failure
+        set_error_handler(static function(int $level, string $warning) use ($operation, &$warnings):bool {
+
+            # Restrict the handler to the selected call
+            $result = $level === E_WARNING && str_starts_with($warning, $operation."(");
+
+            # Track the matching diagnostic
+            if($result)
+
+                # Retain the native error
+                $warnings[] = $warning;
+
+            # Leave unrelated errors to PHPUnit
+            return $result;
+
+        }, E_WARNING);
+
+        # Guard the temporary error handler
+        try{
+
+            # Resume the already validated generation
+            $installer->runStructureFolder();
+
+            # Require a controlled failure
+            $this->fail("A conflicting filesystem destination was accepted.");
+
+        }catch(CrazyException $exception){
+
+            # Keep the generated path in the diagnostic
+            $this->assertSame($message, $exception->getMessage());
+
+        }finally{
+
+            # Restore PHPUnit's handler
+            restore_error_handler();
+
+        }
+
+        # Verify the filesystem refused the expected operation
+        $this->assertNotEmpty($warnings);
+
+        # Preserve the competing writer's content
+        if($operation === "mkdir")
+
+            # Retain the original bytes
+            $this->assertSame("local", file_get_contents($target));
+
+        else
+
+            # Retain the original directory
+            $this->assertDirectoryExists($target);
 
     }
 

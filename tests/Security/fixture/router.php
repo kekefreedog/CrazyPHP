@@ -16,6 +16,7 @@ namespace Tests\Security;
  * Dependances
  */
 use CrazyPHP\Library\Exception\ExceptionResponse;
+use CrazyPHP\Core\Middleware as CoreMiddleware;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\State\Page;
@@ -111,7 +112,7 @@ if($path === "/cookie"){
     ]);
 
     # Resolve a stale script URL against the current build
-    if($path === "/browser/dist/page/app/Board.old.js"){
+    if($path === "/browser/dist/page/app/Board.old.js" || $path === "/browser/dist/page/app/Unavailable.old.js"){
 
         # Load the generated application kernel
         require_once dirname(__DIR__, 3)."/resources/Php/app/Core/Kernel.php";
@@ -128,6 +129,17 @@ if($path === "/cookie"){
         # Supply the current build
         file_put_contents("dist/page/app/Board.new.js", "board();");
 
+        # Exercise the read failure after successful bundle discovery
+        if($path === "/browser/dist/page/app/Unavailable.old.js"){
+
+            # Supply a candidate file
+            file_put_contents("dist/page/app/Unavailable.new.js", "unavailable();");
+
+            # Simulate a failed read for the request
+            require __DIR__."/FilesystemFailure.php";
+
+        }
+
         # Dispatch the requested script through the application kernel
         new Core();
 
@@ -140,6 +152,7 @@ if($path === "/cookie"){
     file_put_contents($root."/config/Router.yml", <<<'YAML'
 Router:
   vendor: fast-route
+  parameters: {api: {format: json}}
   type: []
   prefix: {api: api}
   app:
@@ -157,6 +170,56 @@ YAML
 
     # Provide a production manifest
     file_put_contents($root."/config/Front.yml", "Front: {lastBuild: {watch: false, mode: production, hash: rev, files: [index.rev.js]}}\n");
+
+    # Test cache restoration against isolated filesystem failures
+    if(in_array($path, [
+        "/browser/cache-allocation",
+        "/browser/cache-write",
+        "/browser/cache-permissions"
+    ], true)){
+
+        # Store a valid empty route table without its compiled file
+        $router = new Router();
+
+        # Select the isolated file pool
+        $router->cache = new Cache();
+
+        # Store the cached bytes
+        $router->cache->set("staging", "<?php return [];");
+
+        # Resolve the pool for cleanup verification
+        $pool = $router->cache->getFileCacheDirectory();
+
+        # Limit the injected failure to this server process
+        require __DIR__."/FilesystemFailure.php";
+
+        # Attempt to restore the missing table
+        try{
+
+            # Exercise the public cache loader
+            $router->loadFromCache("staging");
+
+        }catch(RuntimeException $exception){
+
+            # Report the failure and any leaked or published files
+            (new ApiResponse())->setContent([
+                "error"        =>  $exception->getMessage(),
+                "staged"       =>  glob($pool."/routerDump*"),
+                "published"    =>  glob($pool."/routes-*.php")
+            ])->send();
+
+        }
+
+        # Stop after the staging attempt
+        exit;
+
+    }
+
+    # Redirect without carrying query parameters
+    if($path === "/browser/plain-redirect")
+
+        # Leave the query unspecified
+        Router::redirectTo("Help");
 
     # Resolve HTML navigation through a named route
     if($path === "/browser/redirect")
@@ -177,6 +240,26 @@ YAML
 
     # Make the asset available
     touch($root."/public/dist/index.rev.js");
+
+    # Refresh the build manifest through the request middleware
+    if($path === "/browser/watch"){
+
+        # Start from an outdated development manifest
+        file_put_contents($root."/config/Front.yml", "Front: {lastBuild: {watch: true, hash: previous}}\n");
+
+        # Select the public folder
+        file_put_contents($root."/config/App.yml", "App: {public: public}\n");
+
+        # Resolve the current build
+        CoreMiddleware::UpdateFrontConfigIfWatchMode("Help");
+
+        # Return the persisted values for verification
+        (new ApiResponse())->setContent(CoreController::getConfig("Front")["Front"]["lastBuild"])->send();
+
+        # Skip the error fixture
+        exit;
+
+    }
 
     # Prepare the error template
     mkdir($root."/app/Environment/Page/Error", 0700, true);
@@ -203,6 +286,11 @@ YAML
         new ExceptionResponse($exception);
 
     }
+
+}else if($path === "/controller-state"){
+
+    # Request a response without pre-rendered state
+    CoreController::Response()->setContent("Unexpected page body")->send();
 
 }else if($path === "/state"){
 

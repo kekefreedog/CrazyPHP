@@ -419,6 +419,27 @@ final class StructurePartialsTest extends TestCase {
     }
 
     /**
+     * Test Missing Watch Entrypoint
+     *
+     * @return void
+     */
+    public function testMissingWatchEntrypoint():void {
+
+        # Start a development watcher before its first build finishes
+        $this->_build("development", true);
+
+        # Require a framework error before page script discovery
+        $this->expectException(CrazyException::class);
+
+        # Identify the unavailable watch bundle
+        $this->expectExceptionMessage("generation of js files with watch mode enable failed");
+
+        # Request the application's scripts
+        (new Structure(false))->setJsScripts("Project");
+
+    }
+
+    /**
      * Test Page Scripts
      *
      * @return void

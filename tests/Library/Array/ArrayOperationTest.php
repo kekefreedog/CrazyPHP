@@ -69,6 +69,30 @@ class ArrayOperationTest extends TestCase {
      */
 
     /**
+     * Test Empty Search
+     *
+     * @return void
+     */
+    public function testEmptySearch():void {
+
+        # Prepare rows with distinct labels
+        $rows = [
+            [
+                "label"    =>  "Review"
+            ],
+            [
+                "label"    =>  "Publish"
+            ]
+        ];
+
+        # Leave the collection intact when a search control is cleared
+        $this->assertSame($rows, ArrayOperation::filter($rows, [
+            "label"    =>  ""
+        ]));
+
+    }
+
+    /**
      * Test Parse Equal
      * 
      * Test parseEqual function

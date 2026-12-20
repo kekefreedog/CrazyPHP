@@ -263,6 +263,23 @@ class HandlebarsHelpersTest extends TestCase {
     }
 
     /**
+     * Test Empty Http Status Field
+     *
+     * @return void
+     */
+    public function testEmptyHttpStatusField():void {
+
+        # Require an explicit field or the wildcard
+        $this->expectException(CrazyException::class);
+
+        # Reject the empty field even with a valid status
+        $this->httpStatusCode([
+            "code"    =>  404
+        ], "");
+
+    }
+
+    /**
      * Test Color Suffix
      *
      * @return void
@@ -367,6 +384,12 @@ class HandlebarsHelpersTest extends TestCase {
 
         # Assert theme and suffix are combined
         $this->assertSame("light-mode-blue-text", Helpers::colorThemeSuffix("blue", "text", "light"));
+
+        # Preserve both theme directions for a color and shade
+        $this->assertSame(
+            "light-mode-blue darken-2-text text-blue darken-2-light-mode",
+            Helpers::colorThemeSuffix("blue darken-2", "text", "light")
+        );
 
         # Assert the theme works without a suffix
         $this->assertSame("dark-mode-red", Helpers::colorThemeSuffix("red", "", "dark"));
