@@ -1820,6 +1820,36 @@ class SqlFilterIntegrationTest extends TestCase {
             ["name" => "created", "type" => "DATETIME", "required" => true, "default" => "2026-01-03 12:00:00"],
             ["name" => "cost", "type" => "DECIMAL", "required" => true],
             ["name" => "attachment", "type" => "FILE", "required" => true, "default" => "sample.txt"],
+            [
+                "name"       =>  "caption",
+                "type"       =>  "VARCHAR",
+                "default"    =>  ""
+            ],
+            [
+                "name"       =>  "priority",
+                "type"       =>  "INT",
+                "default"    =>  0
+            ],
+            [
+                "name"       =>  "thumbnail",
+                "type"       =>  "FILE",
+                "default"    =>  ""
+            ],
+            [
+                "name"       =>  "subtitle",
+                "type"       =>  "VARCHAR",
+                "default"    =>  null
+            ],
+            [
+                "name"       =>  "position_hint",
+                "type"       =>  "INT",
+                "default"    =>  null
+            ],
+            [
+                "name"       =>  "preview_path",
+                "type"       =>  "FILE",
+                "default"    =>  null
+            ],
             ["name" => "settings", "type" => "JSON", "required" => true]
         ]);
 
@@ -1840,6 +1870,24 @@ class SqlFilterIntegrationTest extends TestCase {
 
         # Use the configured file name
         $this->assertSame("sample.txt", $row["attachment"]);
+
+        # Preserve empty text separately from SQL NULL
+        $this->assertSame("", $row["caption"]);
+
+        # Accept either PDO representation of integer zero
+        $this->assertSame("0", (string)$row["priority"]);
+
+        # Preserve an explicitly empty path
+        $this->assertSame("", $row["thumbnail"]);
+
+        # Nullable text, numeric and file columns retain SQL NULL
+        $this->assertNull($row["subtitle"]);
+
+        # Avoid converting an unset number to zero
+        $this->assertNull($row["position_hint"]);
+
+        # Avoid converting an unset file path to an empty string
+        $this->assertNull($row["preview_path"]);
 
         # Read the composite index
         $keys = $this->_client->query("SHOW INDEX FROM Document WHERE Key_name = 'lookup'")->fetchAll(PDO::FETCH_ASSOC);
