@@ -9,7 +9,7 @@
  */
 
 /**
- * Dependencies
+ * Dependances
  */
 import Componentregister from "../../../src/Front/Library/Componentregister";
 import {declareAll} from "../../../src/Front/Library/Webcomponent";
@@ -823,3 +823,144 @@ it("accepts a single error or a list and ignores empty driver names", () => {
     ]);
 
 });
+
+// Route server messages by the exact alert name
+it("dispatches each recognized level once and falls back for unexpected server values", () => {
+
+    // Create a recorder for the batch
+    const alerts = new Crazyalert({browser: alertRecorder});
+
+    // Observe the active driver
+    const driver = alerts.getDriver("default") as alertRecorder;
+
+    // Include each supported notification
+    const levels = ["news", "info", "success", "warning", "error"] as const;
+
+    // Preserve the supplied details when dispatching
+    const messages = levels.map(type => ({type, code: 200, detail: type}));
+
+    // Dispatch a mixed batch
+    alerts.parseErrors(messages);
+
+    // Check each destination individually
+    for(const message of messages)
+
+        // Match the exact driver payload
+        assert.deepEqual(driver[message.type].mock.calls.map(call => call.arguments[0]), [message]);
+
+    // Simulate malformed levels from an untyped JSON response
+    const unknown = JSON.parse('[{"type":"unexpected","code":400},{"type":"0","code":401},{"type":"constructor","code":403}]');
+
+    // Always use the default error channel for unknown names
+    alerts.parseErrors(unknown);
+
+    // Verify that only the expected fallback messages were added
+    assert.deepEqual(driver.error.mock.calls.slice(1).map(call => call.arguments[0]), unknown);
+
+});
+
+// Exercise the CSS callback during native component updates
+it("renders dynamic styles with current attributes and replaces them on change", () => {
+
+    // Define a component with an observed theme
+    class appTheme extends Component {
+
+        /** Repaint on color changes. */
+        static observedAttributes = ["color"];
+
+        /** Default text color. */
+        public properties:Record<string, CrazycomponentProperty> = {color: {type: "string", value: "red"}};
+
+    }
+
+    // Register the themed element
+    declareAll({"app-theme": appTheme});
+
+    // Create the element
+    const theme = new appTheme();
+
+    // Render CSS using the same data as the HTML template
+    theme.setHtmlAndCss("<span>Text</span>", Handlebars.compile("{{name}} span { color: {{attributes.color}}; }"));
+
+    // Render the initial color
+    document.body.append(theme);
+
+    // Check output without any function source text
+    assert.equal(theme.querySelector("style")?.textContent, "app-theme span { color: red; }");
+
+    // Trigger a rerender
+    theme.setAttribute("color", "blue");
+
+    // Avoid accumulating stylesheets
+    assert.equal(theme.querySelectorAll("style").length, 1);
+
+    // Read the updated color
+    assert.equal(theme.querySelector("style")?.textContent, "app-theme span { color: blue; }");
+
+});
+
+// Check both documented spellings of boolean properties
+for(const type of ["bool", "boolean"] as const)
+
+    // Exercise defaults, markup and subsequent changes
+    it(`keeps ${type} attributes consistent through connection and updates`, () => {
+
+        // Observe native and string values
+        class appToggle extends Component {
+
+            /** Repaint the toggle when its state changes. */
+            static observedAttributes = ["enabled"];
+
+            /** Expose a native boolean default and a markup override. */
+            public properties:Record<string, CrazycomponentProperty> = {
+                enabled: {type, value: true},
+                archived: {type, value: true}
+            };
+
+        }
+
+        // Register each variant separately
+        declareAll({[`app-toggle-${type}`]: appToggle});
+
+        // Create the toggle
+        const toggle = new appToggle();
+
+        // Override the default before attachment
+        toggle.setAttribute("enabled", "false");
+
+        // Render the current state
+        toggle.setHtmlAndCss(Handlebars.compile("<b>{{attributes.enabled}}</b>"), "");
+
+        // Connect to the browser
+        document.body.append(toggle);
+
+        // Respect native true
+        assert.equal(toggle.getCurrentAttribute("archived"), true);
+
+        // Use the initial markup
+        assert.equal(toggle.getCurrentAttribute("enabled"), false);
+
+        // Preserve the last accepted boolean when a token is unknown
+        toggle.setAttribute("enabled", "invalid");
+
+        // Keep the prior false value
+        assert.equal(toggle.getCurrentAttribute("enabled"), false);
+
+        // Check all documented spellings in both directions
+        for(const value of ["true", "false", "1", "0", "TRUE", "FALSE"]){
+
+            // Update the observed value
+            toggle.setAttribute("enabled", value);
+
+            // Compute the expected state
+            const expected = ["true", "1", "TRUE"].includes(value);
+
+            // Expose the typed value to consumers
+            assert.equal(toggle.getCurrentAttribute("enabled"), expected);
+
+            // Update the rendered template too
+            assert.equal(toggle.querySelector("b")?.textContent, String(expected));
+
+        }
+
+    });

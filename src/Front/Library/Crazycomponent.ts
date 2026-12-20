@@ -88,7 +88,7 @@ export default abstract class Crazycomponent extends HTMLElement {
         let content:string|Function = this.crazy.getContent();
 
         // Get style
-        let style:string|Function = this.crazy.getStyle();
+        const style = this.crazy.getStyle();
 
         // Prepare collection
         let collection:object = this.prepareCollectionForRender();
@@ -108,20 +108,14 @@ export default abstract class Crazycomponent extends HTMLElement {
 
         }
 
-        // Check if style is callable
-        if(typeof style === "function"){
+        // Evaluate dynamic CSS against the same attributes as the markup
+        const css = typeof style === "function" ? style(collection) : style;
 
-            // Set style
-            style = style(collection).replace(/\s+/g, ' ').trim();
+        // Wrap nonempty styles once
+        if(css)
 
-        }else
-        // String
-        if(typeof style === "string" && style){
-
-            // Set style in result
-            result += style.replace(/\s+/g, ' ').trim();
-
-        }
+            // Append the stylesheet after the markup
+            result += `<style>${css.replace(/\s+/g, " ").trim()}</style>`;
 
         // Check child node
         if(this.options.allowChildNodes){
@@ -197,8 +191,11 @@ export default abstract class Crazycomponent extends HTMLElement {
                     // Attribute value
                     let attributeValue = this.getAttribute(propertie);
 
-                    // Else check type
-                    if(attributeValue !== null && typeof attributeValue === this.properties[propertie].type){
+                    // Boolean attributes arrive from the DOM as strings
+                    const type = this.properties[propertie].type;
+
+                    // Accept explicit boolean tokens alongside matching primitive types
+                    if(attributeValue !== null && (typeof attributeValue === type || type === "bool" || type === "boolean")){
 
                         // Check if select
                         if("select" in this.properties && typeof this.properties.select === "object" && this.properties.select !== null){
@@ -602,18 +599,16 @@ class CrazycomponentAction {
                 ;
 
             else
-            // Check type is number
-            if(currentSchema.type == "bool" || currentSchema.type == "boolean")
-                
-                // Set current value
-                currentValue.value = !value && currentSchema.value
-                    ? currentSchema.value
-                    : (
-                        typeof value === "string" && ["true", "1", "TRUE"].includes(value)
-                            ? true
-                            : false
-                    )
-                ;
+            // Keep both boolean schema names readable on later updates
+            if(currentSchema.type === "bool" || currentSchema.type === "boolean"){
+
+                // Remember the declared type
+                currentValue.type = currentSchema.type;
+
+                // Retain the native value or its HTML representation
+                currentValue.value = value;
+
+            }
 
         }else{
 
@@ -694,137 +689,60 @@ class CrazycomponentAction {
     */
     public updateAttribute(name:string = "", value:string|boolean|Object = ""):boolean {
 
-        // Declare result
-        let result:boolean = false;
-        let maybeBoolean:boolean = false;
+        // Report whether the value was accepted
+        let result = false;
 
-        // Check name
-        if(!name)
+        // Resolve only registered properties
+        const attribute = name && this.attributesCurrent[name];
 
-            // Return result
-            return result;
+        // Handle primitive updates and matching property descriptors
+        if(attribute){
 
-        // Get current result
-        if(!(name in this.attributesCurrent))
+            // Identify boolean properties by either spelling
+            const isBoolean = attribute.type === "bool" || attribute.type === "boolean";
 
-            // Return result
-            return result;
+            // Use explicit boolean tokens for both typed values and DOM strings
+            if(isBoolean){
 
-        // Check if string
-        if(typeof value === "string"){
+                // Read the value from a matching property descriptor when present
+                const input = typeof value === "object" && value && "type" in value && "value" in value &&
+                    (value.type === "bool" || value.type === "boolean") ? value.value : value;
 
-            // Check if current given value is maybe a boolean
-            if(["true", "1", "TRUE", "false", "0", "FALSE"].includes(value))
+                // Ignore unsupported values
+                if(typeof input === "boolean" || (typeof input === "string" && ["true", "1", "TRUE", "false", "0", "FALSE"].includes(input))){
 
-                // Set maybe boolean
-                maybeBoolean = true;
+                    // Preserve the supplied representation until read
+                    attribute.value = input;
 
-            // Check type is boolean
-            if(this.attributesCurrent[name].type === "boolean" && maybeBoolean){
-
-                // Set attribute value
-                this.attributesCurrent[name].value = ["true", "1", "TRUE"].includes(value) ? true : false;
-
-                // Set result
-                result = true;
-
-            }else
-            // Check if number 
-            if(this.attributesCurrent[name].type === "number"){
-
-                // Set attribute value
-                this.attributesCurrent[name].value = Number(value);
-
-                // Set result
-                result = true;
-
-            }else
-            // Check if is string
-            if(this.attributesCurrent[name].type === "string"){
-
-                // Set attribute value
-                this.attributesCurrent[name].value = value;
-
-                // Set result
-                result = true;
-
-            }
-
-        }else
-        // Check if boolean
-        if(typeof value === "boolean"){
-
-            // Check type is boolean
-            if(this.attributesCurrent[name].type === "boolean"){
-
-                // Set attribute value
-                this.attributesCurrent[name].value = value === true /* ["true", "1", "TRUE"].includes(value) */ ? "true" : "false";
-
-                // Set result
-                result = true;
-
-            }
-
-        }else
-        // Check if number
-        if(typeof value === "number"){
-
-            // Check type is boolean
-            if(this.attributesCurrent[name].type === "number"){
-
-                // Set attribute value
-                this.attributesCurrent[name].value = value;
-
-                // Set result
-                result = true;
-
-            }else{
-
-                // Set attribute value
-                this.attributesCurrent[name].value = value.toString();
-
-                // Set result
-                result = true;
-
-            }
-
-        }else
-        // Check if object
-        if(typeof value === "object" && ("value" in value) && ("type" in value)){
-    
-                // Check type match
-                if(this.attributesCurrent[name].type == value.type){
-
-                    // Check boolean
-                    if(value.type === "boolean"){
-    
-                        // Set attribute value
-                        this.attributesCurrent[name].value = 
-                        (
-                            (
-                                typeof value.value === "string" &&
-                                ["true", "1", "TRUE"].includes(value.value)
-                            ) ||
-                            (
-                                typeof value.value === "boolean" &&
-                                value.value
-                            )
-                        ) ? "true" : "false";
-
-                        // Set result
-                        result = true;
-
-                    }else
-                    // If string
-                    if(value.type === "string")
-
-                        // Set attribute value
-                        this.attributesCurrent[name].value = value;
-
-                        // Set result
-                        result = true;
+                    // Confirm the update
+                    result = true;
 
                 }
+
+            }else
+            // Accept the primitive text and number values
+            if(typeof value === "string" || typeof value === "number"){
+
+                // Retain the property's primitive type
+                attribute.value = attribute.type === "number" ? Number(value) : String(value);
+
+                // Confirm the update
+                result = true;
+
+            }else
+            // Handle an existing non-boolean descriptor
+            if(value && typeof value === "object" && "type" in value && "value" in value && value.type === attribute.type){
+
+                // Preserve existing string descriptor handling
+                if(value.type === "string")
+
+                    // Store the descriptor
+                    attribute.value = value;
+
+                // Confirm the matching descriptor
+                result = true;
+
+            }
 
         }
 
@@ -881,34 +799,24 @@ class CrazycomponentAction {
         // Declare result
         let result:string|boolean|number|null = null;
 
-        // Check name
-        if(!name || !(name in this.attributesCurrent))
+        // Look up the current property
+        const attribute = name && this.attributesCurrent[name];
 
-            // Return result
-            return result;
+        // Convert HTML strings and native defaults consistently
+        if(attribute){
 
-        // Get value of attribute current
-        let attribute = this.attributesCurrent[name];
+            // Read native and encoded boolean values
+            if(attribute.type === "boolean" || attribute.type === "bool")
 
-        // Check type
-        if(attribute.type === "boolean" || attribute.type === "bool")
+                // Accept the same true tokens as the attribute setter
+                result = attribute.value === true || ["true", "1", "TRUE"].includes(attribute.value);
 
-            // Set result
-            result = (["true", "1", "TRUE"].includes(attribute.value)) ?
-                true : 
-                    false;
+            else
 
-        else
-        // Check type
-        if(attribute.type === "number")
+                // Preserve numeric and text properties
+                result = attribute.type === "number" ? Number(attribute.value) : attribute.value;
 
-            // Set result
-            result = Number(attribute.value);
-
-        else
-
-            // Set result
-            result = attribute.value;
+        }
 
         // Return result
         return result;
@@ -1031,34 +939,8 @@ class CrazycomponentAction {
      */
     public getStyle():string|Function {
 
-        // Declare result
-        let result:Function|string = "<style>";
-
-        // Get content
-        if(this.cssTemplate !== null)
-
-            // Fill result
-            result += this.cssTemplate;
-
-        else
-        // Check is content
-        if(this.cssContent !== null)
-
-            // Fill result
-            result += this.cssContent;
-
-        // Check result
-        if(result === "<style>"){
-
-            // Set result
-            result = "";
-
-        }else{
-
-            // Set result
-            result += "</style>";
-
-        }
+        // Keep callable styles intact until the render data is ready
+        const result = this.cssTemplate ?? this.cssContent ?? "";
 
         // Return result
         return result;
