@@ -1159,8 +1159,14 @@ it("serializes legacy query names and nested values without inherited fields", a
     // Avoid an empty query delimiter
     assert.equal(Crazyurl.get(), "https://toolkit.test/task");
 
+    // An empty link cannot supply an origin
+    assert.equal(Crazyurl.isSameDomain(""), false);
+
     // Reject malformed absolute URLs
     assert.equal(Crazyurl.isSameDomain("invalid"), false);
+
+    // A different port identifies a separate origin
+    assert.equal(Crazyurl.isSameDomain("https://toolkit.test:8443/other"), false);
 
     // Match only the same origin
     assert.equal(Crazyurl.isSameDomain("https://toolkit.test/other"), true);
