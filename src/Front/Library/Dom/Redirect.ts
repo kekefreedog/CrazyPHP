@@ -39,13 +39,13 @@ export default class Redirect {
      */
     public static scan = (e:HTMLElement = document.body, onlyNew:boolean = true):void => {
 
-        // Prepare selector
-        let selector:string = 
+        // Skip omitted links and optionally skip registered controls
+        const selector =
             `[${Redirect.ATTRIBUTE}]` +
-            `:NOT([${Redirect.OMIT}])` +
+            `:not([${Redirect.OMIT}])` +
             (
-                onlyNew 
-                    ? `:NOT([${Redirect.ID}])`
+                onlyNew
+                    ? `:not([${Redirect.ID}])`
                     : ``
             )
         ;
@@ -87,8 +87,8 @@ export default class Redirect {
             // Set item
             let item = Redirect._collection[id];
 
-            // Remove event of el
-            item.e.removeEventListener("click", item.event);
+            // Remove the capturing listener before dropping its reference
+            item.e.removeEventListener("click", item.event, true);
 
             // Clear id attribute
             delete item.e.dataset[Strings.getDataAttributeName(Redirect.ID)];
@@ -117,8 +117,8 @@ export default class Redirect {
             // Set item
             let item = Redirect._collection[id];
 
-            // Remove event of el
-            item.e.removeEventListener("click", item.event);
+            // Remove the capturing listener before dropping its reference
+            item.e.removeEventListener("click", item.event, true);
 
             // Clear id attribute
             delete item.e.dataset[Strings.getDataAttributeName(Redirect.ID)];
@@ -268,8 +268,8 @@ export default class Redirect {
             // Push id into el
             el.setAttribute(Redirect.ID, id.toString());
 
-            // Set new event
-            let currentEvent = (event:MouseEvent) => {
+            // Resolve route arguments before starting the navigation
+            const currentEvent = async(event:MouseEvent):Promise<void> => {
 
                 // Prevent default
                 event.preventDefault();
@@ -303,27 +303,22 @@ export default class Redirect {
                         options["openInNewTab"] = true;
 
 
-                    // Get global attributes
-                    window.Crazyobject.state.globalStore?.iterate((value, key)=>{
+                    // Keep the destination independent of the iterator result
+                    const globalArguments:Record<string, unknown> = {};
 
-                        // Check arguments
-                        if(typeof options.arguments !== "object" || !options.arguments)
+                    // Read every argument without stopping localForage iteration early
+                    await window.Crazyobject.state.globalStore?.iterate((value, key) => {
 
-                            // Create object
-                            options.arguments = {};
+                        // Preserve the stored value
+                        globalArguments[key] = value;
 
-                        // Set as object
-                        options.arguments[key] = value;
+                    });
 
-                        // Return options
-                        return options;
+                    // Include all arguments even when storage is empty
+                    options.arguments = globalArguments;
 
-                    }).then((options) => {
-                            
-                        // Load page (redirection)
-                        new LoaderPage(options);
-
-                    })
+                    // Load the named page
+                    new LoaderPage(options);
 
                 }
                 

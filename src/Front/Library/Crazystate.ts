@@ -150,33 +150,45 @@ export default class Crazystate {
 
     /**
      * Set Item If Not
+     *
+     * @param key Stored preference name
+     * @param value Default when the key is absent
+     * @param store Destination store
+     * @returns {Promise<any>} Existing preference or the newly stored default
      */
-    public async setItemIfNot(key: string, value: string, store:LocalForage|null = this.globalStore): Promise<any> {
+    public async setItemIfNot(key:string, value:string, store:LocalForage|null = this.globalStore):Promise<any> {
 
-        // Try
-        try {
+        // Preserve the optional store's empty result
+        let result:unknown = undefined;
 
-            // Ensure store is ready
+        // Propagate browser storage errors to the caller
+        try{
+
+            // Wait for the selected storage driver
             await store?.ready();
-    
-            // Get current value
-            const currentValue = await store?.getItem(key);
-    
-            // If currentValue is not present, set the new value
-            if(!currentValue) 
 
-                // Return set value
-                return await store?.setItem(key, value);
-    
-            // If currentValue exists, return it
-            return currentValue;
-            
-        } catch (error) {
+            // Read the preference before seeding defaults
+            result = await store?.getItem(key);
 
+            // LocalForage returns null only for missing or null values
+            if(result === null)
+
+                // Preserve false, zero and empty strings
+                result = await store?.setItem(key, value);
+
+        }catch(error){
+
+            // Report the underlying storage failure
             console.error("Error in setItemIfNot:", error);
+
+            // Pass the same failure to the application
             throw error;
 
         }
+
+        // Return the resolved preference
+        return result;
+
     }
         
 }

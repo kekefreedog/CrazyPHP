@@ -156,14 +156,13 @@ export default abstract class Crazyelement extends HTMLElement {
      */
     public setHtmlContent = (content:string|CallableFunction):void => {
 
-        // Check content
-        if(!content)
+        // Keep callable templates until the browser connects the host
+        if(typeof content === "function"){
 
-            // Stop function
-            return;
+            // Save the renderer
+            this.innerHtmlCallableFunction = content;
 
-        // Check if CallableFunction
-        if(typeof content === "string")
+        }else if(content){
 
             // Check shadow
             if(this.shadowMode === null){
@@ -178,12 +177,7 @@ export default abstract class Crazyelement extends HTMLElement {
 
             }
 
-        else
-        // Else
-        if(typeof content === "function")
-
-            // Set CallableFunction
-            this.innerHtmlCallableFunction = content;
+        }
 
     }
 
@@ -280,8 +274,8 @@ export default abstract class Crazyelement extends HTMLElement {
                     value = JSON.stringify(value);
                     
 
-                // Set attributes
-                this.setAttribute(attribute, attributesCollection[attribute]);
+                // Write the serialized value to the host
+                this.setAttribute(attribute, value);
 
             }
 
