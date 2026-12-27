@@ -32,7 +32,7 @@
         "ozdemirburak/iris": "^3.1",
         "pelago/emogrifier": "^7.3 || ^8.1",
         "monolog/monolog": "^3.8",
-        "illuminate/collections": "^12.4",
+        "illuminate/collections": "^12.4 || ^13.0",
         "rybakit/msgpack": "^0.9.1",
         "ramsey/uuid": "^4.9",
         "psr/clock": "^1.0",
