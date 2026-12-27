@@ -12,12 +12,12 @@ namespace Tests\Library\Cache;
 
 /** Dependencies */
 use Phpfastcache\Core\Pool\ExtendedCacheItemPoolInterface;
-use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use Phpfastcache\Drivers\Redis\Config as RedisConfig;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use Phpfastcache\Config\ConfigurationOption;
 use Tests\Library\Cache\Fixtures\RemotePool;
 use Tests\Library\File\Fixtures\Commands;
-use Phpfastcache\Drivers\Redis\Config as RedisConfig;
-use Phpfastcache\Config\ConfigurationOption;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\File\Config;

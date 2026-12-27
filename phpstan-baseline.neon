@@ -645,12 +645,6 @@ parameters:
 			path: src/Model/App/Delete.php
 
 		-
-			message: '#^Method CrazyPHP\\Model\\Asset\:\:getPath\(\) should return resource\|false but returns string\.$#'
-			identifier: return.type
-			count: 1
-			path: src/Model/Asset.php
-
-		-
 			message: '#^Unsafe call to private method CrazyPHP\\Model\\Asset\:\:_parseAssetIterator\(\) through static\:\:\.$#'
 			identifier: staticClassAccess.privateMethod
 			count: 2

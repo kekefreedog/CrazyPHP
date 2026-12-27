@@ -356,8 +356,8 @@ class Asset{
      * 
      * Get File path
      * 
-     * @param string $name Name of the file to open
-     * @return resource|false
+     * @param string $name Name of the file to resolve
+     * @return string Resolved file path
      */
     public function getPath(string $name = "") {
 
