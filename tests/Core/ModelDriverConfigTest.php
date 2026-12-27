@@ -16,6 +16,10 @@ namespace Tests\Core;
  * Dependances
  */
 use CrazyPHP\Library\File\Config as FileConfig;
+use CrazyPHP\Driver\Model\Config as ConfigDriver;
+use PHPUnit\Framework\Attributes\TestWith;
+use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Model\Context;
 use CrazyPHP\Library\Array\Arrays;
 use CrazyPHP\Library\Cache\Cache;
 use PHPUnit\Framework\TestCase;
@@ -273,5 +277,259 @@ class ModelDriverConfigTest extends TestCase {
 
     /* Template handlebars */
     const TEST_TEMPLATE = "{{id}} is corresponding to {{name}}";
+
+    /**
+     * Test Invalid Configuration Driver
+     *
+     * @param string $name Configuration model
+     * @param string $root Data path
+     * @param bool $attributes Include field definitions
+     * @param string $message Error category
+     * @return void
+     */
+    #[TestWith([
+        "Invalid",
+        "",
+        false,
+        "isn't supported"
+    ])]
+    #[TestWith([
+        "Router",
+        "",
+        false,
+        "No attributes"
+    ])]
+    #[TestWith([
+        "Router",
+        "",
+        true,
+        "Root parameter"
+    ])]
+    #[TestWith([
+        "Router",
+        "Router.unavailable",
+        true,
+        "isn't valid"
+    ])]
+    public function testInvalidConfigurationDriver(string $name, string $root, bool $attributes, string $message):void {
+
+        # Expect a configuration error
+        $this->expectException(CrazyException::class);
+
+        # Preserve the specific validation message
+        $this->expectExceptionMessage($message);
+
+        # Attempt creation with an incomplete definition
+        new ConfigDriver(name: $name, root: $root, attributes: $attributes ? [
+            [
+                "name"    =>  "name",
+                "type"    =>  "VARCHAR"
+            ]
+        ] : []);
+
+    }
+
+    /**
+     * Test Invalid Limit
+     *
+     * @return void
+     */
+    public function testInvalidLimit():void {
+
+        # Use the registered model
+        $model = $this->prepareModelRouter();
+
+        # Reject a string in the integer limit option
+        $this->expectException(CrazyException::class);
+
+        # Explain the required type
+        $this->expectExceptionMessage("integer");
+
+        # Read through the controller-facing API
+        $model->readWithFilters(options: [
+            "limit"    =>  "many"
+        ]);
+
+    }
+
+    /**
+     * Test Unsupported Record Lookup
+     *
+     * @return void
+     */
+    public function testUnsupportedRecordLookup():void {
+
+        # Require a controlled exception
+        $this->expectException(CrazyException::class);
+
+        # Explain that this driver does not support ID lookups
+        $this->expectExceptionMessage("Get Id");
+
+        # Request an individual record
+        $this->prepareModelRouter()->readById(1);
+
+    }
+
+    /**
+     * Test Missing Entity
+     *
+     * @param string|null $entity Requested entity
+     * @param string $message Error category
+     * @return void
+     */
+    #[TestWith([
+        null,
+        "Entity is missing"
+    ])]
+    #[TestWith([
+        "Unknown",
+        "isn't supported"
+    ])]
+    public function testMissingEntity(?string $entity, string $message):void {
+
+        # Preserve surrounding routing data
+        $previous = $GLOBALS[Context::PREFIX] ?? [];
+
+        # Isolate the simulated request
+        try{
+
+            # Set the route parameters
+            Context::set([
+                "entity"    =>  $entity
+            ], "routes.current.parameters");
+
+            # Reject the invalid route
+            $this->expectException(CrazyException::class);
+
+            # Preserve the diagnostic
+            $this->expectExceptionMessage($message);
+
+            # Resolve the current entity
+            Model::checkEntityInContext();
+
+        }finally{
+
+            # Restore routing data
+            $GLOBALS[Context::PREFIX] = $previous;
+
+        }
+
+    }
+
+    /**
+     * Test Router Model Filter
+     *
+     * @return void
+     */
+    public function testRouterModelFilter():void {
+
+        # Resolve the application router
+        $model = $this->prepareModelRouter();
+
+        # Exercise the common table initialization contract
+        $model->createTable();
+
+        # Select a single configured route
+        $result = $model->readWithFilters([
+            "name"    =>  "Home"
+        ]);
+
+        # Exclude the other configured routes
+        $this->assertSame([
+            "Home"
+        ], array_column($result, "name"));
+
+    }
+
+    /**
+     * Test Read Only Configuration
+     *
+     * @return void
+     */
+    public function testReadOnlyConfiguration():void {
+
+        # Load the router directly through its configuration driver
+        $driver = new ConfigDriver(
+            name: "Router",
+            root: "Router.app",
+            attributes: [
+                [
+                    "name"    =>  "name",
+                    "type"    =>  "VARCHAR"
+                ]
+            ]
+        );
+
+        # Capture the original rows
+        $before = $driver->run();
+
+        # Exercise the read-only compatibility operations
+        $after = $driver
+            ->createCollection()
+            ->parseSql("SELECT name FROM Router")
+            ->ingestData([
+                "name"    =>  "Unregistered"
+            ])
+            ->pushToTrash()
+            ->run()
+        ;
+
+        # Preserve existing router data
+        $this->assertSame($before, $after);
+
+        # Keep page state rows unchanged
+        $this->assertSame($before, $driver->_pageStateProcess($after));
+
+    }
+
+    /**
+     * Test Current Router Origin
+     *
+     * @return void
+     */
+    public function testCurrentRouterOrigin():void {
+
+        # Save request metadata
+        $server = $_SERVER;
+
+        # Preserve the surrounding context
+        $previous = $GLOBALS[Context::PREFIX] ?? null;
+
+        # Install a local request
+        try{
+
+            # Resolve the current route name
+            Context::set("Index", "routes.current.name");
+
+            # Simulate the origin behind a proxy
+            $_SERVER["HTTP_HOST"] = "app.example.test";
+
+            # Select the internal protocol
+            $_SERVER["REQUEST_SCHEME"] = "http";
+
+            # Select the public protocol
+            $_SERVER["HTTP_X_FORWARDED_PROTO"] = "https";
+
+            # Use the public origin for generated route links
+            $this->assertSame("https://app.example.test/", ConfigDriver::getRouterPath());
+
+        }finally{
+
+            # Restore request metadata
+            $_SERVER = $server;
+
+            # Restore the previous route
+            if($previous === null)
+
+                # Remove the temporary context
+                unset($GLOBALS[Context::PREFIX]);
+            else
+
+                # Reinstate the surrounding request
+                $GLOBALS[Context::PREFIX] = $previous;
+
+        }
+
+    }
 
 }

@@ -241,22 +241,16 @@ class Asset{
             # Set cursor
             $cursor = $collection;
 
-            # Get value
-            $i=0;while(isset($explodedInput[$i])){
+            # Visit each path segment once, including the optional namespace
+            foreach($explodedInput as $segment){
 
-                # Check of Assets
-                if($explodedInput[$i] == "Asset")
+                # The collection already starts at the Asset root
+                if($segment !== "Asset" && isset($cursor[$segment]))
 
-                    # Continue iteration
-                    continue;
+                    # Traverse the requested entry
+                    $cursor = $cursor[$segment];
 
-                else
-                # Check if isset
-                if(isset($cursor[$explodedInput[$i]]))
-
-                    $cursor = $cursor[$explodedInput[$i]];
-
-            $i++;}
+            }
 
             # Check last cursor is collection
             if(isset($cursor["path"]))

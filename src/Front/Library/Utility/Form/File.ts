@@ -240,10 +240,11 @@ export default class FileType extends FormType implements FormInputType {
             // Check pond el
             if(pondEl instanceof HTMLDivElement){
 
-                let key:string = itemEl.name as string;
+                // Find the FilePond widget
+                const pondInstance = FilePond?.find(pondEl);
 
-                // Get pond instance
-                let pondInstance = FilePond?.find(pondEl);
+                // FilePond removes the browser input name while it holds files
+                const key = itemEl.name || pondInstance?.name || "";
 
                 // Get files
                 let files = pondInstance?.getFiles() ?? [];
@@ -303,22 +304,26 @@ export default class FileType extends FormType implements FormInputType {
             // Check pond el
             if(pondEl instanceof HTMLDivElement){
 
-                let key:string = itemEl.name as string;
+                // Find the FilePond widget
+                const pondInstance = FilePond?.find(pondEl);
 
-                // Get pond instance
-                let pondInstance = FilePond?.find(pondEl);
+                // FilePond removes the browser input name while it holds files
+                const key = itemEl.name || pondInstance?.name || "";
 
-                // Get files
-                let files = pondInstance?.getFiles() ?? [];
+                // FilePond wraps each selected file in an item
+                for(const item of pondInstance?.getFiles() ?? []){
 
-                // Check files
-                if(files.length) for(let currentFile of files) if(currentFile instanceof File){
+                    // Ignore pending items without a browser file
+                    if(!(item.file instanceof File))
 
-                    // Check result
-                    if(result === null) result = [];
+                        // Continue with the next selection
+                        continue;
 
-                    // Push in result
-                    result.push([key, currentFile]);
+                    // Keep the empty selection represented by null
+                    result ??= [];
+
+                    // Preserve the order and identity of the selected files
+                    result.push([key, item.file]);
 
                 }
 

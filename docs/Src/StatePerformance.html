@@ -145,8 +145,34 @@ const valueOfRow = (row, metric) => row?.[metric] ?? null;
 // Render a paired comparison
 function table(id, pairs, left, right, metric){
 
-    // Begin with the comparison labels
-    let html = '<thead><tr><th>Operation</th><th class="old">'+left+'</th><th class="new">'+right+'</th><th class="bar">Relative cost</th><th>Ratio</th></tr></thead><tbody>';
+    // Clear the previous comparison
+    const target = element(id);
+
+    // Remove previous rows before changing filters
+    target.replaceChildren();
+
+    // Create the heading row
+    const header = target.createTHead().insertRow();
+
+    // Keep comparison labels as plain text
+    for(const [title, css] of [["Operation",""], [left,"old"], [right,"new"], ["Relative cost","bar"], ["Ratio",""]]){
+
+        // Create a column heading
+        const heading = document.createElement("th");
+
+        // Apply the column style
+        heading.className = css;
+
+        // Display the literal label
+        heading.textContent = title;
+
+        // Attach the heading
+        header.append(heading);
+
+    }
+
+    // Prepare the comparison rows
+    const body = target.createTBody();
 
     // Draw paired bars for each operation
     for(const [label, before, after] of pairs){
@@ -160,19 +186,58 @@ function table(id, pairs, left, right, metric){
         // Set the per-row scale
         const max = Math.max(a, b, 0);
 
-        // Avoid relative bars for negative deltas and missing values
-        const bar = (value, css) => value > 0 ? '<i class="'+css+'" style="width:'+100*value/max+'%"></i>' : '';
-
         // Calculate only meaningful ratios
         const ratio = a > 0 && b > 0 && metric !== "delta" ? format(a/b)+"×" : "—";
 
-        // Append the comparison
-        html += '<tr><td>'+label+'</td><td class="old">'+format(a)+'</td><td class="new">'+format(b)+'</td><td class="bar">'+bar(a,"old")+bar(b,"new")+'</td><td>'+ratio+'</td></tr>';
+        // Create one row per operation
+        const row = body.insertRow();
+
+        // Write the operation and metric values as text
+        for(const [text, css] of [[label,""], [format(a),"old"], [format(b),"new"]]){
+
+            // Append the measurement cell
+            const cell = row.insertCell();
+
+            // Apply the column style
+            cell.className = css;
+
+            // Preserve literal text
+            cell.textContent = text;
+
+        }
+
+        // Reserve a cell for the relative costs
+        const bars = row.insertCell();
+
+        // Retain the report layout
+        bars.className = "bar";
+
+        // Draw both bars on the same scale
+        for(const [value, css] of [[a,"old"], [b,"new"]]){
+
+            // Skip missing or nonpositive values
+            if(value > 0){
+
+                // Create the bar
+                const bar = document.createElement("i");
+
+                // Apply the series style
+                bar.className = css;
+
+                // Set the relative width
+                bar.style.width = 100 * value / max + "%";
+
+                // Attach the bar
+                bars.append(bar);
+
+            }
+
+        }
+
+        // Display the ratio
+        row.insertCell().textContent = ratio;
 
     }
-
-    // Replace the previous table
-    element(id).innerHTML = html + "</tbody>";
 
 }
 
@@ -242,8 +307,22 @@ const skipped = data.rows.filter(row => row.skip);
 // Count skipped cases
 element("skipTitle").textContent = skipped.length + " skipped measurements across both builds";
 
-// List skipped cases and reasons
-element("skips").innerHTML = skipped.map(row => "<li>"+[data[row.build],format(row.size),row.operation,row.subscribers == null ? "" : row.subscribers+(row.subscribers === 1 ? " listener" : " listeners"),row.skip].filter(Boolean).join(" · ")+"</li>").join("");
+// List skipped cases and reasons as plain text
+for(const row of skipped){
+
+    // Prepare a list item
+    const item = document.createElement("li");
+
+    // Describe the listener count
+    const listeners = row.subscribers == null ? "" : row.subscribers + (row.subscribers === 1 ? " listener" : " listeners");
+
+    // Preserve literal build labels and skip reasons
+    item.textContent = [data[row.build], format(row.size), row.operation, listeners, row.skip].filter(Boolean).join(" · ");
+
+    // Append the measurement
+    element("skips").append(item);
+
+}
 
 // Download all summary measurements
 element("save").onclick = () => {

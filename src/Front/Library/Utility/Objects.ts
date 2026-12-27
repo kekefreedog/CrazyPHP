@@ -251,42 +251,89 @@ export default class Objects {
      * @param inputs - All objects to merge
      * @returns The merged object
      */
-    public static deepMerge = (createIfNotExists: boolean, ...inputs: any[]): any => {
-        const merge = (target: any, source: any): any => {
-            if (source === null || source === undefined) {
-                return target;
-            }
+    public static deepMerge = (createIfNotExists:boolean, ...inputs:any[]):any => {
 
-            if (Array.isArray(source)) {
-                if (!Array.isArray(target)) {
-                    target = [];
-                }
-                source.forEach((item, index) => {
-                    target[index] = merge(target[index], item);
-                });
-            } else if (typeof source === 'object') {
-                if (typeof target !== 'object' || Array.isArray(target)) {
-                    target = {};
-                }
-                for (const key of Object.keys(source)) {
-                    if (target[key] === undefined && !createIfNotExists) {
-                        target[key] = source[key];
-                    } else {
-                        target[key] = merge(target[key], source[key]);
-                    }
-                }
-            } else {
-                // Primitive types (string, number, boolean, etc.)
-                if (createIfNotExists || target !== undefined) {
-                    target = source;
-                }
-            }
+        // Preserve the existing rule for missing primitive values
+        const result = inputs.reduce((target, source) => Objects._merge(
+            target, source, createIfNotExists,
+            (previous, next) => createIfNotExists || previous !== undefined ? next : previous
+        ), {});
 
-            return target;
-        };
+        // Return result
+        return result;
 
-        return inputs.reduce((acc, obj) => merge(acc, obj), {});
     };
+
+    /**
+     * Merge Owned Fields
+     *
+     * @param target Current destination
+     * @param source Incoming value
+     * @param createIfNotExists Recursively initialize new fields
+     * @param combine Resolve primitive values
+     * @returns {any}
+     */
+    private static _merge(
+        target:any, source:any, createIfNotExists:boolean, combine:(previous:any, next:any) => any
+    ):any {
+
+        // Keep the destination for absent sources
+        let result = target;
+
+        // Merge array elements by index
+        if(Array.isArray(source)){
+
+            // Preserve an existing array
+            result = Array.isArray(target) ? target : [];
+
+            // Visit populated indices
+            source.forEach((item, index) => {
+
+                // Skip inherited array entries
+                if(Object.hasOwn(source, index)){
+
+                    // Resolve only the destination's own element
+                    const previous = Object.getOwnPropertyDescriptor(result, index)?.value;
+
+                    // Store the merged element
+                    Objects._setOwnValue(result, index, Objects._merge(previous, item, createIfNotExists, combine));
+
+                }
+
+            });
+
+        }else if(source !== null && typeof source === "object"){
+
+            // Preserve an existing object
+            result = target !== null && typeof target === "object" && !Array.isArray(target) ? target : {};
+
+            // Visit the source's enumerable fields
+            for(const key of Object.keys(source)){
+
+                // Avoid inherited values and destination getters
+                const previous = Object.getOwnPropertyDescriptor(result, key)?.value;
+
+                // Preserve direct insertion when recursive initialization is disabled
+                const next = previous === undefined && !createIfNotExists
+                    ? source[key]
+                    : Objects._merge(previous, source[key], createIfNotExists, combine);
+
+                // Store the result as an own field
+                Objects._setOwnValue(result, key, next);
+
+            }
+
+        }else if(source !== null && source !== undefined){
+
+            // Apply the caller's primitive merge rule
+            result = combine(target, source);
+
+        }
+
+        // Return result
+        return result;
+
+    }
 
     /**
      * Deep merge with separator
@@ -298,47 +345,20 @@ export default class Objects {
      * @param inputs - All objects to merge
      * @returns The merged object
      */
-    public static deepMergeWithSeparator = (createIfNotExists: boolean, separator: string, ...inputs: any[]): any => {
-        const merge = (target: any, source: any): any => {
-            if (source === null || source === undefined) {
-                return target;
-            }
+    public static deepMergeWithSeparator = (createIfNotExists:boolean, separator:string, ...inputs:any[]):any => {
 
-            if (Array.isArray(source)) {
-                if (!Array.isArray(target)) {
-                    target = [];
-                }
-                source.forEach((item, index) => {
-                    target[index] = merge(target[index], item);
-                });
-            } else if (typeof source === 'object') {
-                if (typeof target !== 'object' || Array.isArray(target)) {
-                    target = {};
-                }
-                for (const key of Object.keys(source)) {
-                    if (createIfNotExists || target[key] !== undefined) {
-                        target[key] = merge(target[key], source[key]);
-                    } else {
-                        target[key] = source[key];
-                    }
-                }
-            } else if (typeof source === 'string') {
-                if (typeof target === 'string') {
-                    target += separator + source;
-                } else {
-                    target = source;
-                }
-            } else {
-                // For other primitive types, just assign the source value
-                target = source;
-            }
+        // Join only pairs of string values
+        const result = inputs.reduce((target, source) => Objects._merge(
+            target, source, createIfNotExists,
+            (previous, next) => typeof previous === "string" && typeof next === "string"
+                ? previous + separator + next
+                : next
+        ), {});
 
-            return target;
-        };
+        // Return result
+        return result;
 
-        return inputs.reduce((acc, obj) => merge(acc, obj), {});
     };
-
 
     /**
      * Sort By Key 
@@ -394,26 +414,67 @@ export default class Objects {
                 : [path]
             ;
 
-        // Reduce
-        path.reduce((current, key, index) => {
-            // If this is the last key
-            if(index === path.length - 1)
+        // Start at the supplied root
+        let current = obj;
 
-                // set the value
-                current[key] = value;
+        // Follow only data properties owned by the current object
+        for(const [index, key] of path.entries()){
 
-            else
-            
-            // If the key doesn't exist or isn't an object
-            if(!current[key] || typeof current[key] !== 'object')
+            // Write the final value
+            if(index === path.length - 1){
 
-                // Initialize it as an object
-                current[key] = {};
-            
-            // Return
-            return current[key];
+                // Store literal names without invoking inherited setters
+                Objects._setOwnValue(current, key, value);
 
-        }, obj);
+            }else{
+
+                // Inspect the branch without calling getters
+                let child = Object.getOwnPropertyDescriptor(current, key)?.value;
+
+                // Replace missing or scalar branches
+                if(child === null || typeof child !== "object"){
+
+                    // Allocate a branch for this object only
+                    child = {};
+
+                    // Bypass inherited setters
+                    Objects._setOwnValue(current, key, child);
+
+                }
+
+                // Continue through the local branch
+                current = child;
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Write An Own Data Property
+     *
+     * @param target Destination object or array
+     * @param key Field name or array index
+     * @param value New field value
+     * @returns {void}
+     */
+    private static _setOwnValue(target:object, key:string|number, value:unknown):void {
+
+        // Preserve existing data flags, including array length
+        const field = Object.getOwnPropertyDescriptor(target, key);
+
+        // Respect read-only data properties
+        if(field?.writable === false)
+
+            // Reject the write as a strict assignment would
+            throw new TypeError("Cannot write a read-only property");
+
+        // Define data directly without invoking setters
+        Object.defineProperty(target, key, field?.writable
+            ? {value}
+            : {value, writable:true, enumerable:true, configurable:true}
+        );
 
     }
 

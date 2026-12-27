@@ -186,4 +186,153 @@ class FormSelectChoicesTest extends TestCase {
 
     }
 
+    /**
+     * Test Date Bounds
+     *
+     * @return void
+     */
+    public function testDateBounds():void {
+
+        # Prepare a field with valid dates in reverse order
+        $first = [
+            "value"    =>  "2024-02-29"
+        ];
+
+        # Prepare a later bound
+        $last = [
+            "value"    =>  "2025-03-01"
+        ];
+
+        # Collect fields with two, one or invalid bounds
+        $form = new Form();
+
+        # Normalize the selections through the public builder
+        foreach([
+            [$last, $first],
+            [$first],
+            [1    =>  $last],
+            [$first, ["value"    =>  "2025-02-29"]],
+            [["value"    =>  []], $last]
+        ] as $selection){
+
+            # Retain the supplied position of each date
+            $form->pushItem([
+                "type"      =>  "date",
+                "select"    =>  $selection
+            ]);
+
+        }
+
+        # Inspect the result used by the template
+        $items = $form->render()["items"];
+
+        # Sort the complete range
+        $this->assertSame([$first, $last], $items[0]["select"]);
+
+        # Preserve a lower bound
+        $this->assertSame([$first], $items[1]["select"]);
+
+        # Preserve an upper bound
+        $this->assertSame([1    =>  $last], $items[2]["select"]);
+
+        # Reject malformed and impossible dates without aborting the form
+        foreach(array_slice($items, 3) as $item){
+
+            # Omit invalid choices
+            $this->assertSame([], $item["select"]);
+
+            # Report the error on the affected field
+            $this->assertStringContainsString("Invalid date range", $item["error"][0]["message"]);
+
+        }
+
+    }
+
+    /**
+     * Test Form Metadata And Bounds
+     *
+     * @return void
+     */
+    public function testFormMetadataAndBounds():void {
+
+        # Set the page-facing form options
+        $form = (new Form())
+            ->setTitle("Reports")
+            ->setEntity("report")
+            ->setPost("/save")
+            ->setOnReady("last/1")
+            ->setDescription("Edit a report")
+        ;
+
+        # Apply the same reversed limits to both numeric controls
+        foreach([
+            "range",
+            "number"
+        ] as $type){
+
+            # Include a third limit that should be ignored
+            $form->pushItem([
+                "type"       =>  $type,
+                "select"     =>  [
+                    ["value"    =>  "20"],
+                    ["value"    =>  "-1"],
+                    ["value"    =>  500]
+                ],
+                "default"    =>  "0"
+            ]);
+
+        }
+
+        # Supply invalid number and password defaults
+        $form->pushItems([
+            [
+                "type"       =>  "number",
+                "default"    =>  "invalid"
+            ],
+            [
+                "type"       =>  "password",
+                "default"    =>  "placeholder"
+            ]
+        ]);
+
+        # Render the full configuration
+        $data = $form->render(false);
+
+        # Keep the application metadata
+        $this->assertSame("Reports", $data["title"]);
+
+        # Preserve the entity name
+        $this->assertSame("report", $data["entity"]);
+
+        # Preserve the requested submission endpoint
+        $this->assertSame("/save", $data["post"]);
+
+        # Preserve the loading action
+        $this->assertSame("last/1", $data["onready"]);
+
+        # Keep the visible description
+        $this->assertSame("Edit a report", $data["description"]);
+
+        # Check both boundary conversions
+        foreach(array_slice($data["items"], 0, 2) as $field){
+
+            # Keep ordered integer values
+            $this->assertSame([-1, 20], array_column($field["select"], "value"));
+
+        }
+
+        # Preserve zero as an integer
+        $this->assertSame(0, $data["items"][1]["default"]);
+
+        # Keep invalid values out of the default
+        $this->assertNull($data["items"][2]["default"]);
+
+        # Attach the validation error
+        $this->assertCount(1, $data["items"][2]["error"]);
+
+        # Mask the password default
+        $this->assertSame("Password", $data["items"][3]["default"]);
+
+    }
+
 }

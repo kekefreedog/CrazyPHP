@@ -472,4 +472,152 @@ class HandlebarsTest extends TestCase {
 
     }
 
+    /**
+     * Template Keys
+     *
+     * Generate stable keys from single and multiple template paths.
+     *
+     * @return void
+     */
+    public function testTemplateKeys():void {
+
+        # Resolve a single file
+        $this->assertSame("entry.hbs", Handlebars::getKey("app/entry.hbs"));
+
+        # Combine named templates
+        $this->assertSame("app.entry.hbs.menu.hbs", Handlebars::getKey([
+            "app/entry.hbs",
+            "",
+            "pages/menu.hbs"
+        ], "app/"));
+
+        # Handle an empty list
+        $this->assertSame("", Handlebars::getKey([]));
+
+        # Keep the namespace out of an empty key
+        $this->assertSame("", Handlebars::getKey([], "app/"));
+
+        # Preserve the literal numeric filename
+        $this->assertSame("0", Handlebars::getKey("0"));
+
+    }
+
+    /**
+     * Template Prerequisites
+     *
+     * Expose registered partials and require a template before rendering.
+     *
+     * @return void
+     */
+    public function testTemplatePrerequisites():void {
+
+        # Select the extension by name
+        $partials = Handlebars::loadAppPartials(self::PARTIAL_DIR, "hbs");
+
+        # Require a known form partial
+        $this->assertArrayHasKey("form", $partials);
+
+        # Register the partials explicitly
+        $template = new Handlebars([
+            "partials"    =>  $partials
+        ]);
+
+        # Keep registered content
+        $this->assertSame($partials, $template->getPartials());
+
+        # Reject an unloaded template
+        $this->expectExceptionMessage("load template");
+
+        # Attempt rendering
+        $template->render();
+
+    }
+
+    /**
+     * Incomplete Block
+     *
+     * Report an unclosed block when the compiler returns false.
+     *
+     * @return void
+     */
+    public function testIncompleteBlock():void {
+
+        # Require the framework diagnostic
+        $this->expectExceptionMessage("error is present in your hbs file");
+
+        # Compile an incomplete conditional
+        Handlebars::compile("{{#if visible}}", [
+            "flags"    =>  0
+        ]);
+
+    }
+
+    /**
+     * Test Helper Preset Fallback
+     *
+     * Combine framework and application helpers when using the default preset.
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testHelperPresetFallback():void {
+
+        # Register an application helper collection
+        $this->assertTrue(class_alias(self::class, Handlebars::APP_HELPERS));
+
+        # Use the default preset through an empty override
+        $templates = new Handlebars([
+            "template"    =>  []
+        ]);
+
+        # Check the legacy flag interface
+        $this->assertNull($templates->getFlags());
+
+        # Check empty template validation
+        $this->assertFalse(Handlebars::isValid(""));
+
+        # Prepare a temporary template
+        $path = tempnam(sys_get_temp_dir(), "crazy-template-");
+
+        # Compile using both helper collections
+        try{
+
+            # Write a template invoking both helpers
+            file_put_contents($path, "{{fixture name}} {{uppercase name}}");
+
+            # Load the template
+            $templates->load($path);
+
+            # Verify both calls
+            $this->assertSame("5 ALPHA", $templates->render([
+                "name"    =>  "alpha"
+            ]));
+
+        }finally{
+
+            # Remove the temporary template
+            unlink($path);
+
+        }
+
+    }
+
+    /**
+     * List Application Helpers
+     *
+     * @return array Template name mapped to the fixture callback
+     */
+    public static function listArray():array {
+
+        # Provide a deterministic local helper
+        $result = [
+            "fixture"    =>  Helpers::class."::length"
+        ];
+
+        # Return result
+        return $result;
+
+    }
+
 }

@@ -13,10 +13,15 @@ namespace Tests\Library\Cli;
 /**
  * Dependencies
  */
+use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
 use CrazyPHP\Exception\CrazyException;
+use CrazyPHP\Library\Cli\Command;
 use CrazyPHP\Library\Cli\Runtime;
+use PHPUnit\Runner\CodeCoverage;
+use splitbrain\phpcli\Options;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
+use CrazyPHP\Cli\Core;
 use CrazyPHP\Model\Env;
 
 /**
@@ -65,6 +70,101 @@ class RuntimeTest extends TestCase {
 
         # Reset application environment state
         Env::reset();
+
+    }
+
+    /**
+     * Test Command Registration
+     *
+     * Parse a custom option and an argument registered for a single command.
+     *
+     * @return void
+     */
+    public function testCommandRegistration():void {
+
+        # Supply application metadata for the CLI help screen
+        file_put_contents($this->_root."/composer.json", '{"description":"Example application"}');
+
+        # Register a command with a scalar command name on its required argument
+        file_put_contents($this->_root."/commands.yml", <<<'YAML'
+CliRegister:
+  Example:
+    - { type: option, long: preview, short: p, help: Preview changes }
+    - { type: command, long: show, help: Show a report }
+    - { type: argument, command: show, long: report, help: Report name }
+YAML
+        );
+
+        # Preserve PHPUnit's arguments
+        $arguments = $GLOBALS["argv"];
+
+        # Preserve the script name used by the runner
+        $script = $_SERVER["SCRIPT_NAME"];
+
+        # Limit the temporary command line to this test
+        try{
+
+            # Select the registered script
+            $_SERVER["SCRIPT_NAME"] = "Example.php";
+
+            # Invoke the command with its short option
+            $GLOBALS["argv"] = [
+                "Example.php",
+                "-p",
+                "show",
+                "Quarterly"
+            ];
+
+            # Exercise the actual parser without running the command
+            $options = new Options();
+
+            # Register this application's local commands
+            (new ExampleCli(false))->setup($options);
+
+            # Resolve the selected command and its arguments
+            $options->parseOptions();
+
+            # Verify the option alias
+            self::assertTrue($options->getOpt("preview"));
+
+            # Select the expected command
+            self::assertSame("show", $options->getCmd());
+
+            # Retain the single registered argument
+            self::assertSame([
+                "Quarterly"
+            ], $options->getArgs());
+
+        }finally{
+
+            # Restore the original arguments
+            $GLOBALS["argv"] = $arguments;
+
+            # Restore the active script
+            $_SERVER["SCRIPT_NAME"] = $script;
+
+        }
+
+    }
+
+    /**
+     * Test Invalid Router Document
+     *
+     * @return void
+     */
+    public function testInvalidRouterDocument():void {
+
+        # Provide a readable document that contains no route table
+        file_put_contents($this->_root."/routes.txt", "unstructured content");
+
+        # Expose the reason the CLI cannot dispatch a command
+        self::expectException(CrazyException::class);
+
+        # Name the failing configuration
+        self::expectExceptionMessage("routes.txt");
+
+        # Read through the public router API
+        ExampleCli::getRouters();
 
     }
 
@@ -328,7 +428,188 @@ class RuntimeTest extends TestCase {
 
     }
 
+    /**
+     * Test Command Results
+     *
+     * Check lookup, output lines and a failing exit status without invoking Docker.
+     *
+     * @return void
+     */
+    public function testCommandResults():void {
 
+        # Reject an empty lookup
+        $this->assertFalse(Command::exists());
+
+        # Skip an empty command
+        $this->assertNull(Command::exec());
+
+        # Locate the PHP executable
+        $this->assertTrue(Command::exists("php"));
+
+        # Run a deterministic child process
+        $result = Command::exec(escapeshellarg(PHP_BINARY), "-r ".escapeshellarg('echo "first\nsecond\n"; exit(7);'));
+
+        # Keep both output lines
+        $this->assertSame([
+            "first",
+            "second"
+        ], $result["output"]);
+
+        # Keep the exit status
+        $this->assertSame(7, $result["result_code"]);
+
+    }
+
+    /**
+     * Test Live Command Output
+     *
+     * Run outside PHPUnit's output buffers because live mode flushes all buffers.
+     *
+     * @return void
+     */
+    public function testLiveCommandOutput():void {
+
+        # Generate more data than a single read can hold
+        $expected = str_repeat("0123456789", 1000).PHP_EOL;
+
+        # Run the actual live command and keep its collected output separate
+        $script = <<<'PHP'
+# Load the application dependencies
+require $argv[1];
+
+# Collect coverage only when enabled by the parent test
+require $argv[2];
+
+# Run a local PHP command with deterministic output
+$response = CrazyPHP\Library\Cli\Command::exec(
+    escapeshellarg(PHP_BINARY),
+    "-r ".escapeshellarg('echo str_repeat("0123456789", 1000), PHP_EOL;'),
+    true
+);
+
+# Retain the chunks returned to the caller
+file_put_contents("collected", implode("", $response["output"]));
+PHP;
+
+        # Limit the child process to the current PHP configuration
+        $environment = [];
+
+        # Reuse the CLI coverage collector when PCOV is active
+        $runner = CodeCoverage::instance();
+
+        # Collect the live command in the same report as other CLI tests
+        if($runner->isActive() && $runner->codeCoverage()->driverIsPcov()){
+
+            # Keep coverage inside the disposable project
+            $environment["CRAZY_CLI_REPORT"] = $this->_root."/live.json";
+
+            # Preserve optional PCOV configuration
+            if(getenv("PHP_INI_SCAN_DIR") !== false)
+
+                # Pass custom configuration to the child
+                $environment["PHP_INI_SCAN_DIR"] = getenv("PHP_INI_SCAN_DIR");
+
+        }
+
+        # Send stdout and diagnostics to separate files so neither stream can block
+        $process = proc_open([
+            PHP_BINARY,
+            "-d",
+            "pcov.directory=".dirname(__DIR__, 3)."/src",
+            "-r",
+            $script,
+            dirname(__DIR__, 3)."/vendor/autoload.php",
+            __DIR__."/collect.php"
+        ], [
+            1    =>  [
+                "file",
+                $this->_root."/displayed",
+                "w"
+            ],
+            2    =>  [
+                "file",
+                $this->_root."/errors",
+                "w"
+            ]
+        ], $pipes, $this->_root, $environment);
+
+        # Wait for the child to finish writing all three files
+        $status = proc_close($process);
+
+        # Report any command failure with its diagnostics
+        self::assertSame(0, $status, file_get_contents($this->_root."/errors"));
+
+        # Preserve every byte displayed to the terminal
+        self::assertStringEqualsFile($this->_root."/displayed", $expected);
+
+        # Return the same output to callers
+        self::assertStringEqualsFile($this->_root."/collected", $expected);
+
+        # Attach subprocess coverage to the active test
+        if(isset($environment["CRAZY_CLI_REPORT"])){
+
+            # Read the completed report
+            $lines = json_decode(file_get_contents($environment["CRAZY_CLI_REPORT"]), true, flags: JSON_THROW_ON_ERROR);
+
+            # Reuse PHPUnit's source filtering
+            $runner->codeCoverage()->append(RawCodeCoverageData::fromXdebugWithoutPathCoverage($lines));
+
+        }
+
+    }
+
+    /**
+     * Test Local Tool Validation
+     *
+     * Reject missing commands and unsupported project tools before execution.
+     *
+     * @return void
+     */
+    public function testLocalToolValidation():void {
+
+        # Check the versioned CLI image
+        $this->assertSame("crazyphp-cli:php8.5-node22", Runtime::image("8.5"));
+
+        # Require a known project tool
+        $this->expectExceptionMessage("Unsupported project tool");
+
+        # Request an unavailable tool
+        (new Runtime())->command("unlisted");
+
+    }
+
+    /**
+     * Test Occupied Port
+     *
+     * Distinguish an occupied local TCP port from a free one.
+     *
+     * @return void
+     */
+    public function testOccupiedPort():void {
+
+        # Reserve an ephemeral port
+        $listener = stream_socket_server("tcp://127.0.0.1:0");
+
+        # Check listener allocation
+        $this->assertIsResource($listener);
+
+        # Probe the bound socket
+        try{
+
+            # Get the assigned port
+            $port = (int) explode(":", stream_socket_get_name($listener, false))[1];
+
+            # Verify the live listener is detected
+            $this->assertFalse((new Runtime())->isPortAvailable($port));
+
+        }finally{
+
+            # Release the listener
+            fclose($listener);
+
+        }
+
+    }
 
 }
 
@@ -376,6 +657,34 @@ class ProbedRuntime extends Runtime {
 
         # Return the selected probe result
         return $this->status;
+
+    }
+
+}
+
+/**
+ * Example CLI
+ *
+ * Expose registration with configuration from the isolated application.
+ */
+final class ExampleCli extends Core {
+
+    /** @var string Local command registration */
+    public const CLI_REGISTERED_PATH = "@app_root/commands.yml";
+
+    /** @var string Local router document */
+    public const ROUTERS_PATH = "@app_root/routes.txt";
+
+    /**
+     * Register Options
+     *
+     * @param Options $options Command parser
+     * @return void
+     */
+    public function setup(Options $options):void {
+
+        # Use the framework's command registration
+        parent::setup($options);
 
     }
 

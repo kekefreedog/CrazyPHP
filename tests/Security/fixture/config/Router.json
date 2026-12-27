@@ -1,0 +1,21 @@
+{
+    "Router": {
+        "parameters": {
+            "api": {
+                "format": {
+                    "production": "json"
+                }
+            }
+        },
+        "app": [
+            {
+                "name": "Home",
+                "path": "/"
+            },
+            {
+                "name": "Help",
+                "path": "/help"
+            }
+        ]
+    }
+}

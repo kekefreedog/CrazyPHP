@@ -385,16 +385,16 @@ export default class Crazyobject {
      ******************************************************
      */
 
+    /**
+     * Get Registered Page
+     *
+     * @param name Page class name
+     * @returns The registered page, or null before registration
+     */
     public getRegisteredPage = (name:string):RegisterPageRegistered|null => {
 
-        // Set result
-        let result:RegisterPageRegistered|null = null;
-
-        // Check function
-        /* if("getRegistered" in this._registerPage && typeof this._registerPage.getRegistered === "function")
-
-            // Call register in window
-            result = this._registerPage.getRegistered(name); */
+        // The registry becomes available during asynchronous startup
+        const result = this.registerPage?.getRegistered(name) ?? null;
 
         // Return result
         return result;

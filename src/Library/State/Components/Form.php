@@ -381,14 +381,20 @@ class Form {
         # Set result
         $result = $input;
 
-        # Check is method exists for current item
-        if(($currentItem["type"] ?? false) && method_exists($this, "_processItemsType".ucfirst($currentItem["type"]))){
+        # Resolve the processor for the declared field type
+        $type = $currentItem["type"] ?? null;
 
-            # Process value
-            $v = $this->{"_pushItemsType".ucfirst($currentItem["type"])}($input, $currentItem);
+        # Preserve untyped values
+        if(is_string($type) && $type !== ""){
 
-            # Set result
-            $result = $v;
+            # Build the application hook name
+            $method = "_processItemsType".ucfirst($type);
+
+            # Dispatch to the same processor that was found
+            if(method_exists($this, $method))
+
+                # Pass both the submitted value and its field configuration
+                $result = $this->{$method}($input, $currentItem);
 
         }
 
@@ -840,14 +846,15 @@ class Form {
 
     /**
      * Push Items Type Date
-     * 
-     * Keep only two first item and check min and max
-     * 
+     *
+     * Normalize the first two bounds and report invalid date ranges on the field.
+     *
      * @param mixed $value
      * @param array $currentItem
-     * @return mixed 
+     * @param array $itemTemp Normalized field and its validation errors
+     * @return mixed
      */
-    private function _pushItemsSelectTypeDate(mixed $value, array $currentItem):mixed {
+    private function _pushItemsSelectTypeDate(mixed $value, array $currentItem, array &$itemTemp):mixed {
 
         # Set result
         $result = [];
@@ -877,19 +884,20 @@ class Form {
                     ]
                 ];
 
-            # Else
-            }else
+                # Validated Y-m-d strings sort in chronological order
+                if($firstItem > $secondItem)
+
+                    # Preserve ascending bounds
+                    $result = array_reverse($result);
+
+            }else{
 
                 # Push error
                 $itemTemp["error"][] = [
-                    "message"    =>  "Range from \"$firstItem\" to \"$secondItem\" is not valid"
+                    "message"    =>  "Invalid date range. Both bounds must be valid dates."
                 ];
 
-            # Compare first and second value
-            if((new DateTime($result[0]["value"])) > (new DateTime($result[1]["value"])))
-
-                # Reverse array
-                $result = array_reverse($result);
+            }
 
         }else
         # Check value 1

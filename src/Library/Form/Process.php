@@ -153,8 +153,11 @@ class Process {
      */
     private function _actionInt(array &$input = []):void {
 
-        # Check value is same type
-        if(!is_int($input['value']) && !@ctype_digit($input['value'])){
+        # Optional integer fields can be absent from an inserted document
+        $value = $input["value"] ?? null;
+
+        # Check the value before converting it
+        if(!is_int($value) && !(is_string($value) && ctype_digit($value))){
 
             # Check requierd
             if(
@@ -822,23 +825,27 @@ class Process {
      * @param string $input
      * @return string
      */
-	public static function https(string $input = ''):string {
-        
-		# Check url start by https
-        if(!substr($input, 0, 8) == "https://")
-        
-            if(substr($input, 0, 7) == "http://")
-            
-                return str_replace('http://', 'https://', $input);
-            
-            else
-                
-                return 'https://'.$input;
+    public static function https(string $input = ''):string {
 
-        # Return input
-        return $input;
+        # Keep empty values and existing schemes
+        $result = $input;
 
-	}
+        # Upgrade only the leading HTTP scheme
+        if(strncasecmp($input, "http://", 7) === 0)
+
+            # Preserve the remaining URL including nested links
+            $result = "https://".substr($input, 7);
+
+        # Supply a scheme for host names and network paths
+        elseif($input !== "" && !preg_match('~^[a-z][a-z0-9+.-]*://~i', $input))
+
+            # Normalize protocol-relative URLs
+            $result = "https://".ltrim($input, "/");
+
+        # Return result
+        return $result;
+
+    }
 
     /**
      * Bool
@@ -1071,7 +1078,7 @@ class Process {
         $result = str_replace(" ", "", $result);
         
         # Remove unwanted characters, only allow alphanumeric characters
-        $result = preg_replace('/[^a-z0-9]/', '', $result);
+        $result = preg_replace('/[^a-zA-Z0-9]/', '', $result);
         
         # Return result
         return $result;

@@ -146,6 +146,99 @@ class ArraysApiTest extends TestCase{
 
     }
 
+    /**
+     * Test Module Dispatch
+     *
+     * Distinguish mapped callbacks, default actions and unknown methods.
+     *
+     * @return void
+     */
+    public function testModuleDispatch():void {
+
+        # Provide a nested action
+        $api = new Api([
+            "tools"    =>  [
+                "read"    =>  static fn(Api $owner, string $key):string => $owner->tools->describe($key),
+                "describe"    =>  null
+            ]
+        ]);
+
+        # Verify callback arguments and fallback formatting
+        $this->assertSame('tools.describe called with ["size"]', $api->tools->read("size"));
+
+        # Require an explicit mapping
+        $this->expectException(\BadMethodCallException::class);
+
+        # Invoke an unknown method
+        $api->tools->missing();
+
+    }
+
+    /**
+     * Test Missing Module
+     *
+     * Reject lookups without a configured module.
+     *
+     * @return void
+     */
+    public function testMissingModule():void {
+
+        # Check the missing module name
+        $this->expectExceptionMessage("Module 'absent' not found");
+
+        # Read the missing module
+        (new Api([]))->__get("absent");
+
+    }
+
+    /**
+     * Test Invalid Map
+     *
+     * Reject an empty map path.
+     *
+     * @return void
+     */
+    public function testInvalidMap():void {
+
+        # Expect a configuration error
+        $this->expectExceptionMessage("Invalid map array given");
+
+        # Read an empty map path
+        new Api("");
+
+    }
+
+    /**
+     * Test Mapped Value Cache
+     *
+     * Keep a cached result across reads and ignore other keys.
+     *
+     * @return void
+     */
+    #[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+    #[\PHPUnit\Framework\Attributes\PreserveGlobalState(false)]
+    public function testMappedValueCache():void {
+
+        # Access the protected cache through an isolated map fixture
+        $read = \Closure::bind(static fn(string $key):mixed => Test::_getCache($key), null, Test::class);
+
+        # Prepare a write using the same scope
+        $write = \Closure::bind(static fn(string $key, string $value) => Test::_setCache($key, $value), null, Test::class);
+
+        # Check a new key
+        $this->assertNull($read("package"));
+
+        # Save the resolved value
+        $write("package", "framework");
+
+        # Check the cached entry
+        $this->assertSame("framework", $read("package"));
+
+        # Check key isolation
+        $this->assertNull($read("other"));
+
+    }
+
 }
 
 /** Public Class

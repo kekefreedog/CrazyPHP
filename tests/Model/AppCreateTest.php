@@ -910,6 +910,114 @@ class AppCreateTest extends TestCase {
 
     }
 
+    /**
+     * Test Manifest Answers
+     *
+     * Use questionnaire records alongside keyed answers when updating Composer metadata.
+     *
+     * @return void
+     */
+    public function testManifestAnswers():void {
+
+        # Pass CLI answers and project fields to the generator
+        $project = new Create([
+            "application"    =>  [
+                [
+                    "name"     =>  "type",
+                    "value"    =>  "library"
+                ],
+                "homepage"          =>  "https://example.test",
+                "authors__name"     =>  "Example",
+                "authors__email"    =>  "dev@example.test"
+            ]
+        ], $this->_runtime);
+
+        # Generate the Composer manifest
+        $project->runComposer();
+
+        # Inspect generated fields
+        $manifest = Json::open("@app_root/composer.json");
+
+        # Verify the selected type
+        $this->assertSame("library", $manifest["type"]);
+
+        # Verify the homepage
+        $this->assertSame("https://example.test", $manifest["homepage"]);
+
+        # Verify the author
+        $this->assertSame("Example", $manifest["authors"][0]["name"]);
+
+        # Verify the contact
+        $this->assertSame("dev@example.test", $manifest["authors"][0]["email"]);
+
+        # Keep the legacy command chain callable for a backend library
+        $this->assertSame($project, $project->runWebpack());
+
+    }
+
+    /**
+     * Test Invalid Project Type
+     *
+     * Reject invalid type input during project generation.
+     *
+     * @return void
+     */
+    public function testInvalidProjectType():void {
+
+        # Check the validation error
+        $this->expectExceptionMessage("Unknown project type");
+
+        # Process the invalid answer
+        (new Create([
+            "application"    =>  [
+                "type"    =>  "unknown"
+            ]
+        ], $this->_runtime))->runComposer();
+
+    }
+
+    /**
+     * Test Invalid Project Database
+     *
+     * Reject invalid database input during project generation.
+     *
+     * @return void
+     */
+    public function testInvalidProjectDatabase():void {
+
+        # Check the validation error
+        $this->expectExceptionMessage("Unsupported database choice");
+
+        # Process the invalid answer
+        (new Create([
+            "application"    =>  [
+                "database"    =>  "unavailable"
+            ]
+        ], $this->_runtime))->runComposer();
+
+    }
+
+    /**
+     * Test Invalid Project Name
+     *
+     * Reject invalid name input during project generation.
+     *
+     * @return void
+     */
+    public function testInvalidProjectName():void {
+
+        # Check the validation error
+        $this->expectExceptionMessage("Provide a valid project name");
+
+        # Process the invalid answer
+        (new Create([
+            "application"    =>  [
+                "name"    =>  "a/b/c"
+            ]
+        ], $this->_runtime))->runComposer();
+
+    }
+
 }
 
 /**

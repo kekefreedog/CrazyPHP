@@ -410,69 +410,22 @@ export default class Crazyurl {
      */
     public static addQueryParameters = (params: Record<string, any>|URLSearchParams, prefix?: string): string => {
 
-        // Search Parameters instances
-        const searchParams: URLSearchParams = new URLSearchParams(window.location.search);
+        // Keep a single query for the entire operation
+        const searchParams = new URLSearchParams(window.location.search);
 
-        // Set values
-        let values = params instanceof URLSearchParams 
-            ? params.entries()
-            : Object.entries(params)
-        ;
+        // Add values without navigating during recursion
+        Crazyurl._applyQueryParameters(searchParams, params, "add", prefix);
 
-        // Loop entries
-        for (const [key, value] of values) {
+        // Build the complete address
+        const result = `${window.location.origin}${window.location.pathname}?${searchParams.toString()}`;
 
-            // Get current key
-            const paramKey: string = prefix ? `${prefix}[${key}]` : key;
+        // Publish the address once
+        Crazyurl.set(result);
 
-            // Check if value is an object (not null) for recursion
-            if (typeof value === "object" && value !== null) {
+        // Return result
+        return result;
 
-                // Recursive call for nested objects
-                Crazyurl.addQueryParameters(value, paramKey);
-
-            } else if (typeof value === "boolean") {
-
-                // Check already has param key
-                !paramKey.includes("[]") && searchParams.has(paramKey)
-                    // Set 
-                    ? searchParams.set(paramKey, value ? "true" : "false")
-                    // Append
-                    : searchParams.append(paramKey, value ? "true" : "false")
-                ;
-
-            } else if (value === null || value === "") {
-
-                // Check already has param key
-                !paramKey.includes("[]") && searchParams.has(paramKey)
-                    // Set 
-                    ? searchParams.set(paramKey, "")
-                    // Append 
-                    : searchParams.append(paramKey, "")
-                ;
-
-            } else {
-
-                // Check already has param key
-                !paramKey.includes("[]") && searchParams.has(paramKey)
-                    // Set 
-                    ? searchParams.set(paramKey, value)
-                    // Append 
-                    : searchParams.append(paramKey, value)
-                ;
-
-            }
-        }
-
-        // Generate new URL with query parameters
-        const newUrl: string = `${window.location.origin}${window.location.pathname}?${searchParams.toString()}`;
-
-        // Set the URL (you may have a function for this)
-        Crazyurl.set(newUrl);
-
-        // Return the new URL
-        return newUrl;
-    }
+    };
 
     /**
      * Update Query Parameters
@@ -494,68 +447,85 @@ export default class Crazyurl {
         prefix?: string
     ): string => {
 
-        // Initialize current query
+        // Keep existing keys until a supplied value changes them
         const searchParams = new URLSearchParams(window.location.search);
 
-        // Convert to iterable entries
-        const entries = params instanceof URLSearchParams
-            ? params.entries()
-            : Object.entries(params);
+        // Resolve every nested update before committing the address
+        Crazyurl._applyQueryParameters(searchParams, params, "update", prefix);
 
-        // Iteration entries
-        for(const [key, value] of entries) {
+        // Build the complete address
+        const result = `${window.location.origin}${window.location.pathname}?${searchParams.toString()}`;
 
-            // Resolve full key (support nested)
-            const paramKey = prefix ? `${prefix}[${key}]` : key;
+        // Keep the existing update history state
+        window.history.pushState(null, "", result);
 
-            // Recursive support for objects
-            if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-                Crazyurl.updateQueryParameters(value, paramKey);
-                continue;
-            }
-
-            // Handle removal
-            if (value === undefined || value === null) {
-                searchParams.delete(paramKey);
-                continue;
-            }
-
-            // Keep existing value
-            if (value === "__KEEP__") {
-                continue;
-            }
-
-            // Handle arrays
-            if (Array.isArray(value)) {
-                searchParams.delete(paramKey);
-                for (const v of value) {
-                    searchParams.append(paramKey, v ?? "");
-                }
-                continue;
-            }
-
-            // Convert booleans
-            if (typeof value === "boolean") {
-                searchParams.set(paramKey, value ? "true" : "false");
-                continue;
-            }
-
-            // Normal values (string, number, empty)
-            searchParams.set(paramKey, value === "" ? "" : String(value));
-
-        }
-
-        // Build new URL
-        const newUrl = `${window.location.origin}${window.location.pathname}?${searchParams.toString()}`;
-
-        // Push state (replace or push depending on your policy)
-        window.history.pushState(null, "", newUrl);
-
-        // Return new url
-        return newUrl;
+        // Return result
+        return result;
 
     };
 
+    /**
+     * Apply Query Parameters
+     *
+     * @param searchParams Shared query for this navigation
+     * @param params Values at the current depth
+     * @param mode Operation controlling list and null handling
+     * @param prefix Parent key for bracket notation
+     * @returns {void}
+     */
+    private static _applyQueryParameters = (
+        searchParams:URLSearchParams,
+        params:Record<string, any>|URLSearchParams,
+        mode:"add"|"update",
+        prefix?:string
+    ):void => {
+
+        // Preserve repeated entries supplied by URLSearchParams
+        const entries = params instanceof URLSearchParams ? params.entries() : Object.entries(params);
+
+        // Process siblings in their original order
+        for(const [key, value] of entries){
+
+            // Preserve the full parent path
+            const name = prefix ? `${prefix}[${key}]` : key;
+
+            // Updates replace the existing list with repeated keys
+            if(mode === "update" && Array.isArray(value)){
+
+                // Remove the previous list even if the new list is empty
+                searchParams.delete(name);
+
+                // Keep the supplied order
+                for(const item of value)
+
+                    // Represent empty list entries with an empty value
+                    searchParams.append(name, item ?? "");
+
+            }else if(value !== null && typeof value === "object"){
+
+                // Descend into objects and indexed lists on the same query
+                Crazyurl._applyQueryParameters(searchParams, value, mode, name);
+
+            }else if(mode === "update" && (value === null || value === undefined)){
+
+                // Remove the exact key at this depth
+                searchParams.delete(name);
+
+            }else if(mode === "add" && name.includes("[]")){
+
+                // Append explicit list entries without replacing earlier ones
+                searchParams.append(name, value === null ? "" : String(value));
+
+            }else if(mode === "add" || value !== "__KEEP__"){
+
+                // Preserve the update sentinel and stringify scalar values
+                searchParams.set(name, value === null ? "" : String(value));
+
+            }
+
+        }
+
+    };
 
     /**
      * Remove Query Parameters

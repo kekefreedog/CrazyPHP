@@ -1687,7 +1687,7 @@ class Helpers {
         ;
 
         # Get the number of days in the given month and year
-        $daysInMonth = cal_days_in_month(CAL_GREGORIAN, $month, $year);
+        $daysInMonth = (int)$now->setDate($year, $month, 1)->format("t");
     
         $days = [];
         for ($day = 1; $day <= $daysInMonth; $day++) {

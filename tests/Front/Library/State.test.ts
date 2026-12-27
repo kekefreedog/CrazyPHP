@@ -245,3 +245,26 @@ it("preserves subscriptions when accessing the live store and leaves external su
     assert.deepEqual(store.getState(), State.defaultSchema);
 
 });
+
+// Delete one application method without resetting the store
+it("removes a dynamic method without touching built-in methods", () => {
+
+    // Register the method
+    State.set().method("total", () => 10);
+
+    // Check the binding
+    assert.equal(State.get().method("total")(), 10);
+
+    // Remove the method
+    State.delete().method("total");
+
+    // Release the application method
+    assert.equal(State.get().method("total"), undefined);
+
+    // Reject deletion of a framework method
+    State.delete().method("reset");
+
+    // Preserve the framework API
+    assert.equal(typeof State.get().reset, "function");
+
+});

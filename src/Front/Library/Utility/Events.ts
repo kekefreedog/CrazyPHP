@@ -171,35 +171,25 @@ export default class Events {
      */
     public remove = (name:string):Boolean => {
 
-        // Prepare result
-        let result:Boolean = false;
+        // Treat cleanup of an empty collection as successful
+        let result:Boolean = this._collection.length === 0;
 
-        // Check if event is set
-        if((name && !this.has(name)) || this._collection.length === 0)
+        // Remove a named event or accept an already absent registration
+        if(name){
 
-            // Set result
+            // Find the matching event
+            const index = this._collection.findIndex(event => event.type === name);
+
+            // Keep the remaining events contiguous for subsequent lookups
+            if(index !== -1)
+
+                // Preserve registration order
+                this._collection.splice(index, 1);
+
+            // Confirm the named registration is absent
             result = true;
 
-        else
-        // Check name
-        if(name && this._collection.length)
-
-            // Iteration of the events
-            for(let eventKey in this._collection)
-
-                // Check if type is matching with name
-                if(this._collection[eventKey].type == name){
-
-                    // Delete item
-                    delete this._collection[eventKey];
-
-                    // Set result
-                    result = true;
-
-                    // Break event
-                    break;
-
-                }
+        }
 
         // Return result
         return result;

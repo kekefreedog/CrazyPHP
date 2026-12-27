@@ -160,7 +160,7 @@ export default class Crazycolor {
     public static scanCrazyColor = (parent:HTMLElement|Document):null|HTMLElement[] => {
 
         // Set result
-        let result:null|HTMLElement[] = null;
+        const result:HTMLElement[] = [];
 
         // Search els
         let els = parent.querySelectorAll("[data-crazy-color]");
@@ -183,8 +183,11 @@ export default class Crazycolor {
                         // Apply color on el
                         let currentColorInstance = new Crazycolor(currentCrazyColor);
 
-                        // Apply on el
-                        currentColorInstance.applyTheme(el);
+                        // Track successfully themed elements
+                        if(currentColorInstance.applyTheme(el))
+
+                            // Report the target to the page loader
+                            result.push(el);
 
                     }
 
@@ -192,8 +195,8 @@ export default class Crazycolor {
 
             });
 
-        // Return result
-        return result;
+        // Preserve the empty scan result
+        return result.length ? result : null;
 
     }
 
