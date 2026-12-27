@@ -2781,14 +2781,33 @@ final class CrazyDev {
 
             }
 
-            # Read a message without invoking an editor
-            $message = $this->_ask(" Commit message (Enter to cancel)");
+            # Use the verified issue or the pull request covering multiple issues
+            $title = $issue["title"] ?? $pull["title"];
 
-            # Require an explicit message
-            $this->_require(
-                $message !== "",
-                "Cancelled. Your files remain staged."
-            );
+            # Prefer the issue title when a pull request tracks one issue
+            if(
+                $pull !== null &&
+                count($pull["issues"]) === 1
+            ){
+
+                # Account for filtered issue keys
+                $title = array_values($pull["issues"])[0]["title"] ?? $title;
+
+            }
+
+            # Keep the suggested commit message on one terminal line
+            $default = "Commit for ".trim($this->_label($title));
+
+            # Offer a custom message without opening an editor
+            $message = $this->_ask($this->_style(" Commit message (Optional) [$default]"));
+
+            # Accept the suggested message on Enter
+            if($message === ""){
+
+                # Commit with the displayed subject
+                $message = $default;
+
+            }
 
             # Reject changes made in another terminal during review
             $this->_checkWorktree($branch);

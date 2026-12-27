@@ -123,7 +123,7 @@ final class CrazyDevTest extends TestCase {
             [{"data":{"repository":{"pullRequests":{"nodes":[
                 {"number":50,"title":"Linked","headRefName":"feature/42-topic","isDraft":true,"baseRefName":"main","isCrossRepository":false,
                  "headRefOid":"$head","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},
-                 "closingIssuesReferences":{"nodes":[{"number":42,"state":"OPEN","repository":{"nameWithOwner":"kekefreedog/CrazyPHP"}}]}},
+                 "closingIssuesReferences":{"nodes":[{"number":42,"title":"Topic","state":"OPEN","repository":{"nameWithOwner":"kekefreedog/CrazyPHP"}}]}},
                 {"number":51,"title":"Unlinked","headRefName":"unlinked","baseRefName":"main","isCrossRepository":false,
                  "closingIssuesReferences":{"nodes":[]}},
                 {"number":52,"title":"Closed","headRefName":"closed","baseRefName":"main","isCrossRepository":false,
@@ -529,8 +529,8 @@ final class CrazyDevTest extends TestCase {
         # Prepare a linked branch with pending work
         $this->_checkoutIssue();
 
-        # Skip local checks and the staged diff before approving publication
-        $output = $this->_menu("$action\ny\n$answer\n$answer\nSave without checks\ny\nn\ny\n0\n");
+        # Skip both checks and accept the suggested message before approving publication
+        $output = $this->_menu("$action\ny\n$answer\n$answer\n\ny\nn\ny\n0\n");
 
         # Identify local checks as optional
         self::assertStringContainsString("Run PHPStan, PHPUnit and npm tests locally? ✅ (Optional) [y/n]", $output);
@@ -541,15 +541,18 @@ final class CrazyDevTest extends TestCase {
         # Omit the full patch when review is declined
         self::assertStringNotContainsString("diff --git a/bin/CrazyDev b/bin/CrazyDev", $output);
 
+        # Preview the default message using the issue title
+        self::assertStringContainsString("Commit message (Optional) [Commit for Topic]", $output);
+
         # Distinguish skipped checks from a passing suite
         self::assertStringContainsString("Local checks skipped", $output);
 
         # Avoid starting any local runner
         self::assertFileDoesNotExist($this->_root."/checks");
 
-        # Confirm the approved commit reached the isolated remote
+        # Confirm Enter used the suggested message and continued to publication
         self::assertSame(
-            "Save without checks",
+            "Commit for Topic",
             $this->_git(
                 "log",
                 "-1",
