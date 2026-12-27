@@ -44,11 +44,11 @@ class Firewall {
      */
     public static function check(ServerRequestInterface $request):void {
 
-        # Get client IP
-        $ip = self::getClientIp($request);
+        # Only the address supplied by the server can authorize a request
+        $ip = $request->getServerParams()["REMOTE_ADDR"] ?? null;
 
         # Check firewall
-        if($ip === null || self::isBlocked($ip))
+        if(!is_string($ip) || self::isBlocked($ip))
 
             # Deny access
             self::deny();
@@ -103,71 +103,36 @@ class Firewall {
      */
     public static function isBlocked(string $ip):bool {
 
-        # Set result
-        $result = false;
+        # Deny invalid client addresses before applying any wildcard
+        if(!filter_var($ip, FILTER_VALIDATE_IP))
+            return true;
 
-        # Get black list
-        $blocklist = self::blacklist();
+        # Exclusions take precedence over every allowed host
+        if(self::_match($ip, self::blacklist()))
+            return true;
 
-        # Blacklist always wins
-        if(!empty($blocklist) && self::_match($ip, $blocklist))
+        # An empty list leaves the host selection unrestricted
+        $allowed = self::whitelist();
 
-            # Set result
-            $result = true;
-
-        else{
-
-            # Get white list
-            $whitelist = self::whitelist();
-                
-            # If whitelist exists, IP must match
-            if(!empty($whitelist) && !self::_match($ip, $whitelist)){
-
-                $result = false;
-
-            }
-
-        }
-
-        # Return result
-        return $result;
+        return $allowed !== [] && !self::_match($ip, $allowed);
 
     }
 
     /**
      * Get Client IP
-     * 
-     * Retrieve client IP from request
-     * 
+     *
+     * Read request metadata. Header-only requests are supported for display,
+     * but check() requires a server-supplied address.
+     *
      * @param ServerRequestInterface $request
      * @return string|null
      */
     public static function getClientIp(ServerRequestInterface $request):?string {
 
-        # Set ip
-        $ip = null;
+        $server = $request->getServerParams();
+        $ip = $server["REMOTE_ADDR"] ?? $server["HTTP_CLIENT_IP"] ?? $server["HTTP_X_FORWARDED_FOR"] ?? null;
 
-        # Get client ip
-        if(!empty($request->getServerParams()['HTTP_CLIENT_IP']))
-
-            # Set ip
-            $ip = $request->getServerParams()['HTTP_CLIENT_IP'];
-
-        else
-        # Try alt 2    
-        if(!empty($request->getServerParams()['HTTP_X_FORWARDED_FOR']))
-
-            # Set ip
-            $ip = $request->getServerParams()['HTTP_X_FORWARDED_FOR'];
-
-        # Else
-        else
-
-            # Set ip
-            $ip = $request->getServerParams()['REMOTE_ADDR'];
-
-        # Return filtered ip
-        return filter_var($ip, FILTER_VALIDATE_IP);
+        return is_string($ip) ? filter_var($ip, FILTER_VALIDATE_IP, FILTER_NULL_ON_FAILURE) : null;
 
     }
 
@@ -194,7 +159,7 @@ class Firewall {
     /**
      * Match
      * 
-     * Match IP against rules (IPv4 + CIDR)
+     * Match wildcards, individual IP addresses and IPv4 CIDR ranges
      * 
      * @param string $ip Client IP
      * @param array $rules Rules list
@@ -202,79 +167,42 @@ class Firewall {
      */
     private static function _match(string $ip, array $rules):bool {
 
-        # Set result
-        $result = false;
-
-        # Convert IP to long
+        # Compare packed addresses so equivalent IPv6 spellings match
+        $address = inet_pton($ip);
         $ipLong = ip2long($ip);
 
-        # Check ip long
-        if($ipLong === false)
+        foreach($rules as $rule){
 
-            # Set result
-            $result = false;
+            if(!is_string($rule))
+                continue;
 
-        # Loop rules
-        else foreach($rules as $rule){
+            if($rule === "*")
+                return true;
 
-            # Check if "*"
-            if($rule === "*"){
+            if(!str_contains($rule, "/")){
 
-                # Set result
-                $result = true;
+                if($address !== false && inet_pton($rule) === $address)
+                    return true;
 
-                # Break
-                break;
-
-            }else
-            # Exact match
-            if(strpos($rule, '/') === false){
-
-                # Check match
-                if($ip === $rule){
-
-                    # Set result
-                    $result = true;
-
-                    # Break
-                    break;
-
-                }else
-
-                    # Continue
-                    continue;
-
-            }else{
-
-                # CIDR match
-                [$subnet, $maskBits] = explode('/', $rule, 2);
-
-                # Get long
-                $subnetLong = ip2long($subnet);
-
-                # Get mask
-                $mask = -1 << (32 - (int)$maskBits);
-
-                # Check results
-                if(($ipLong & $mask) === ($subnetLong & $mask)){
-
-                    # Set result
-                    $result = true;
-
-                    # Break
-                    break;
-
-                }else
-
-                    # Continue
-                    continue;
+                continue;
 
             }
 
+            # Validate the IPv4 network and prefix before computing the mask
+            [$subnet, $prefix] = explode("/", $rule, 2);
+            $network = ip2long($subnet);
+
+            if($ipLong === false || $network === false || !ctype_digit($prefix) || (int)$prefix > 32)
+                continue;
+
+            $mask = -1 << (32 - (int)$prefix);
+
+            if(($ipLong & $mask) === ($network & $mask))
+                return true;
+
         }
 
-        # Return result
-        return $result;
+        return false;
 
     }
 

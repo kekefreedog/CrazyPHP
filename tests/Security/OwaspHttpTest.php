@@ -57,6 +57,12 @@ final class OwaspHttpTest extends TestCase {
         403
     ], "HTTP status preservation")]
     #[TestWith([
+        "/firewall",
+        "application/json",
+        "application/json",
+        403
+    ], "Host policy refusal")]
+    #[TestWith([
         "/error?catch_state=1",
         "text/html",
         "application/json",

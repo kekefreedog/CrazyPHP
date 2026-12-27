@@ -16,6 +16,8 @@ namespace Tests\Security;
  * Dependances
  */
 use CrazyPHP\Library\Exception\ExceptionResponse;
+use CrazyPHP\Library\Internet\Firewall;
+use CrazyPHP\Library\File\Config;
 use CrazyPHP\Core\Middleware as CoreMiddleware;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Cache\Cache;
@@ -86,6 +88,19 @@ if($path === "/cookie"){
         ->setContent("ok")
         ->send()
     ;
+
+}else if($path === "/firewall"){
+
+    # This fixture accepts only a documentation address, outside loopback
+    $GLOBALS[Config::PREFIX]["Firewall"] = [
+        "Firewall" => ["host" => ["allowed" => ["192.0.2.7"], "excluded" => []]]
+    ];
+
+    try{
+        Firewall::check(new ServerRequest("GET", $path, [], null, "1.1", $_SERVER));
+    }catch(CrazyException $exception){
+        new ExceptionResponse($exception);
+    }
 
 }else if($path === "/metadata"){
 
