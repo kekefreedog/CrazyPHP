@@ -184,6 +184,10 @@ git push -u origin HEAD
 
 ## Review and approval
 
+In `./bin/CrazyDev`, **Save** keeps you on the issue branch. **Finish**
+saves your work, prints the PR link and returns to `main`. Use the link
+to review checks, mark a draft ready and merge on GitHub.
+
 - **Workflow permission.** If GitHub asks to run workflows, the maintainer
   inspects the proposed changes before allowing CI to run. This grants
   permission to run checks only.
