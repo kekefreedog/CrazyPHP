@@ -198,6 +198,16 @@ class FirewallTest extends TestCase {
     #[TestWith(["2001:db8::7", ["2001:0db8:0:0:0:0:0:7"], [], false])]
     #[TestWith(["2001:db8::8", ["2001:db8::7"], [], true])]
     #[TestWith(["2001:db8::7", ["*"], ["2001:db8::7"], true])]
+    #[TestWith(["2001:db8::7", [], ["*"], true])]
+    #[TestWith(["2001:db8::7", ["192.0.2.0/24", "2001:db8::7"], [], false])]
+    #[TestWith(["192.0.2.7", ["0.0.0.0/0"], [], false])]
+    #[TestWith(["192.0.2.7", ["192.0.2.7/32"], [], false])]
+    #[TestWith(["192.0.2.8", ["192.0.2.7/32"], [], true])]
+    #[TestWith(["192.0.2.7", ["192.0.2.0/33", "192.0.2.7"], [], false])]
+    #[TestWith(["192.0.2.7", ["192.0.2.0/invalid"], [], true])]
+    #[TestWith(["192.0.2.7", ["invalid/0"], [], true])]
+    #[TestWith(["192.0.2.7", ["2001:db8::/64"], [], true])]
+    #[TestWith(["192.0.2.7", [null, 123, "192.0.2.7"], [], false])]
     public function testHostRules(string $address, array $allowed, array $excluded, bool $blocked):void {
 
         # Save the existing configuration
@@ -215,7 +225,11 @@ class FirewallTest extends TestCase {
             $this->assertSame($blocked, Firewall::isBlocked($address));
 
             # Construct a request without opening a network connection
-            $request = new ServerRequest("GET", "/", [], null, "1.1", ["REMOTE_ADDR" => $address]);
+            $request = new ServerRequest("GET", "/", [], null, "1.1", [
+                "REMOTE_ADDR"             =>  $address,
+                "HTTP_CLIENT_IP"          =>  "192.0.2.7",
+                "HTTP_X_FORWARDED_FOR"    =>  "192.0.2.7"
+            ]);
 
             # Check the status produced for a denied request
             if($blocked){
@@ -241,6 +255,25 @@ class FirewallTest extends TestCase {
     }
 
     /**
+     * Require a valid server address for middleware decisions.
+     *
+     * @param array $server Server parameters
+     * @return void
+     */
+    #[TestWith([[]])]
+    #[TestWith([["REMOTE_ADDR" => "invalid"]])]
+    #[TestWith([["REMOTE_ADDR" => null]])]
+    #[TestWith([["HTTP_X_FORWARDED_FOR" => "192.0.2.7"]])]
+    public function testMissingPeer(array $server):void {
+
+        $request = new ServerRequest("GET", "/", [], null, "1.1", $server);
+        $this->expectException(CrazyException::class);
+        $this->expectExceptionCode(403);
+        Firewall::check($request);
+
+    }
+
+    /**
      * Test Request Addresses
      *
      * Read valid client address metadata and check the default rules.
@@ -248,6 +281,16 @@ class FirewallTest extends TestCase {
      * @return void
      */
     public function testRequestAddresses():void {
+
+        # Server metadata takes precedence over client-provided headers
+        $peer = new ServerRequest("GET", "/", [], null, "1.1", [
+            "REMOTE_ADDR"             =>  "192.0.2.3",
+            "HTTP_CLIENT_IP"          =>  "192.0.2.1",
+            "HTTP_X_FORWARDED_FOR"    =>  "192.0.2.2"
+        ]);
+        $this->assertSame("192.0.2.3", Firewall::getClientIp($peer));
+        $this->assertNull(Firewall::getClientIp(new ServerRequest("GET", "/")));
+        $this->assertTrue(Firewall::isBlocked("invalid"));
 
         # Prepare a request carrying client IP metadata
         $request = new ServerRequest("GET", "/", [], null, "1.1", [

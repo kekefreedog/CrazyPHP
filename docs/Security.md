@@ -58,6 +58,22 @@ and [route definitions](../resources/Yml/Api.yml) for method and body details.
 Check the returned content type before decoding JSON or MessagePack. The
 configured build mode can take precedence over the client's `Accept` header.
 
+### Client address rules
+
+The [firewall middleware](../src/Library/Internet/Firewall.php) checks the
+web server's `REMOTE_ADDR`. Before upgrading a reverse-proxied application,
+configure the web server to resolve the client address only from trusted
+proxies and verify what PHP receives. Otherwise the rules apply to the
+proxy itself. A missing or invalid address produces HTTP 403. The
+`getClientIp()` helper can still read header-only metadata for display.
+
+In [Firewall.yml](../resources/Yml/Firewall.yml), `host.excluded` takes
+precedence over `host.allowed`. Each list accepts individual IPv4 and IPv6
+addresses, IPv4 CIDR networks and `"*"`. An empty allowed list permits all
+valid addresses except exclusions. A nonempty allowed list requires a match.
+Invalid entries and IPv6 networks are ignored. Check both an allowed and a
+denied request through the deployed web server after changing these rules.
+
 ### PHP and services
 
 | Entry point | Input and output |

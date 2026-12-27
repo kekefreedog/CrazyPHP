@@ -1,7 +1,7 @@
 # #
 # Firewall
 #
-# Define default config of database of the Crazy App
+# Choose which client addresses can reach application routes
 #
 # YAML version 1.2
 #
@@ -10,7 +10,9 @@
 # @copyright  2022-2024 Kévin Zarshenas
 # #
 Firewall:
-  # Host filter
+  # Match REMOTE_ADDR against individual IPv4 or IPv6 addresses, IPv4 CIDR
+  # networks or "*". Exclusions take precedence. An empty allowed list
+  # places no restriction on valid addresses.
   host:
     allowed:
       - "*"
