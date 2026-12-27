@@ -30,13 +30,16 @@ final class CrazyDev {
     /** @var string Repository-relative command path */
     private const SCRIPT = "bin/CrazyDev";
 
+    /** @var string GitHub fields required before switching back to main */
+    private const MERGE_FIELDS = "number,state,baseRefName,headRefName,headRefOid,isCrossRepository,mergeCommit";
+
     /** @var array Available actions in display order */
     private const MENU = [
         1    =>  "💡 Start a new idea      → Create issue, branch & draft PR",
         2    =>  "🔄 Resume an issue       → Switch to a linked PR branch",
         3    =>  "💾 Save current work     → Commit & push (tests optional)",
         4    =>  "🧪 Run tests             → PHPStan, PHPUnit & npm",
-        5    =>  "🚀 Finish current issue  → Save, merge PR & close issue",
+        5    =>  "🚀 Finish current issue  → Save, merge, close & return to main",
         6    =>  "📊 Repository status     → Issues, PRs & CI",
         0    =>  "Exit"
     ];
@@ -2657,6 +2660,64 @@ final class CrazyDev {
         # Locate the existing PR or a development branch awaiting its first draft
         $pull = $this->_pulls()[$branch] ?? null;
 
+        # Keep Save on the current branch
+        $merged = null;
+
+        # Recover a merge completed on GitHub or after an interrupted Finish
+        if(
+            $finish &&
+            $pull === null
+        ){
+
+            # Look up the latest merge without requiring the remote branch to still exist
+            $merged = $this->_github(
+                "pr",
+                "list",
+                "--repo",
+                self::REPOSITORY,
+                "--state",
+                "merged",
+                "--base",
+                "main",
+                "--head=".$branch,
+                "--limit",
+                "1",
+                "--json",
+                self::MERGE_FIELDS.",closingIssuesReferences"
+            )[0] ?? null;
+
+        }
+
+        # Complete local checkout maintenance without committing or publishing again
+        if($merged !== null){
+
+            # Keep only verified issue links in this repository
+            $issues = array_filter(
+                $merged["closingIssuesReferences"],
+                fn($issue) => $issue["url"] === "https://github.com/".self::REPOSITORY."/issues/".$issue["number"]
+            );
+
+            # Compare the merged head with the current local commit
+            $this->_returnToMain($branch, $this->_git("rev-parse", "HEAD"), $merged, $issues);
+
+        }else{
+
+            # Save the current work or recover a missing draft
+            $this->_saveWork($branch, $finish, $pull);
+
+        }
+
+    }
+
+    /**
+     * Save Work On An Active Issue Branch
+     *
+     * @param string $branch Checked out branch
+     * @param bool $finish Continue to review and merge
+     * @param array|null $pull Open PR or a missing draft
+     */
+    private function _saveWork(string $branch, bool $finish, ?array $pull):void {
+
         # Only a missing draft needs a separate issue lookup
         $issue = null;
 
@@ -3101,33 +3162,77 @@ final class CrazyDev {
             "view",
             $number,
             "--json",
-            "state,headRefOid"
+            self::MERGE_FIELDS
         );
 
-        # Verify the merge before returning to main
+        # Return only after GitHub confirms the approved merge
+        $this->_returnToMain($branch, $head, $merged, $latest["issues"]);
+
+    }
+
+    /**
+     * Return To Main After A Confirmed Merge
+     *
+     * @param string $branch Checked out issue branch
+     * @param string $head Expected issue commit
+     * @param array $merged GitHub merge details
+     * @param array $issues Linked CrazyPHP issues
+     */
+    private function _returnToMain(string $branch, string $head, array $merged, array $issues):void {
+
+        # Identify the pull request in recovery messages
+        $number = $merged["number"];
+
+        # Keep queued or pending merges on the issue branch
         $this->_require(
             $merged["state"] === "MERGED" &&
-            $merged["headRefOid"] === $head,
-            "Merge still pending. Check PR #$number on GitHub."
+            isset($merged["mergeCommit"]["oid"]),
+            "PR #$number is still pending. Run Finish again after it merges."
+        );
+
+        # Reject unrelated merges and branches reused for new work
+        $this->_require(
+            $merged["baseRefName"] === "main" &&
+            $merged["headRefName"] === $branch &&
+            $merged["headRefOid"] === $head &&
+            $merged["isCrossRepository"] === false &&
+            $issues !== [],
+            "PR #$number does not match this issue branch."
         );
 
         # Report the confirmed result before local maintenance
-        echo " Merged PR #$number.\n";
+        echo " PR #$number merged.\n";
 
-        # Refresh the default branch
-        $this->_fetch("main");
+        # Retrieve the actual merge commit even for squash merges
+        $commit = $merged["mergeCommit"]["oid"];
 
-        # Never move uncommitted changes across branches
+        # Refresh the default branch before checking its history
+        $main = $this->_fetch("main");
+
+        # Verify that the fetched history includes the confirmed merge
         $this->_require(
+            $this->_git("merge-base", $commit, $main) === $commit,
+            "PR #$number is not on origin/main yet. Run Finish again."
+        );
+
+        # Recheck the checkout after the network requests
+        $this->_checkWorktree($branch);
+
+        # Leave new commits and local edits on their original branch
+        $this->_require(
+            $this->_git("rev-parse", "HEAD") === $head &&
             $this->_changes() === "",
-            "New local changes found. Switch to main when ready."
+            "Local work changed. Staying on $branch."
         );
 
         # Fast-forward main and offer any saved work
         $this->_switch("main");
 
+        # Confirm the checkout only after the switch succeeded
+        echo " Back on main.\n";
+
         # Verify GitHub's automatic issue closure after merging
-        foreach($latest["issues"] as $issue){
+        foreach($issues as $issue){
 
             # Read the linked issue directly
             $state = $this->_github(
