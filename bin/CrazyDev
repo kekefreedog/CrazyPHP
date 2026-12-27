@@ -1,0 +1,3176 @@
+#!/usr/bin/env php
+<?php
+/**
+ * Crazy Dev
+ *
+ * Command for managing GitHub issues, branches and pull requests
+ *
+ * PHP version 8.3.0
+ *
+ * @package    kzarshenas/crazyphp
+ * @author     kekefreedog <kevin.zarshenas@gmail.com>
+ * @copyright  2026 Kévin Zarshenas
+ */
+declare(strict_types=1);
+
+/**
+ * CrazyDev
+ *
+ * Keep Git state in the checkout and issue relationships on GitHub.
+ */
+final class CrazyDev {
+
+    /** Private Constants
+     ******************************************************
+     */
+
+    /** @var string Public repository managed by this internal script */
+    private const REPOSITORY = "kekefreedog/CrazyPHP";
+
+    /** @var string Repository-relative command path */
+    private const SCRIPT = "bin/CrazyDev";
+
+    /** @var array Available actions in display order */
+    private const MENU = [
+        1    =>  "💡 Start a new idea      → Create issue, branch & draft PR",
+        2    =>  "🔄 Resume an issue       → Switch to a linked PR branch",
+        3    =>  "💾 Save current work     → Commit & push (tests optional)",
+        4    =>  "🧪 Run tests             → PHPStan, PHPUnit & npm",
+        5    =>  "🚀 Finish current issue  → Save, merge PR & close issue",
+        6    =>  "📊 Repository status     → Issues, PRs & CI",
+        0    =>  "Exit"
+    ];
+
+    /** @var array Supported issue branch prefixes */
+    private const TYPES = [
+        1    =>  "feature",
+        2    =>  "fix",
+        3    =>  "refactor",
+        4    =>  "docs",
+        5    =>  "test",
+        6    =>  "chore"
+    ];
+
+    /** @var string Read actual issue links, including manual links and drafts */
+    private const PULLS = <<<'GRAPHQL'
+        query($endCursor: String) {
+          repository(owner: "kekefreedog", name: "CrazyPHP") {
+            pullRequests(first: 50, after: $endCursor, states: [OPEN], orderBy: {field: UPDATED_AT, direction: DESC}) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                number title headRefName headRefOid baseRefName isCrossRepository
+                isDraft reviewDecision mergeStateStatus updatedAt
+                closingIssuesReferences(first: 10) {
+                  nodes { number title bodyText state repository { nameWithOwner } }
+                }
+                commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+              }
+            }
+          }
+        }
+        GRAPHQL;
+
+    /** Private Parameters
+     ******************************************************
+     */
+
+    /** @var bool Whether the terminal supports cursor control */
+    private bool $_interactive = false;
+
+    /** @var array|null Recent PRs for the menu header only */
+    private ?array $_summary = null;
+
+    /** Public Methods
+     ******************************************************
+     */
+
+    /**
+     * Run The Interactive Menu
+     *
+     * @param array $arguments Command line arguments
+     */
+    public function run(array $arguments):void {
+
+        # Allow help from any directory without accessing Git or GitHub
+        if(count($arguments) > 1){
+
+            # Accept help only and reject non-interactive approval flags
+            $this->_require(
+                count($arguments) === 2 &&
+                (
+                    $arguments[1] === "--help" ||
+                    $arguments[1] === "-h"
+                ),
+                "Usage: ./".self::SCRIPT." [--help]"
+            );
+
+            # Show the command scope and supported mode
+            echo "Usage: ./".self::SCRIPT."  (from the CrazyPHP root)\n".
+                "Interactive only. No --docker or --yes.\n".
+                "GitHub issues, branches and PRs are public.\n";
+
+            # Keep help readable even when redirected to a file
+            $this->_printChoices(self::MENU);
+
+            # End help mode
+            exit(0);
+
+        }
+
+        # Distinguish application roots before calling Git or GitHub
+        $manifest = is_file("composer.json")
+            ? json_decode(
+                (string)file_get_contents("composer.json"),
+                true
+            )
+            : []
+        ;
+
+        # Leave application repositories and symlinked framework checkouts untouched
+        if(
+            isset($manifest["require"]["kzarshenas/crazyphp"]) ||
+            isset($manifest["require-dev"]["kzarshenas/crazyphp"])
+        ){
+
+            # Reserve application development for a separate workflow
+            throw new RuntimeException(
+                "CrazyPHP application detected. Project mode is planned and no action was taken.\n".
+                "For framework work, run php ".self::SCRIPT." from the CrazyPHP repository root."
+            );
+
+        }
+
+        # Require the local library checkout, even when called through a symlink
+        $this->_require(
+            ($manifest["name"] ?? "") === "kzarshenas/crazyphp" &&
+            realpath(getcwd()) === dirname(__DIR__) &&
+            realpath($this->_git("rev-parse", "--show-toplevel")) === dirname(__DIR__),
+            "Run php ".self::SCRIPT." from the CrazyPHP checkout root."
+        );
+
+        # Keep child processes from asking for terminal input
+        putenv("GH_PROMPT_DISABLED=1");
+
+        # Pin GitHub operations to the same host and repository as Git
+        putenv("GH_REPO=github.com/".self::REPOSITORY);
+
+        # Keep API requests on GitHub.com
+        putenv("GH_HOST=github.com");
+
+        # Check both directions before offering repository actions
+        $this->_checkOrigin();
+
+        # Enable terminal controls only for interactive input and output
+        $this->_interactive =
+            PHP_OS_FAMILY !== "Windows" &&
+            function_exists("stream_isatty") &&
+            stream_isatty(STDIN) &&
+            stream_isatty(STDOUT) &&
+            getenv("TERM") !== "dumb" &&
+            function_exists("mb_strimwidth")
+        ;
+
+        # Draw the CrazyPHP command header once per session
+        $this->_displayHeader();
+
+        # Return to the menu after each action
+        while(true){
+
+            # Show local information even when GitHub is unavailable
+            $branch = $this->_git("branch", "--show-current");
+
+            # Display the local branch and its linked task
+            $this->_menu($branch);
+
+            # Read a menu selection
+            $action = $this->_select("Action", self::MENU);
+
+            # End the session
+            if($action === "0"){
+
+                # Leave the menu
+                break;
+
+            }
+
+            # Isolate action failures from the interactive session
+            try{
+
+                # Protect local work before any branch operation
+                if(preg_match("/^[1235]$/D", $action)){
+
+                    # Verify that this checkout is available for work
+                    $this->_checkWorktree($branch);
+
+                }
+
+                # Dispatch the selected operation
+                match($action){
+                    "1" => $this->_start($branch),
+                    "2" => $this->_browse($branch, true),
+                    "3" => $this->_save($branch, false),
+                    "4" => $this->_offerTests(),
+                    "5" => $this->_save($branch, true),
+                    "6" => $this->_browse($branch, false),
+                    default => throw new RuntimeException("Choose a number from 0 to 6.")
+                };
+
+            }catch(RuntimeException $error){
+
+                # Keep partial work available for recovery
+                fwrite(STDERR, "\n".$error->getMessage()."\n");
+
+            }
+
+        }
+
+    }
+
+    /** Private Methods | Terminal
+     ******************************************************
+     */
+
+    /**
+     * Apply The CrazyPHP Command Colors
+     *
+     * @param string $text Terminal label
+     * @param string $style ANSI text style
+     * @return string
+     */
+    private function _style(string $text, string $style = "1;94"):string {
+
+        # Keep redirected output and uncolored terminals readable
+        $result = $text;
+
+        # Match the bold light blue prompts used by CrazyPHP forms
+        if(
+            $this->_interactive &&
+            getenv("NO_COLOR") === false
+        ){
+
+            # Reset the style before reading input
+            $result = "\e[".$style."m".$text."\e[0m";
+
+        }
+
+        # Return the terminal label
+        return $result;
+
+    }
+
+    /**
+     * Display The CrazyPHP Header
+     */
+    private function _displayHeader():void {
+
+        # Reuse the artwork displayed by the framework commands
+        $logo = dirname(__DIR__)."/resources/Ascii/crazyphp.txt";
+
+        # Reserve the full logo for terminals with enough space
+        if(
+            $this->_interactive &&
+            is_readable($logo)
+        ){
+
+            # Keep line input available when stty is missing
+            try{
+
+                # Check that the logo and menu fit on screen
+                [$rows, $columns] = sscanf(
+                    $this->_execute(false, "stty", "size"),
+                    "%d %d"
+                );
+
+                # Avoid wrapping the artwork in small terminals
+                if(
+                    $rows >= 24 &&
+                    $columns >= 78
+                ){
+
+                    # Preserve the logo's indentation
+                    echo trim((string)file_get_contents($logo), "\r\n")."\n\n";
+
+                }
+
+            }catch(RuntimeException){
+
+                # Fall back to the numbered menu
+                $this->_interactive = false;
+
+            }
+
+        }
+
+        # Use the same blue title as the other CrazyPHP commands
+        echo $this->_style("🚀 Run CrazyDev", "44")."\n";
+
+    }
+
+    /**
+     * Display The Current Task
+     *
+     * @param string $branch Checked out branch
+     */
+    private function _menu(string $branch):void {
+
+        # Count all changed paths in this checkout
+        $changes = $this->_changes();
+
+        # Display the checkout summary
+        printf(
+            "\n Branch   %s\n Changes  %d\n",
+            $this->_label($branch)
+                ?: "(detached)",
+            $changes === ""
+                ? 0
+                : substr_count($changes, "\n") + 1
+        );
+
+        # Read the active task once without requiring GitHub for local tests
+        if(
+            $this->_summary === null &&
+            $branch !== "main" &&
+            $branch !== ""
+        ){
+
+            # Keep the menu available offline
+            try{
+
+                # Load the initial task list
+                $this->_pulls();
+
+            }catch(RuntimeException){
+
+                # Let the dashboard retry on demand
+                $this->_summary = [];
+
+                # Explain the missing task information
+                echo " GitHub unavailable. Check gh auth status and refresh with option 6.\n";
+
+            }
+
+        }
+
+        # Find this branch in the latest list
+        $pull = $this->_summary[$branch] ?? null;
+
+        # Display only linked PRs
+        if(!empty($pull["issues"])){
+
+            # Show the issue and review state
+            printf(
+                " Issue    %s · %s\n PR       #%d · %s · %s\n",
+                $pull["links"],
+                $this->_label($pull["title"]),
+                $pull["number"],
+                $pull["isDraft"]
+                    ? "Draft"
+                    : "Open",
+                $pull["ci"]
+            );
+
+        }
+
+    }
+
+    /**
+     * Run A Command With Literal Arguments
+     *
+     * @param bool $stream Display ongoing output for tests and checks
+     * @param string ...$arguments Executable and arguments
+     * @return string
+     */
+    private function _execute(bool $stream, string ...$arguments):string {
+
+        # Prepare captured output
+        $result = "";
+
+        # Only stty needs the terminal descriptor to inspect or restore its settings
+        $process = proc_open(
+            $arguments,
+            [
+                0    =>  $arguments[0] === "stty"
+                    ? STDIN
+                    : [
+                        "file",
+                        "/dev/null",
+                        "r"
+                    ],
+                1    =>  $stream
+                    ? STDOUT
+                    : [
+                        "pipe",
+                        "w"
+                    ],
+                2    =>  STDERR
+            ],
+            $pipes
+        );
+
+        # Report unavailable executables
+        $this->_require(
+            is_resource($process),
+            "Cannot start ".$arguments[0]."."
+        );
+
+        # Read machine output independently of diagnostic messages
+        if(!$stream){
+
+            # Preserve significant leading spaces in Git status
+            $result = rtrim((string)stream_get_contents($pipes[1]), "\r\n");
+
+            # Release the output stream
+            fclose($pipes[1]);
+
+        }
+
+        # Stop the action on any failed command
+        $this->_require(
+            proc_close($process) === 0,
+            $arguments[0]." failed. See the output above."
+        );
+
+        # Return captured output
+        return $result;
+
+    }
+
+    /**
+     * Read Git Output
+     *
+     * @param string ...$arguments Git subcommand and arguments
+     * @return string
+     */
+    private function _git(string ...$arguments):string {
+
+        # Run Git without a pager
+        $result = $this->_execute(
+            false,
+            "git",
+            "--no-pager",
+            ...$arguments
+        );
+
+        # Return Git output
+        return $result;
+
+    }
+
+    /**
+     * Read A GitHub Response
+     *
+     * @param string ...$arguments GitHub CLI arguments
+     * @return array
+     */
+    private function _github(string ...$arguments):array {
+
+        # Decode the GitHub response
+        $result = json_decode(
+            $this->_execute(false, "gh", ...$arguments),
+            true,
+            512,
+            JSON_THROW_ON_ERROR
+        );
+
+        # Reject malformed responses before making changes
+        $this->_require(
+            is_array($result) &&
+            !isset($result["errors"]),
+            "Invalid GitHub response."
+        );
+
+        # Return the decoded response
+        return $result;
+
+    }
+
+    /**
+     * Print Numbered Options
+     *
+     * @param array $choices Labels indexed by their shortcuts
+     * @return void
+     */
+    private function _printChoices(array $choices):void {
+
+        # Separate the list from its context
+        echo "\n";
+
+        # Share the same numbering between help and line input
+        foreach($choices as $number => $label){
+
+            # Print one choice per line without terminal controls
+            echo "  $number. $label\n";
+
+        }
+
+    }
+
+    /**
+     * Select One Option
+     *
+     * Use the same arrow and Enter interaction as CrazyPHP radio fields.
+     * Keep text input for pipes and terminals without cursor control.
+     *
+     * @param string $question Prompt text
+     * @param array $choices Labels indexed by their shortcuts, including zero to cancel
+     * @param int $default Initially highlighted shortcut
+     * @return string
+     */
+    private function _select(string $question, array $choices, int $default = 1):string {
+
+        # Navigate with the same terminal setup as the description editor
+        $result = $this->_terminalInput(
+            fn(int $rows, int $columns) => $this->_navigate(
+                $question,
+                $choices,
+                $default,
+                $rows,
+                $columns
+            )
+        );
+
+        # Keep redirected output and scripted answers line-oriented
+        if($result === null){
+
+            # Display the numbered choices
+            $this->_printChoices($choices);
+
+            # Read the original shortcut or typed value
+            $result = $this->_ask("\n ".$question);
+
+        }
+
+        # Return the selected shortcut
+        return $result;
+
+    }
+
+    /**
+     * Read Interactive Terminal Input
+     *
+     * @param callable(int, int):string $read Reader receiving terminal height and width
+     * @return string|null Null when line input is required
+     */
+    private function _terminalInput(callable $read):?string {
+
+        # Default to the line-oriented fallback
+        $result = null;
+
+        # Use line input unless the terminal supports single keystrokes
+        $settings = "";
+
+        # Keep the size empty until stty reports the terminal dimensions
+        $size = "";
+
+        # Require a real terminal on both sides of the prompt
+        if($this->_interactive){
+
+            # Detect terminal capabilities before changing the input mode
+            try{
+
+                # Read the available rows and columns
+                $size = $this->_execute(false, "stty", "size");
+
+                # Save the user's exact terminal settings
+                $settings = $this->_execute(false, "stty", "-g");
+
+            }catch(RuntimeException){
+
+                # Preserve the numbered menu when stty is unavailable
+                $this->_interactive = false;
+
+            }
+
+        }
+
+        # Read single keys only when the original mode can be restored
+        if($settings !== ""){
+
+            # Restore the terminal even if reading or redrawing fails
+            try{
+
+                # Capture Ctrl+C as input so cleanup also works without pcntl
+                $this->_execute(
+                    false,
+                    "stty",
+                    "-icanon",
+                    "-echo",
+                    "-isig",
+                    "min",
+                    "1",
+                    "time",
+                    "0"
+                );
+
+                # Read the dimensions reported by stty
+                [$rows, $columns] = sscanf($size, "%d %d");
+
+                # Limit the interactive area to the current terminal size
+                $result = $read(
+                    $rows
+                        ?: 24,
+                    $columns
+                        ?: 80
+                );
+
+            }finally{
+
+                # Restore the cursor before subsequent line prompts
+                echo "\e[0m\e[?25h\n";
+
+                # Reinstate the original input mode before dispatching any action
+                $this->_execute(false, "stty", $settings);
+
+            }
+
+            # Exit only after the terminal has been restored
+            if(
+                $result === "\x03" ||
+                $result === "\x04"
+            ){
+
+                # Distinguish an interrupt from closed input
+                exit(
+                    $result === "\x03"
+                        ? 130
+                        : 0
+                );
+
+            }
+
+        }
+
+        # Return the input after restoring the terminal
+        return $result;
+
+    }
+
+    /**
+     * Navigate A Radio Menu
+     *
+     * @param string $question Prompt text
+     * @param array $choices Labels indexed by shortcut
+     * @param int $default Initially highlighted shortcut
+     * @param int $rows Terminal height
+     * @param int $columns Terminal width
+     * @return string
+     */
+    private function _navigate(
+        string $question,
+        array $choices,
+        int $default,
+        int $rows,
+        int $columns
+    ):string {
+
+        # Default to cancelling the action
+        $result = "0";
+
+        # Separate the action menu from the checkout summary
+        if($choices === self::MENU){
+
+            # Leave the numbered form fields together
+            echo "\n";
+
+        }
+
+        # Keep the prompt above the redrawn rows
+        echo $this->_style($question)."\n\e[?25l";
+
+        # Keep display order independent of the shortcut numbers
+        $keys = array_keys($choices);
+
+        # Start on the requested default
+        $position = (int)array_search($default, $keys, true);
+
+        # Leave space for the heading when scrolling through many issues
+        $height = min(count($keys), max(1, $rows - 5));
+
+        # Track consecutive digits for multi-digit issue rows
+        $digits = "";
+
+        # Respect terminals with color disabled
+        $highlight = getenv("NO_COLOR") === false
+            ? "\e[1;94m"
+            : ""
+        ;
+
+        # Read until the user accepts or cancels
+        while(true){
+
+            # Keep the highlighted row within the visible window
+            $start = min(
+                max(0, $position - intdiv($height, 2)),
+                count($keys) - $height
+            );
+
+            # Build the visible choices for a single terminal write
+            $lines = [];
+
+            # Draw a pointer like the radio prompts in CrazyPHP forms
+            foreach(array_slice($keys, $start, $height) as $number){
+
+                # Distinguish the selected row even without color
+                $prefix = $number === $keys[$position]
+                    ? $highlight."❯ ○ "
+                    : "  ○ "
+                ;
+
+                # Prevent a long issue title from wrapping into another row
+                $label = mb_strimwidth(
+                    "$number. ".$choices[$number],
+                    0,
+                    max(1, $columns - 6),
+                    "…",
+                    "UTF-8"
+                );
+
+                # Clear leftover characters from the previous window
+                $lines[] = "\r\e[2K".$prefix.$label."\e[0m";
+
+            }
+
+            # Leave the cursor on the final row
+            fwrite(STDOUT, implode("\n", $lines));
+
+            # Read one complete key
+            $key = $this->_key();
+
+            # Confirm only on Enter
+            if(
+                $key === "\n" ||
+                $key === "\r"
+            ){
+
+                # Resolve the selected row to its original shortcut
+                $result = (string)$keys[$position];
+
+                # Finish the selection
+                break;
+
+            }
+
+            # Treat Escape as Back and defer interrupts until terminal cleanup
+            if(
+                $key === "\e" ||
+                $key === "\x03" ||
+                $key === "\x04"
+            ){
+
+                # Preserve the interrupt or select the cancel action
+                $result = $key === "\e"
+                    ? "0"
+                    : $key
+                ;
+
+                # Stop accepting input
+                break;
+
+            }
+
+            # Move directly to a numbered option without executing it
+            if(ctype_digit($key)){
+
+                # Allow another digit to extend the shortcut when the row exists
+                $digits = isset($choices[$digits.$key])
+                    ? $digits.$key
+                    : $key
+                ;
+
+                # Ignore unavailable shortcuts
+                if(isset($choices[$digits])){
+
+                    # Highlight the matching row
+                    $position = (int)array_search((int)$digits, $keys, true);
+
+                }
+
+            }else{
+
+                # Reset numeric input after navigation
+                $digits = "";
+
+                # Wrap around at the first and last choices
+                $position = match($key){
+                    "up"   => ($position + count($keys) - 1) % count($keys),
+                    "down" => ($position + 1) % count($keys),
+                    default => $position
+                };
+
+            }
+
+            # Return to the first visible choice before redrawing
+            if($height > 1){
+
+                # Move within the menu only
+                echo "\e[".($height - 1)."A";
+
+            }
+
+        }
+
+        # Return the choice or interrupt
+        return $result;
+
+    }
+
+    /**
+     * Read A Terminal Key
+     *
+     * @return string
+     */
+    private function _key():string {
+
+        # Read a single byte without waiting for a newline
+        $result = fgetc(STDIN);
+
+        # Distinguish Escape from a terminal arrow sequence
+        if($result === "\e"){
+
+            # Collect one escape sequence, including any modifier parameters
+            $sequence = "";
+
+            # Watch only the input stream
+            $write = $except = null;
+
+            # Bound the wait for each byte so a partial arrow cannot trap the user
+            while(strlen($sequence) < 32){
+
+                # Reset the stream set that stream_select updates in place
+                $read = [
+                    STDIN
+                ];
+
+                # Recognize a standalone Escape after a short timeout
+                if(
+                    stream_select(
+                        $read,
+                        $write,
+                        $except,
+                        0,
+                        100000
+                    ) !== 1
+                ){
+
+                    # Finish parsing the available bytes
+                    break;
+
+                }
+
+                # Read the next byte from the same buffered input stream
+                $byte = fgetc(STDIN);
+
+                # Honor cancellation even in the middle of a sequence
+                if(
+                    $byte === false ||
+                    $byte === "\x03" ||
+                    $byte === "\x04"
+                ){
+
+                    # Propagate the cancellation to the menu
+                    $sequence = $byte === false
+                        ? "\x04"
+                        : $byte
+                    ;
+
+                    # Stop reading the interrupted sequence
+                    break;
+
+                }
+
+                # Keep parameter digits out of the numbered shortcuts
+                $sequence .= $byte;
+
+                # Stop at the final byte of a cursor or function key
+                if(!preg_match("/^(?:\[|O)[0-9;?]*$/D", $sequence)){
+
+                    # Decode this key before reading another
+                    break;
+
+                }
+
+            }
+
+            # Accept both normal and application cursor keys
+            $result = match($sequence){
+                ""                => "\e",
+                "[A", "OA"        => "up",
+                "[B", "OB"        => "down",
+                "[C", "OC"        => "right",
+                "[D", "OD"        => "left",
+                "[H", "OH", "[1~" => "home",
+                "[F", "OF", "[4~" => "end",
+                "[3~"             => "delete",
+                "\x03", "\x04"    => $sequence,
+                default           => ""
+            };
+
+        }
+
+        # Treat a closed stream like Ctrl+D
+        $result = $result === false
+            ? "\x04"
+            : $result
+        ;
+
+        # Return the complete key
+        return $result;
+
+    }
+
+    /**
+     * Draw The Editable Description
+     *
+     * Map byte offsets to terminal columns without inserting line breaks at soft wraps.
+     *
+     * @param string $text Current description
+     * @param int $cursor Byte offset of the caret
+     * @param int $rows Terminal height
+     * @param int $columns Terminal width
+     * @param int $above Previously drawn rows above the caret
+     * @return array Cursor positions for the next edit
+     */
+    private function _drawDescription(
+        string $text,
+        int $cursor,
+        int $rows,
+        int $columns,
+        int $above
+    ):array {
+
+        # Prepare the cursor positions
+        $result = [];
+
+        # Reserve space for the prompt and the cursor at the right edge
+        $width = max(1, $columns - 6);
+
+        # Keep the first prompt visible for an empty description
+        $screen = [
+            "   › "
+        ];
+
+        # Track the byte offsets available on each visual row
+        $cells = [];
+
+        # Start at the first editable cell
+        $row = $column = $active = $index = 0;
+
+        # Include the caret position after the last complete character
+        preg_match_all(
+            "/\X|\z/u",
+            $text,
+            $matches,
+            PREG_OFFSET_CAPTURE
+        );
+
+        # Lay out whole graphemes so edits preserve accents and emoji
+        foreach($matches[0] as $i => [$character, $offset]){
+
+            # Ignore combining marks when measuring the displayed character
+            $size = min(
+                2,
+                mb_strwidth((string)preg_replace("/\p{M}/u", "", $character), "UTF-8")
+            );
+
+            # Wrap before a character would cross the right edge
+            if(
+                $character !== "\n" &&
+                $column > 0 &&
+                $column + $size > $width
+            ){
+
+                # Indent the continuation without an extra prompt
+                $screen[++$row] = "     ";
+
+                # Reset the horizontal position
+                $column = 0;
+
+            }
+
+            # Associate this character boundary with its visual column
+            $cells[$row][$offset] = $column;
+
+            # Locate the caret within the complete draft
+            if($offset <= $cursor){
+
+                # Remember the active visual row
+                $active = $row;
+
+                # Remember the current grapheme
+                $index = $i;
+
+            }
+
+            # Start a new prompted line only for an explicit newline
+            if($character === "\n"){
+
+                # Add the prompt for the next line
+                $screen[++$row] = "   › ";
+
+                # Reset the horizontal position
+                $column = 0;
+
+            }else{
+
+                # Append the character without splitting its UTF-8 bytes
+                $screen[$row] .= $character;
+
+                # Advance by the number of visible cells
+                $column += $size;
+
+            }
+
+        }
+
+        # Keep the caret on screen when the draft exceeds the terminal height
+        $height = max(1, $rows - 3);
+
+        # Scroll through long descriptions
+        $start = max(0, min($active, count($screen) - $height));
+
+        # Limit the redraw to visible lines
+        $visible = array_slice($screen, $start, $height);
+
+        # Calculate the distance back from the final row to the caret
+        $back = count($visible) - 1 - ($active - $start);
+
+        # Include the prompt in the horizontal cursor position
+        $position = 5 + $cells[$active][$matches[0][$index][1]];
+
+        # Replace the previous frame and position the caret for the next key
+        echo "\r".$this->_cursorUp($above)."\e[J".implode("\n", $visible).
+            $this->_cursorUp($back)."\r\e[".$position."C";
+
+        # Record the neighboring character offsets and the visible cursor position
+        $result = [
+            "above"       =>  $active - $start,
+            "row"         =>  $active,
+            "cells"       =>  $cells,
+            "offset"      =>  $matches[0][$index][1],
+            "previous"    =>  $matches[0][$index - 1][1] ?? 0,
+            "next"        =>  $matches[0][$index + 1][1] ?? strlen($text)
+        ];
+
+        # Return the layout for editing
+        return $result;
+
+    }
+
+    /**
+     * Move The Cursor Up By A Positive Number Of Rows
+     *
+     * @param int $rows Distance to move
+     * @return string
+     */
+    private function _cursorUp(int $rows):string {
+
+        # Avoid moving up a row when the distance is zero
+        $result = $rows > 0
+            ? "\e[".$rows."A"
+            : ""
+        ;
+
+        # Return the terminal control sequence
+        return $result;
+
+    }
+
+    /**
+     * Edit A Multiline Issue Description
+     *
+     * @param int $rows Terminal height
+     * @param int $columns Terminal width
+     * @return string Trimmed description or a terminal interrupt
+     */
+    private function _editDescription(int $rows, int $columns):string {
+
+        # Cancel by default
+        $result = "";
+
+        # Keep the original line breaks separate from terminal wrapping
+        $text = "";
+
+        # Start at the first character of the first row
+        $cursor = $above = 0;
+
+        # Remember the preferred column across short lines
+        $goal = null;
+
+        # Remember the draft before a possible double Enter
+        $beforeBreak = null;
+
+        # Keep the first control key after a burst of typed text
+        $pending = null;
+
+        # Edit the draft until submission or cancellation
+        while(true){
+
+            # Refresh the visible lines and their cursor positions
+            $layout = $this->_drawDescription(
+                $text,
+                $cursor,
+                $rows,
+                $columns,
+                $above
+            );
+
+            # Track the current location for the next redraw
+            $above = $layout["above"];
+
+            # Keep the cursor on a complete character
+            $cursor = $layout["offset"];
+
+            # Read a command or the start of a printable character
+            $key = $pending ?? $this->_key();
+
+            # Release the buffered key
+            $pending = null;
+
+            # Leave the editor before handling interrupts
+            if(
+                $key === "\e" ||
+                $key === "\x03" ||
+                $key === "\x04"
+            ){
+
+                # Propagate interrupts and cancel on Escape
+                $result = $key === "\e"
+                    ? ""
+                    : $key
+                ;
+
+                # Stop editing
+                break;
+
+            }
+
+            # Recognize both terminal newline encodings
+            $enter =
+                $key === "\n" ||
+                $key === "\r"
+            ;
+
+            # Keep the new line once the user types or moves the caret
+            if(!$enter){
+
+                # End the double Enter sequence
+                $beforeBreak = null;
+
+            }
+
+            # Navigate between visible rows, including wrapped portions of a line
+            if(
+                $key === "up" ||
+                $key === "down"
+            ){
+
+                # Keep the initial column through consecutive vertical movements
+                $goal ??= $layout["cells"][$layout["row"]][$cursor];
+
+                # Choose the adjacent visual row
+                $target = $key === "up"
+                    ? $layout["row"] - 1
+                    : $layout["row"] + 1
+                ;
+
+                # Stop at the last available character before the desired column
+                foreach($layout["cells"][$target] ?? [] as $offset => $column){
+
+                    # Avoid placing the cursor inside a wide character
+                    if($column > $goal){
+
+                        # Keep the last reachable position
+                        break;
+
+                    }
+
+                    # Move to the matching character boundary
+                    $cursor = $offset;
+
+                }
+
+                # Preserve the preferred column for the next arrow
+                continue;
+
+            }
+
+            # Start a new vertical movement after any other key
+            $goal = null;
+
+            # Move by whole characters or to either end of the current row
+            $cursor = match($key){
+                "left"          => $layout["previous"],
+                "right"         => $layout["next"],
+                "home", "\x01"  => array_key_first($layout["cells"][$layout["row"]]),
+                "end", "\x05"   => array_key_last($layout["cells"][$layout["row"]]),
+                default         => $cursor
+            };
+
+            # Remove the preceding character or join the previous line
+            if(
+                $key === "\x7f" ||
+                $key === "\x08"
+            ){
+
+                # Delete the entire grapheme
+                $text = substr($text, 0, $layout["previous"]).substr($text, $cursor);
+
+                # Move to the beginning of the removed character
+                $cursor = $layout["previous"];
+
+            }else if($key === "delete"){
+
+                # Remove the character following the cursor
+                $text = substr($text, 0, $cursor).substr($text, $layout["next"]);
+
+            }else if($enter){
+
+                # Finish on double Enter anywhere or an empty final line
+                if(
+                    $beforeBreak !== null ||
+                    (
+                        $cursor === strlen($text) &&
+                        preg_match("/(?:^|\n)[ \t]*\z/", $text)
+                    )
+                ){
+
+                    # Preserve the text on both sides of the caret
+                    $lines = explode("\n", $beforeBreak ?? $text);
+
+                    # Trim each line and discard the final blank prompt
+                    $result = trim(
+                        implode(
+                            "\n",
+                            array_map("trim", $lines)
+                        )
+                    );
+
+                    # Finish editing
+                    break;
+
+                }
+
+                # Keep the unsplit draft in case the next key is Enter
+                $beforeBreak = $text;
+
+                # Split the current line at the caret
+                $text = substr_replace(
+                    $text,
+                    "\n",
+                    $cursor,
+                    0
+                );
+
+                # Move to the start of the new line
+                $cursor++;
+
+            }else if(preg_match("/^[\x20-\x7e\x80-\xff]$/D", $key)){
+
+                # Read printable text without treating pasted escape sequences as content
+                $insert = $this->_readText($key, $pending);
+
+                # Insert the text at the caret
+                $text = substr_replace(
+                    $text,
+                    $insert,
+                    $cursor,
+                    0
+                );
+
+                # Advance past the inserted bytes
+                $cursor += strlen($insert);
+
+            }
+
+        }
+
+        # Clear the editing area before printing the final description
+        echo "\r".$this->_cursorUp($above)."\e[J";
+
+        # Leave the submitted lines visible without a trailing blank prompt
+        if(
+            $result !== "" &&
+            $result !== "\x03" &&
+            $result !== "\x04"
+        ){
+
+            # Display the final draft in reading order
+            echo "   › ".str_replace("\n", "\n   › ", $result);
+
+        }
+
+        # Return the edited text or the interrupt
+        return $result;
+
+    }
+
+    /**
+     * Read A Burst Of Printable Text
+     *
+     * @param string $first First byte
+     * @param string|null $pending Next control key
+     * @return string
+     */
+    private function _readText(string $first, ?string &$pending):string {
+
+        # Start with the first printable byte
+        $result = $first;
+
+        # Watch only the keyboard
+        $write = $except = null;
+
+        # Collect pasted text before redrawing
+        while(true){
+
+            # Reset the stream set after each read
+            $read = [
+                STDIN
+            ];
+
+            # Wait briefly for a split UTF-8 sequence
+            $timeout = ord($result[-1]) >= 128
+                ? 10000
+                : 0
+            ;
+
+            # Check for another byte
+            if(
+                stream_select(
+                    $read,
+                    $write,
+                    $except,
+                    0,
+                    $timeout
+                ) !== 1
+            ){
+
+                # Redraw the available input
+                break;
+
+            }
+
+            # Read the next byte or terminal command
+            $key = $this->_key();
+
+            # Leave control keys for the main editing loop
+            if(!preg_match("/^[\x20-\x7e\x80-\xff]$/D", $key)){
+
+                # Save the command for the next iteration
+                $pending = $key;
+
+                # Finish collecting text
+                break;
+
+            }
+
+            # Append another printable byte
+            $result .= $key;
+
+        }
+
+        # Exclude invalid text and terminal control codes
+        $result = preg_replace(
+            "/\p{Cc}/u",
+            "",
+            mb_scrub($result, "UTF-8")
+        ) ?? "";
+
+        # Return printable UTF-8 text
+        return $result;
+
+    }
+
+    /**
+     * Read One Answer
+     *
+     * @param string $question Prompt text
+     * @return string
+     */
+    private function _ask(string $question):string {
+
+        # Prepare the answer
+        $result = "";
+
+        # Display the question on the same line as the answer
+        if($question !== ""){
+
+            # Leave room for the first character
+            fwrite(STDOUT, $question." ");
+
+        }
+
+        # Read one line
+        $result = fgets(STDIN);
+
+        # Treat closed input as cancellation
+        if($result === false){
+
+            # End the session without answering any pending prompts
+            exit(0);
+
+        }
+
+        # Normalize the answer
+        $result = trim($result);
+
+        # Return the normalized input
+        return $result;
+
+    }
+
+    /**
+     * Request Explicit Confirmation
+     *
+     * @param string $question Proposed action
+     * @param bool $optional Whether declining skips this step
+     * @return bool
+     */
+    private function _confirm(string $question, bool $optional = false):bool {
+
+        # Default to declining the action
+        $result = false;
+
+        # Label optional steps separately from required confirmations
+        $choices = $optional
+            ? "(Optional) [y/n]"
+            : "[y/N]"
+        ;
+
+        # Read the answer using the framework confirmation style
+        $answer = $this->_ask($this->_style("✅ ".$question." ✅ ".$choices));
+
+        # Accept an explicit affirmative answer only
+        $result = preg_match("/^y(es)?$/i", $answer) === 1;
+
+        # Prevent a typo from silently skipping an optional step
+        if(
+            $optional &&
+            !$result
+        ){
+
+            # Accept No or Enter to skip
+            $this->_require(preg_match("/^(no?)?$/i", $answer) === 1, "Cancelled.");
+
+        }
+
+        # Return the decision
+        return $result;
+
+    }
+
+    /**
+     * Check A Required Condition
+     *
+     * @param bool $valid Whether the action can continue
+     * @param string $message Explanation when the check fails
+     */
+    private function _require(bool $valid, string $message):void {
+
+        # Stop the current action on failure
+        if(!$valid){
+
+            # Explain the failed condition
+            throw new RuntimeException($message);
+
+        }
+
+    }
+
+    /**
+     * Format Remote Text For One Terminal Line
+     *
+     * @param string $text Untrusted GitHub text
+     * @return string
+     */
+    private function _label(string $text):string {
+
+        # Remove terminal control sequences and direction overrides
+        $result = preg_replace("/[\p{Cc}\p{Cf}]/u", " ", $text) ?? "";
+
+        # Return printable text
+        return $result;
+
+    }
+
+    /** Private Methods | Checkout
+     ******************************************************
+     */
+
+    /**
+     * Validate Both Origin URLs
+     */
+    private function _checkOrigin():void {
+
+        # Accept the public HTTPS and SSH forms of this repository only
+        $pattern = "~^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)".self::REPOSITORY."(?:\.git)?$~iD";
+
+        # Reject redirected pushes and multiple destinations
+        $this->_require(
+            preg_match(
+                $pattern,
+                $this->_git(
+                    "remote",
+                    "get-url",
+                    "--all",
+                    "origin"
+                )
+            ) === 1 &&
+            preg_match(
+                $pattern,
+                $this->_git(
+                    "remote",
+                    "get-url",
+                    "--push",
+                    "--all",
+                    "origin"
+                )
+            ) === 1,
+            "This command requires a CrazyPHP checkout with ".self::REPOSITORY." as origin."
+        );
+
+    }
+
+    /**
+     * List Local Changes
+     *
+     * @return string
+     */
+    private function _changes():string {
+
+        # Include tracked edits and every non-ignored untracked file
+        $result = $this->_git("status", "--porcelain", "--untracked-files=all");
+
+        # Return the changed paths
+        return $result;
+
+    }
+
+    /**
+     * Check Worktree State
+     *
+     * @param string $branch Expected local branch
+     */
+    private function _checkWorktree(string $branch):void {
+
+        # Validate remote destinations again after interactive pauses
+        $this->_checkOrigin();
+
+        # Reject detached or unexpected checkouts
+        $this->_require(
+            $branch !== "" &&
+            $this->_git("branch", "--show-current") === $branch,
+            "Check the current branch before continuing."
+        );
+
+        # Locate the metadata for this worktree
+        $directory = $this->_git("rev-parse", "--absolute-git-dir");
+
+        # Check for unfinished Git operations
+        foreach(
+            explode(
+                " ",
+                "MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply sequencer BISECT_LOG"
+            ) as $marker
+        ){
+
+            # Preserve the interrupted operation
+            $this->_require(
+                !file_exists($directory."/".$marker),
+                "Complete the current Git operation first."
+            );
+
+        }
+
+        # Reject unresolved index entries
+        $this->_require(
+            $this->_git("ls-files", "-u") === "",
+            "Resolve the current conflicts first."
+        );
+
+    }
+
+    /**
+     * Choose How To Handle Uncommitted Changes
+     *
+     * @param string $branch Branch to leave
+     * @param string $changes Changed paths and their staging state
+     * @return bool Whether to move the edits to the new branch
+     */
+    private function _chooseChanges(string $branch, string $changes):bool {
+
+        # Start clean when there are no edits
+        $result = false;
+
+        # Review local changes before confirming publication
+        if($changes !== ""){
+
+            # Display every affected path
+            echo "\n".$changes."\n";
+
+            # Require an explicit choice without modifying the checkout
+            $choice = $this->_select(
+                "4. Uncommitted changes",
+                [
+                    1    =>  "Move to the new branch",
+                    2    =>  "Stash on $branch and start clean",
+                    0    =>  "Cancel"
+                ],
+                0
+            );
+
+            # Leave the checkout untouched on cancellation
+            $this->_require(
+                $choice === "1" ||
+                $choice === "2",
+                "Stayed on $branch. No issue created."
+            );
+
+            # Only the first option carries work to the new branch
+            $result = $choice === "1";
+
+        }
+
+        # Return the selected action
+        return $result;
+
+    }
+
+    /**
+     * Prepare Local Work For A Branch Switch
+     *
+     * @param string $branch Branch to leave
+     * @param string $changes Reviewed paths and their staging state
+     * @param bool $move Carry the worktree to the new branch
+     */
+    private function _prepareSwitch(string $branch, string $changes, bool $move = false):void {
+
+        # Recheck the checkout after the confirmation
+        $this->_checkWorktree($branch);
+
+        # Reject changes to the reviewed file list
+        $this->_require(
+            $this->_changes() === $changes,
+            "The file list changed. Review it again before switching."
+        );
+
+        # Stash only work that should stay on its original branch
+        if(
+            $changes !== "" &&
+            !$move
+        ){
+
+            # Preserve staged and untracked files with a branch-specific name
+            $this->_execute(
+                true,
+                "git",
+                "stash",
+                "push",
+                "--include-untracked",
+                "-m",
+                self::SCRIPT." $branch"
+            );
+
+            # Stop if Git left any changes behind
+            $this->_require(
+                $this->_changes() === "",
+                "Some changes remain. Check git status and git stash list."
+            );
+
+            # Explain recovery even when the next operation fails
+            echo " Saved locally. You can recover this work with git stash list.\n";
+
+        }
+
+    }
+
+    /**
+     * Restore Saved Work On Its Original Branch
+     *
+     * @param string $branch Checked out branch
+     */
+    private function _restore(string $branch):void {
+
+        # Find the newest matching stash without touching unrelated entries
+        foreach(
+            explode(
+                "\n",
+                $this->_git("stash", "list", "--format=%gd%x09%gs")
+            ) as $entry
+        ){
+
+            # Match the entire branch name
+            if(str_ends_with($entry, ": ".self::SCRIPT." $branch")){
+
+                # Locate this stash in the reflog
+                $ref = explode("\t", $entry, 2)[0];
+
+                # Remember the exact stash while awaiting confirmation
+                $commit = $this->_git("rev-parse", "--verify", $ref);
+
+                # Ask before applying saved changes
+                if($this->_confirm("Restore $ref for $branch including staged changes?")){
+
+                    # Preserve newer work if another Git client changed the checkout or stash order
+                    $this->_require(
+                        $this->_git("branch", "--show-current") === $branch &&
+                        $this->_changes() === "" &&
+                        $this->_git("rev-parse", "--verify", $ref) === $commit,
+                        "The checkout or stash changed. Check git stash list before restoring."
+                    );
+
+                    # Keep the stash on conflicts
+                    $this->_execute(
+                        true,
+                        "git",
+                        "stash",
+                        "pop",
+                        "--index",
+                        $ref
+                    );
+
+                }
+
+                # Offer only the latest stash
+                break;
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Fetch A Remote Branch
+     *
+     * @param string $branch Validated branch name
+     * @return string
+     */
+    private function _fetch(string $branch):string {
+
+        # Prepare the remote commit ID
+        $result = "";
+
+        # Validate the remote branch before using it as a ref
+        $this->_git("check-ref-format", "--branch", $branch);
+
+        # Refresh the precise tracking ref
+        $this->_git(
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "origin",
+            "refs/heads/$branch:refs/remotes/origin/$branch"
+        );
+
+        # Read the fetched commit
+        $result = $this->_git("rev-parse", "--verify", "refs/remotes/origin/$branch");
+
+        # Return the remote commit
+        return $result;
+
+    }
+
+    /**
+     * Switch To A Fetched Branch Without Rewriting Local Commits
+     *
+     * @param string $branch Target branch
+     * @param bool $newIdea Require a new local branch without restoring an old stash
+     */
+    private function _switch(string $branch, bool $newIdea = false):void {
+
+        # Check for a local copy
+        $local = $this->_git(
+            "branch",
+            "--list",
+            "--format=%(refname:short)",
+            "--",
+            $branch
+        );
+
+        # Never reuse an existing local branch for a new issue
+        $this->_require(
+            !$newIdea ||
+            $local === "",
+            "Local branch $branch already exists. Check it before continuing."
+        );
+
+        # Reuse a local branch or create its tracking branch
+        if($local !== ""){
+
+            # Avoid overwriting ignored files or guessing remote names
+            $this->_git(
+                "switch",
+                "--no-overwrite-ignore",
+                "--no-guess",
+                "--",
+                $branch
+            );
+
+            # Stop on divergence without resetting either side
+            $this->_git(
+                "merge",
+                "--ff-only",
+                "--no-overwrite-ignore",
+                "refs/remotes/origin/$branch"
+            );
+
+        }else{
+
+            # Track this exact remote branch
+            $this->_git(
+                "switch",
+                "--no-overwrite-ignore",
+                "--track",
+                "-c",
+                $branch,
+                "refs/remotes/origin/$branch"
+            );
+
+        }
+
+        # Verify the destination before applying local work
+        $this->_checkWorktree($branch);
+
+        # Restore saved work only when returning to an existing task
+        if(!$newIdea){
+
+            # Offer saved work for this branch only
+            $this->_restore($branch);
+
+        }
+
+    }
+
+    /** Private Methods | Linked Pull Requests
+     ******************************************************
+     */
+
+    /**
+     * Load Open Pull Requests For Internal Branches
+     *
+     * @return array
+     */
+    private function _pulls():array {
+
+        # Prepare a map keyed by branch
+        $result = [];
+
+        # Read every page of open pull requests
+        $pages = $this->_github(
+            "api",
+            "graphql",
+            "--paginate",
+            "--slurp",
+            "-f",
+            "query=".self::PULLS
+        );
+
+        # Validate each page independently
+        foreach($pages as $page){
+
+            # Get the requested connection
+            $nodes = $page["data"]["repository"]["pullRequests"]["nodes"] ?? null;
+
+            # Refuse incomplete or inaccessible data
+            $this->_require(
+                is_array($nodes) &&
+                !isset($page["errors"]),
+                "Cannot read CrazyPHP pull requests."
+            );
+
+            # Inspect each source branch
+            foreach($nodes as $pull){
+
+                # Exclude fork code and PRs targeting other branches
+                if(
+                    $pull["isCrossRepository"] ||
+                    $pull["baseRefName"] !== "main"
+                ){
+
+                    # Ignore unrelated development
+                    continue;
+
+                }
+
+                # Collect the issues GitHub would close on merge
+                $issues = $pull["closingIssuesReferences"]["nodes"];
+
+                # Require links to open issues in this repository
+                $pull["issues"] = array_filter(
+                    $issues,
+                    fn($issue) =>
+                        $issue["state"] === "OPEN" &&
+                        $issue["repository"]["nameWithOwner"] === self::REPOSITORY
+                );
+
+                # Include all linked issue numbers in the confirmation
+                $pull["links"] = implode(
+                    ", ",
+                    array_map(
+                        fn($issue) => "#".$issue["number"],
+                        $pull["issues"]
+                    )
+                );
+
+                # Read CI for this PR's latest commit
+                $pull["ci"] = $pull["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"] ?? "NO CHECKS";
+
+                # Reserve unlinked branches to prevent creating a duplicate PR
+                $result[$pull["headRefName"]] = $pull;
+
+            }
+
+        }
+
+        # Keep a display snapshot separate from action checks
+        $this->_summary = $result;
+
+        # Return the indexed pull requests
+        return $result;
+
+    }
+
+    /**
+     * Display And Optionally Resume Linked Work
+     *
+     * @param string $branch Current checkout
+     * @param bool $resume Whether to offer a branch switch
+     */
+    private function _browse(string $branch, bool $resume):void {
+
+        # Keep the dashboard read-only
+        if(!$resume){
+
+            # Compare with the last known main without fetching
+            [$ahead, $behind] = explode(
+                "\t",
+                $this->_git(
+                    "rev-list",
+                    "--left-right",
+                    "--count",
+                    "HEAD...refs/remotes/origin/main"
+                )
+            );
+
+            # Show uncommitted paths and the local divergence
+            printf(
+                "\n Compared with local origin/main    %s ahead · %s behind\n%s\n",
+                $ahead,
+                $behind,
+                $this->_changes()
+            );
+
+        }
+
+        # Show only resumable issues
+        $rows = array_values(
+            array_filter(
+                $this->_pulls(),
+                fn($pull) => $pull["issues"] !== []
+            )
+        );
+
+        # Show a helpful empty state
+        if($rows === []){
+
+            # Treat an empty list as a normal result
+            echo " No open CrazyPHP pull requests linked to open issues.\n";
+
+        }else{
+
+            # Explain the ordering
+            echo "\n Active issues · most recently updated first\n";
+
+        }
+
+        # Keep the dashboard detailed and the interactive rows compact
+        $choices = [];
+
+        # Prepare one choice per PR, even when several share an issue
+        foreach($rows as $index => $pull){
+
+            # Keep each resumable PR on one selectable line
+            if($resume){
+
+                # Identify the issue, PR and current checks
+                $choices[$index + 1] = sprintf(
+                    "%s%s · PR #%d · %s%s · %s",
+                    $pull["headRefName"] === $branch
+                        ? "● "
+                        : "",
+                    $pull["links"],
+                    $pull["number"],
+                    $pull["isDraft"]
+                        ? "Draft · "
+                        : "",
+                    $pull["ci"],
+                    $this->_label($pull["title"])
+                );
+
+                # Leave the full details to Repository status
+                continue;
+
+            }
+
+            # Identify the corresponding branch, reviews and checks
+            printf(
+                " %s %2d. %-10s PR #%-5d %-8s %-10s %s  %s\n       %s · updated %s\n",
+                $pull["headRefName"] === $branch
+                    ? "●"
+                    : " ",
+                $index + 1,
+                $pull["links"],
+                $pull["number"],
+                $pull["isDraft"]
+                    ? "Draft"
+                    : "Open",
+                $pull["ci"],
+                $pull["reviewDecision"] ?? "",
+                $this->_label($pull["title"]),
+                $this->_label($pull["headRefName"]),
+                substr($pull["updatedAt"], 0, 10)
+            );
+
+        }
+
+        # Offer a checkout only from Resume
+        if(
+            $resume &&
+            $rows !== []
+        ){
+
+            # Provide an explicit way back to the main menu
+            $choices[0] = "Back";
+
+            # Choose a PR by its row in the filtered list
+            $choice = $this->_select("Linked pull request", $choices);
+
+            # Allow the user to go back
+            if(
+                $choice !== "0" &&
+                $choice !== ""
+            ){
+
+                # Reject invalid selections
+                $this->_require(
+                    ctype_digit($choice) &&
+                    isset($rows[(int)$choice - 1]),
+                    "Invalid row."
+                );
+
+                # Get the selected pull request
+                $pull = $rows[(int)$choice - 1];
+
+                # Identify its internal branch
+                $target = $pull["headRefName"];
+
+                # Validate the destination before stashing work
+                $this->_require(
+                    $target !== "main" &&
+                    $this->_fetch($target) === $pull["headRefOid"],
+                    "The pull request changed. Refresh the list."
+                );
+
+                # Switch only when leaving the current branch
+                if($target !== $branch){
+
+                    # Check for unfinished work on the previous branch
+                    $changes = $this->_changes();
+
+                    # Review the files before stashing them
+                    if($changes !== ""){
+
+                        # Display every affected path
+                        echo $changes."\n";
+
+                        # Keep unfinished work on its original branch
+                        $this->_require(
+                            $this->_confirm("Stash these changes on $branch before switching?"),
+                            "Stayed on $branch."
+                        );
+
+                    }
+
+                    # Save the reviewed changes before switching
+                    $this->_prepareSwitch($branch, $changes);
+
+                    # Check out the selected PR
+                    $this->_switch($target);
+
+                }else if($this->_changes() === ""){
+
+                    # Fast-forward a clean checkout before restoring saved work
+                    $this->_switch($target);
+
+                }
+
+                # Show the issue context after switching
+                foreach($pull["issues"] as $issue){
+
+                    # Print the issue subject
+                    echo " #".$issue["number"]." ".$this->_label($issue["title"])."\n";
+
+                    # Show the description without terminal control characters
+                    echo " ".$this->_label($issue["bodyText"] ?? "")."\n";
+
+                }
+
+                # Provide the review and check details
+                echo " https://github.com/".self::REPOSITORY."/pull/".$pull["number"]."\n";
+
+            }
+
+        }
+
+    }
+
+    /** Private Methods | New Ideas
+     ******************************************************
+     */
+
+    /**
+     * Create An Issue And Start A Draft
+     *
+     * @param string $branch Branch to leave
+     */
+    private function _start(string $branch):void {
+
+        # Introduce the numbered form like CrazyCommand new
+        echo "\n".$this->_style("👋 New issue 👋")."\n\n";
+
+        # Read the issue subject
+        $subject = $this->_ask("1. Subject (blank to cancel) ?");
+
+        # Allow cancellation before collecting the description
+        $this->_require($subject !== "", "Cancelled.");
+
+        # Explain how to complete the multiline description
+        echo "2. Description (Enter for a new line, Enter twice to finish)\n";
+
+        # Edit all lines together when the terminal supports cursor movement
+        $draft = $this->_terminalInput($this->_editDescription(...));
+
+        # Prepare the description lines
+        $lines = [];
+
+        # Keep the original line reader for redirected input
+        if($draft === null){
+
+            # Finish on the first blank line
+            while(($line = $this->_ask("")) !== ""){
+
+                # Preserve each submitted line
+                $lines[] = $line;
+
+            }
+
+        }else if($draft !== ""){
+
+            # Share the edited lines with the preview and issue body
+            $lines = explode("\n", $draft);
+
+        }
+
+        # Cancel when the first line is blank
+        $this->_require($lines !== [], "Cancelled.");
+
+        # Preserve line breaks in the preview and on GitHub
+        $description = implode("\n", $lines);
+
+        # Offer the supported branch prefixes before contacting GitHub
+        $choice = $this->_select(
+            "3. Branch type <feature>",
+            self::TYPES + [
+                0    =>  "Cancel"
+            ]
+        );
+
+        # Allow cancellation without creating an issue
+        $this->_require($choice !== "0", "Cancelled.");
+
+        # Preserve typed prefixes and the default for line-oriented input
+        $type = self::TYPES[$choice] ?? (
+            $choice === ""
+                ? "feature"
+                : $choice
+        );
+
+        # Allow only known prefixes
+        $this->_require(
+            in_array($type, self::TYPES, true),
+            "Unsupported branch type."
+        );
+
+        # Check authentication before putting aside local work
+        $account = $this->_execute(
+            false,
+            "gh",
+            "api",
+            "user",
+            "--jq",
+            ".login"
+        );
+
+        # Review local changes before asking to publish the issue
+        $changes = $this->_changes();
+
+        # Choose whether to move the edits or stash them on the current branch
+        $move = $this->_chooseChanges($branch, $changes);
+
+        # Remember exactly which paths should follow the new branch
+        $carry = $move
+            ? $changes
+            : ""
+        ;
+
+        # Show the public issue and local checkout plan together
+        echo "\n".$this->_style("📝 Issue summary 📝")."\n\n";
+
+        # Align the preview without changing the submitted description
+        printf(
+            " Repository   %s (public)\n Account      @%s\n Subject      %s\n Description  %s\n Branch       %s from main (empty first commit)\n",
+            self::REPOSITORY,
+            $this->_label($account),
+            $this->_label($subject),
+            implode(
+                "\n              ",
+                array_map($this->_label(...), $lines)
+            ),
+            $type
+        );
+
+        # Explain where local changes will go before any operation starts
+        if($changes !== ""){
+
+            # Keep local edits separate from the empty starter commit
+            echo " Changes      ".(
+                $move
+                    ? "Move to the new branch (local only)"
+                    : "Stash on $branch"
+            )."\n";
+
+        }
+
+        # Separate the confirmation from the summary
+        echo "\n";
+
+        # Confirm the complete plan before making changes
+        $this->_require(
+            $this->_confirm("Publish this issue, create the branch and open a draft PR?"),
+            "Cancelled."
+        );
+
+        # Apply the reviewed plan only after confirmation
+        $this->_prepareSwitch($branch, $changes, $move);
+
+        # Detect conflicting upstream changes before creating anything on GitHub
+        if($carry !== ""){
+
+            # Fetch the same base that GitHub uses for new issue branches
+            $main = $this->_fetch("main");
+
+            # Test the switch without writing the index or working tree
+            try{
+
+                # Ask Git to check both local changes and untracked paths
+                $this->_git(
+                    "read-tree",
+                    "--dry-run",
+                    "-m",
+                    "-u",
+                    "HEAD",
+                    $main
+                );
+
+            }catch(RuntimeException $error){
+
+                # Clarify the result of a failed preflight
+                throw new RuntimeException(
+                    "Cannot safely move these changes onto origin/main. Your edits remain on $branch. No issue was created.",
+                    0,
+                    $error
+                );
+
+            }
+
+        }
+
+        # Create the public issue
+        $url = $this->_execute(
+            false,
+            "gh",
+            "issue",
+            "create",
+            "--title=".$subject,
+            "--body=".$description
+        );
+
+        # Keep the issue URL visible if a later step fails
+        echo " ".$url."\n";
+
+        # Extract the new issue number
+        $this->_require(
+            preg_match(
+                "~^https://github\.com/".self::REPOSITORY."/issues/([0-9]+)$~iD",
+                $url,
+                $match
+            ) === 1,
+            "Check the created issue URL before continuing."
+        );
+
+        # Identify the new issue
+        $number = $match[1];
+
+        # Derive a short valid Git branch name
+        $slug = trim(
+            substr(
+                (string)preg_replace(
+                    "/[^a-z0-9]+/",
+                    "-",
+                    strtolower($subject)
+                ),
+                0,
+                60
+            ),
+            "-"
+        )
+            ?: "idea"
+        ;
+
+        # Follow the repository's naming convention
+        $target = "$type/$number-$slug";
+
+        # Link the remote branch to the issue using GitHub's development relationship
+        $this->_execute(
+            true,
+            "gh",
+            "issue",
+            "develop",
+            $number,
+            "--base",
+            "main",
+            "--name",
+            $target
+        );
+
+        # Fetch the exact branch created by GitHub
+        $base = $this->_fetch($target);
+
+        # Recheck the source after GitHub has created the branch
+        $this->_checkWorktree($branch);
+
+        # Prevent unexpected edits from following the branch switch
+        $this->_require(
+            $this->_changes() === $carry,
+            "The file list changed. Review your work before switching to $target."
+        );
+
+        # Carry the index and working tree with Git's normal overwrite protections
+        $this->_switch($target, true);
+
+        # Require the exact remote starting point
+        $this->_require(
+            $this->_git("rev-parse", "HEAD") === $base,
+            "The new checkout changed. Review it before saving."
+        );
+
+        # Leave even partially staged edits out of the starter commit
+        $this->_execute(
+            true,
+            "git",
+            "commit",
+            "--allow-empty",
+            "--only",
+            "-m",
+            "Start work on #$number"
+        );
+
+        # Identify the new commit before pushing anything
+        $head = $this->_git("rev-parse", "HEAD");
+
+        # Block publication if a Git hook changed the commit or added any files
+        $this->_require(
+            $this->_git(
+                "rev-list",
+                "--parents",
+                "-1",
+                $head
+            ) === "$head $base" &&
+            $this->_git("rev-parse", "$head^{tree}") === $this->_git("rev-parse", "$base^{tree}"),
+            "The starter commit was not empty or its parent changed. Nothing was pushed. Review git status and git log."
+        );
+
+        # Explain how to publish the edits separately from the starter commit
+        if($carry !== ""){
+
+            # Confirm that files remain local
+            echo " Your edits are local on $target. Use Save or Finish when you are ready to publish them.\n";
+
+        }
+
+        # Publish only the starter commit
+        $this->_push($target, $head);
+
+        # Create the linked draft
+        $this->_draft($target, $number, $subject);
+
+    }
+
+    /**
+     * Open A Draft Pull Request
+     *
+     * @param string $branch Published branch
+     * @param string $number Issue number
+     * @param string $title Issue subject
+     */
+    private function _draft(string $branch, string $number, string $title):void {
+
+        # Use the project template with a single closing reference
+        $body = str_replace(
+            "## Issue and change",
+            "## Issue and change\n\nCloses #$number",
+            $this->_git(
+                "show",
+                "refs/remotes/origin/main:.github/pull_request_template.md"
+            )
+        );
+
+        # Require the closing link even when the template changes
+        $this->_require(
+            str_contains($body, "Closes #$number"),
+            "Check the pull request template before opening a draft."
+        );
+
+        # Create the draft from the already pushed branch
+        try{
+
+            # Supply all fields explicitly to avoid prompting for a fork or a push
+            $this->_execute(
+                true,
+                "gh",
+                "pr",
+                "create",
+                "--draft",
+                "--base",
+                "main",
+                "--head=".$branch,
+                "--title=".$title,
+                "--body=".$body
+            );
+
+            # Refresh the header after creating the new draft
+            $this->_summary = null;
+
+        }catch(RuntimeException $error){
+
+            # Make the recovery path clear without creating a duplicate issue
+            throw new RuntimeException(
+                "Draft unavailable for #$number. Your branch is pushed. Use Save after your first edit to retry. ".$error->getMessage()
+            );
+
+        }
+
+    }
+
+    /**
+     * Recover An Issue Branch Without A Draft
+     *
+     * @param string $branch Current branch
+     * @return array
+     */
+    private function _linkedIssue(string $branch):array {
+
+        # Prepare the linked issue
+        $result = [];
+
+        # Extract a candidate issue from our generated branch name
+        $this->_require(
+            preg_match("~^[a-z]+/([0-9]+)-~", $branch, $match) === 1,
+            "Start or resume an issue first."
+        );
+
+        # Ask GitHub to verify the actual linked branch
+        $query = <<<'GRAPHQL'
+            query($issue: Int!) {
+              repository(owner: "kekefreedog", name: "CrazyPHP") {
+                issue(number: $issue) {
+                  number title state
+                  linkedBranches(first: 50) { nodes { ref { name repository { nameWithOwner } } } }
+                }
+              }
+            }
+            GRAPHQL;
+
+        # Read the issue and its linked branches
+        $result = $this->_github(
+            "api",
+            "graphql",
+            "-F",
+            "issue=".$match[1],
+            "-f",
+            "query=".$query
+        )["data"]["repository"]["issue"] ?? [];
+
+        # Accept only an open issue with this exact GitHub branch
+        $this->_require(
+            ($result["state"] ?? "") === "OPEN" &&
+            array_filter(
+                $result["linkedBranches"]["nodes"],
+                fn($node) =>
+                    ($node["ref"]["name"] ?? "") === $branch &&
+                    $node["ref"]["repository"]["nameWithOwner"] === self::REPOSITORY
+            ) !== [],
+            "No open issue linked to this branch. Start or resume an issue first."
+        );
+
+        # Return the verified issue
+        return $result;
+
+    }
+
+    /** Private Methods | Verify And Publish
+     ******************************************************
+     */
+
+    /**
+     * Choose Whether To Run Local Checks
+     *
+     * @return void
+     */
+    private function _offerTests():void {
+
+        # Run the full suite and let any failed check stop the action
+        if($this->_confirm("Run PHPStan, PHPUnit and npm tests locally?", optional: true)){
+
+            # Execute the checks before continuing
+            $this->_tests();
+
+        }else{
+
+            # Make the skipped checks visible in the transcript
+            echo " Local checks skipped.\n";
+
+        }
+
+    }
+
+    /**
+     * Run The Local Checks
+     *
+     * @return void
+     */
+    private function _tests():void {
+
+        # Omit GitHub token environment variables from test processes
+        $command = [
+            "env",
+            "-u",
+            "GH_TOKEN",
+            "-u",
+            "GITHUB_TOKEN",
+            "-u",
+            "GH_ENTERPRISE_TOKEN",
+            "-u",
+            "GITHUB_ENTERPRISE_TOKEN"
+        ];
+
+        # Run the same PHP analysis as the repository
+        $this->_execute(
+            true,
+            ...[
+                ...$command,
+                "composer",
+                "analyse"
+            ]
+        );
+
+        # Run the PHP and HTTP test suites
+        $this->_execute(
+            true,
+            ...[
+                ...$command,
+                "composer",
+                "test"
+            ]
+        );
+
+        # Use the repository timezone for the browser tests
+        $this->_execute(
+            true,
+            ...[
+                ...$command,
+                "TZ=UTC",
+                "npm",
+                "test"
+            ]
+        );
+
+        # Report success only when every command succeeded
+        echo " Local checks passed.\n";
+
+    }
+
+    /**
+     * Push One Specific Commit
+     *
+     * @param string $branch Checked out branch
+     * @param string $head Approved commit
+     */
+    private function _push(string $branch, string $head):void {
+
+        # Confirm the repository and branch before pushing
+        $this->_checkWorktree($branch);
+
+        # Keep the protected branch out of all pushes
+        $this->_require(
+            $branch !== "main" &&
+            $this->_git("rev-parse", "HEAD") === $head,
+            "Refusing to push this checkout."
+        );
+
+        # Push only the approved commit without forcing a remote update
+        $this->_execute(
+            true,
+            "git",
+            "push",
+            "--no-follow-tags",
+            "origin",
+            "$head:refs/heads/$branch"
+        );
+
+    }
+
+    /**
+     * Save Work For The Current Issue
+     *
+     * @param string $branch Checked out branch
+     * @param bool $finish Continue to review and merge
+     */
+    private function _save(string $branch, bool $finish):void {
+
+        # Require an issue branch
+        $this->_require(
+            $branch !== "main",
+            "Start or resume an issue before saving. Direct pushes to main are disabled."
+        );
+
+        # Locate the existing PR or a development branch awaiting its first draft
+        $pull = $this->_pulls()[$branch] ?? null;
+
+        # Only a missing draft needs a separate issue lookup
+        $issue = null;
+
+        # Verify the issue when recovering a draft
+        if($pull === null){
+
+            # Get the GitHub development link
+            $issue = $this->_linkedIssue($branch);
+
+            # Identify the intended issue
+            echo " Draft for #".$issue["number"]." ".$this->_label($issue["title"])."\n";
+
+        }else{
+
+            # Never infer a PR link from text or a branch name
+            $this->_require(
+                $pull["issues"] !== [],
+                "This branch has no linked open CrazyPHP issue."
+            );
+
+            # Show the existing PR before modifying it
+            echo " ".$pull["links"]." · PR #".$pull["number"]." ".$this->_label($pull["title"])."\n";
+
+        }
+
+        # Refresh the destination for a non-destructive ancestry check
+        $remote = $this->_fetch($branch);
+
+        # Remember the original checkout
+        $before = $this->_git("rev-parse", "HEAD");
+
+        # Preserve unexpected remote changes
+        $this->_require(
+            $this->_git("merge-base", $remote, $before) === $remote,
+            "The remote branch changed. Sync it before saving."
+        );
+
+        # Preview outgoing commits
+        echo $this->_git("log", "--oneline", "$remote..HEAD")."\n";
+
+        # List files to be included
+        $changes = $this->_changes();
+
+        # Ask before altering the index
+        if($changes !== ""){
+
+            # Show every path, including untracked files
+            echo $changes."\n";
+
+            # Require approval to stage all displayed changes
+            $this->_require(
+                $this->_confirm(
+                    "Stage ALL listed changes for a public commit, including untracked files?"
+                ),
+                "Cancelled. No files staged."
+            );
+
+            # Refuse to add files that appeared while the user reviewed the list
+            $this->_require(
+                $this->_git("branch", "--show-current") === $branch &&
+                $this->_changes() === $changes,
+                "The file list changed. Review it again before staging."
+            );
+
+            # Stage all reviewed changes from the repository root
+            $this->_git("add", "--all");
+
+            # Reject whitespace errors and conflict markers
+            $this->_execute(
+                true,
+                "git",
+                "diff",
+                "--cached",
+                "--check"
+            );
+
+            # Display the staged changes before publishing
+            $this->_execute(
+                true,
+                "git",
+                "--no-pager",
+                "diff",
+                "--cached",
+                "--stat"
+            );
+
+        }
+
+        # Remember the exact staged tree
+        $tree = $this->_git("write-tree");
+
+        # Offer local checks before creating any work commit
+        $this->_offerTests();
+
+        # Require the same checkout even when local checks were skipped
+        $this->_checkWorktree($branch);
+
+        # Reject worktree, index or HEAD changes since staging
+        $this->_require(
+            $this->_git("rev-parse", "HEAD") === $before &&
+            $this->_git("write-tree") === $tree &&
+            $this->_git("diff", "--name-only") === "" &&
+            $this->_git("ls-files", "--others", "--exclude-standard") === "",
+            "Files changed after staging. Review git status and try again."
+        );
+
+        # Commit new work only when needed
+        if($tree !== $this->_git("rev-parse", "HEAD^{tree}")){
+
+            # Offer the full patch before the commit
+            if($this->_confirm("Review the staged diff?", optional: true)){
+
+                # Print the exact staged patch
+                $this->_execute(
+                    true,
+                    "git",
+                    "--no-pager",
+                    "diff",
+                    "--cached",
+                    "--no-ext-diff"
+                );
+
+            }
+
+            # Use the verified issue or the pull request covering multiple issues
+            $title = $issue["title"] ?? $pull["title"];
+
+            # Prefer the issue title when a pull request tracks one issue
+            if(
+                $pull !== null &&
+                count($pull["issues"]) === 1
+            ){
+
+                # Account for filtered issue keys
+                $title = array_values($pull["issues"])[0]["title"] ?? $title;
+
+            }
+
+            # Keep the suggested commit message on one terminal line
+            $default = "Commit for ".trim($this->_label($title));
+
+            # Offer a custom message without opening an editor
+            $message = $this->_ask($this->_style(" Commit message (Optional) [$default]"));
+
+            # Accept the suggested message on Enter
+            if($message === ""){
+
+                # Commit with the displayed subject
+                $message = $default;
+
+            }
+
+            # Reject changes made in another terminal during review
+            $this->_checkWorktree($branch);
+
+            # Commit only the reviewed index on its original parent
+            $this->_require(
+                $this->_git("write-tree") === $tree &&
+                $this->_git("rev-parse", "HEAD") === $before,
+                "The index or HEAD changed during review. Run Save again."
+            );
+
+            # Commit the staged tree
+            $this->_execute(
+                true,
+                "git",
+                "commit",
+                "-m",
+                $message
+            );
+
+        }
+
+        # Get the current commit, including retries after failed pushes
+        $head = $this->_git("rev-parse", "HEAD");
+
+        # Detect changes introduced by Git hooks
+        $this->_require(
+            $this->_git("rev-parse", "HEAD^{tree}") === $tree &&
+            $this->_changes() === "",
+            "The checkout changed. Run Save again before pushing."
+        );
+
+        # Ask before publishing local work or recreating a missing draft
+        if(
+            $remote !== $head ||
+            $pull === null
+        ){
+
+            # Preview the complete outgoing history
+            echo $this->_git("log", "--oneline", "$remote..HEAD")."\n";
+
+            # Describe the public destination
+            $this->_require(
+                $this->_confirm(
+                    "Publish $branch to ".self::REPOSITORY.(
+                        $pull
+                            ? "?"
+                            : " and open its draft PR?"
+                    )
+                ),
+                "Work retained locally."
+            );
+
+            # Push only the checked commit
+            $this->_push($branch, $head);
+
+            # Refresh CI for the new head
+            $this->_summary = null;
+
+        }
+
+        # Retry an interrupted draft only for a verified issue branch
+        if($issue !== null){
+
+            # Open the missing draft
+            $this->_draft($branch, (string)$issue["number"], $issue["title"]);
+
+        }
+
+        # Continue with the same commit when finishing
+        if($finish){
+
+            # Review and merge through GitHub
+            $this->_finish($branch, $head);
+
+        }else{
+
+            # Confirm successful synchronization
+            echo " Saved $branch at ".substr($head, 0, 10).".\n";
+
+        }
+
+    }
+
+    /**
+     * Verify A Pull Request Still Matches The Local Commit
+     *
+     * @param string $branch Current branch
+     * @param string $head Expected commit
+     * @return array
+     */
+    private function _verifiedPull(string $branch, string $head):array {
+
+        # Refresh GitHub state instead of trusting an old menu selection
+        $result = $this->_pulls()[$branch] ?? null;
+
+        # Require the expected head and a complete set of same-repository issue links
+        $this->_require(
+            $result !== null &&
+            $result["headRefOid"] === $head &&
+            $result["issues"] !== [] &&
+            $result["issues"] === $result["closingIssuesReferences"]["nodes"],
+            "Check the PR head and linked issues on GitHub before finishing."
+        );
+
+        # Return the verified pull request
+        return $result;
+
+    }
+
+    /**
+     * Finish The Current Issue Branch
+     *
+     * @param string $branch Current branch
+     * @param string $head Expected commit
+     */
+    private function _finish(string $branch, string $head):void {
+
+        # Identify the exact public change
+        $pull = $this->_verifiedPull($branch, $head);
+
+        # Use a numeric PR identifier for every GitHub operation
+        $number = (string)$pull["number"];
+
+        # Reject the empty starter commit
+        $base = $this->_fetch("main");
+
+        # Check for actual changes relative to the branch point
+        $this->_require(
+            $this->_git("diff", "--name-only", "$base...$head") !== "",
+            "There are no changes to merge."
+        );
+
+        # Show the final diff summary
+        $this->_execute(
+            true,
+            "git",
+            "--no-pager",
+            "diff",
+            "--stat",
+            "$base...$head"
+        );
+
+        # Show the public review location
+        echo " https://github.com/".self::REPOSITORY."/pull/$number\n";
+
+        # Offer a review without leaving the terminal
+        if($this->_confirm("Read the full PR diff?")){
+
+            # Display all changes in the proposed commit range
+            $this->_execute(
+                true,
+                "git",
+                "--no-pager",
+                "diff",
+                "--no-ext-diff",
+                "$base...$head"
+            );
+
+        }
+
+        # Publish a draft for review only on request
+        if($pull["isDraft"]){
+
+            # Require explicit intent before notifying reviewers
+            $this->_require(
+                $this->_confirm("Mark PR #$number ready for review?"),
+                "Kept PR #$number as a draft."
+            );
+
+            # Transition the draft through GitHub
+            $this->_execute(
+                true,
+                "gh",
+                "pr",
+                "ready",
+                $number
+            );
+
+        }
+
+        # Let GitHub evaluate its own required checks
+        echo " Waiting for required checks on ".substr($head, 0, 10).". Run Finish again to retry interrupted checks.\n";
+
+        # Give GitHub time to register workflows after a push
+        for(
+            $attempt = 0;
+            $attempt < 6 &&
+            $pull["ci"] === "NO CHECKS";
+            $attempt++
+        ){
+
+            # Avoid polling the API continuously
+            sleep(5);
+
+            # Check that the selected PR still refers to this commit
+            $progress = $this->_verifiedPull($branch, $head);
+
+            # Stop once the first check appears
+            if($progress["ci"] !== "NO CHECKS"){
+
+                # Delegate progress reporting to the GitHub CLI
+                break;
+
+            }
+
+        }
+
+        # Stop on unavailable or failed required checks
+        $this->_execute(
+            true,
+            "gh",
+            "pr",
+            "checks",
+            $number,
+            "--required",
+            "--watch",
+            "--fail-fast"
+        );
+
+        # Revalidate the head and all issue links after waiting
+        $latest = $this->_verifiedPull($branch, $head);
+
+        # Wait for additional workflows that started later
+        if(
+            $latest["ci"] === "PENDING" ||
+            $latest["ci"] === "EXPECTED"
+        ){
+
+            # Surface optional check failures before merging
+            $this->_execute(
+                true,
+                "gh",
+                "pr",
+                "checks",
+                $number,
+                "--watch",
+                "--fail-fast"
+            );
+
+            # Read the completed result
+            $latest = $this->_verifiedPull($branch, $head);
+
+        }
+
+        # Refuse to override reviews, conflicts, failed CI or branch protection
+        $this->_require(
+            $latest["number"] === $pull["number"] &&
+            $latest["issues"] === $pull["issues"] &&
+            !$latest["isDraft"] &&
+            $latest["mergeStateStatus"] === "CLEAN" &&
+            $latest["ci"] === "SUCCESS" &&
+            $latest["reviewDecision"] !== "CHANGES_REQUESTED" &&
+            $latest["reviewDecision"] !== "REVIEW_REQUIRED",
+            "GitHub has not cleared this PR for merging. Check reviews, CI and branch protection."
+        );
+
+        # Show every issue that GitHub will close
+        $this->_require(
+            $this->_confirm(
+                "Squash merge PR #$number into main and close ".$latest["links"]."?"
+            ),
+            "PR #$number remains open."
+        );
+
+        # Leave new local changes in place
+        $this->_checkWorktree($branch);
+
+        # Require the same clean checkout before merging
+        $this->_require(
+            $this->_changes() === "" &&
+            $this->_git("rev-parse", "HEAD") === $head,
+            "The local checkout changed. Run Finish again."
+        );
+
+        # Require GitHub to compare the head atomically with the approved commit
+        $this->_execute(
+            true,
+            "gh",
+            "pr",
+            "merge",
+            $number,
+            "--squash",
+            "--match-head-commit",
+            $head
+        );
+
+        # A queued or pending merge must leave issues and branches intact
+        $merged = $this->_github(
+            "pr",
+            "view",
+            $number,
+            "--json",
+            "state,headRefOid"
+        );
+
+        # Verify the merge before returning to main
+        $this->_require(
+            $merged["state"] === "MERGED" &&
+            $merged["headRefOid"] === $head,
+            "Merge still pending. Check PR #$number on GitHub."
+        );
+
+        # Report the confirmed result before local maintenance
+        echo " Merged PR #$number.\n";
+
+        # Refresh the default branch
+        $this->_fetch("main");
+
+        # Never move uncommitted changes across branches
+        $this->_require(
+            $this->_changes() === "",
+            "New local changes found. Switch to main when ready."
+        );
+
+        # Fast-forward main and offer any saved work
+        $this->_switch("main");
+
+        # Verify GitHub's automatic issue closure after merging
+        foreach($latest["issues"] as $issue){
+
+            # Read the linked issue directly
+            $state = $this->_github(
+                "issue",
+                "view",
+                (string)$issue["number"],
+                "--json",
+                "state"
+            );
+
+            # Avoid force-closing issues if an external change removed a link
+            echo " Issue #".$issue["number"]." ".(
+                $state["state"] === "CLOSED"
+                    ? "closed."
+                    : "is still open. Check its link on GitHub."
+            )."\n";
+
+        }
+
+    }
+
+}
+
+# Restrict the developer tool to the terminal
+if(PHP_SAPI !== "cli"){
+
+    # Do not expose repository information over HTTP
+    exit(1);
+
+}
+
+# Start the standalone command
+try{
+
+    # Run CrazyDev
+    (new CrazyDev())->run($_SERVER["argv"] ?? []);
+
+}catch(Throwable $error){
+
+    # Report setup failures without dumping command arguments or credentials
+    fwrite(STDERR, $error->getMessage()."\n");
+
+    # Signal failure to the calling terminal
+    exit(1);
+
+}

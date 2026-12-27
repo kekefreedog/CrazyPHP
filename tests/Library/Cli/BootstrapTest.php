@@ -14,8 +14,8 @@ namespace Tests\Library\Cli;
  * Dependances
  */
 use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
-use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Model\Partial\Delete as DeletePartial;
+use PHPUnit\Framework\Attributes\TestWith;
 use CrazyPHP\Library\File\Partial;
 use PHPUnit\Runner\CodeCoverage;
 use CrazyPHP\Library\File\File;
@@ -95,22 +95,46 @@ CLIENT);
      */
 
     /**
-     * Test Every Entrypoint Exposes Global Options
+     * Test Every Application Entrypoint Exposes Global Options
      *
      * @return void
      */
-    public function testEveryEntrypointExposesGlobalOptions():void {
+    public function testEveryApplicationEntrypointExposesGlobalOptions():void {
 
-        # Help requires no confirmation and never invokes Docker by default
+        # Check each entrypoint that runs the application bootstrap
         foreach(glob(dirname(__DIR__, 3)."/bin/Crazy*") as $entry){
-            [$status, $output, $error] = $this->_run(basename($entry), [
-                "--help"
-            ]);
+
+            # Leave the standalone repository command to CrazyDevTest
+            if(basename($entry) === "CrazyDev"){
+
+                # Skip application-only flags and bootstrap coverage
+                continue;
+
+            }
+
+            # Request help without starting the application
+            [$status, $output, $error] = $this->_run(
+                basename($entry),
+                [
+                    "--help"
+                ]
+            );
+
+            # Require successful help output
             $this->assertSame(0, $status, $error);
+
+            # Check runtime selection
             $this->assertStringContainsString("--docker", $output);
+
+            # Check confirmation bypass
             $this->assertStringContainsString("--yes", $output);
+
+            # Reject interactive prompts during help
             $this->assertStringNotContainsString("[y/N]", $output);
+
         }
+
+        # Verify that help never started Docker
         $this->assertFileDoesNotExist($this->_root."/calls");
 
     }

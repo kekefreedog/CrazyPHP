@@ -33,6 +33,7 @@ parameters:
         - src
         - bin/CrazyAsset
         - bin/CrazyCommand
+        - bin/CrazyDev
         - bin/CrazyDocker
         - bin/CrazyFront
         - bin/CrazyMigration

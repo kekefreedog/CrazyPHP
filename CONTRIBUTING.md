@@ -371,12 +371,18 @@ or database combinations when reviewing image updates.
 
 ### CLI coverage
 
-When PHPUnit uses PCOV, the CLI bootstrap tests collect coverage from the
-real PHP entrypoints in their temporary projects. The test runner imports
-each command's lines before deleting the project. Ordinary test runs and
-other coverage drivers run the same commands without this extra collection.
+When PHPUnit uses PCOV, the CLI bootstrap tests collect coverage for the
+framework code in `src/` that the application commands run in temporary
+projects. The test runner imports those lines before deleting each project.
+Ordinary test runs and other coverage drivers run the same commands
+without this extra collection.
 If you load PCOV through a custom ini file, include its directory in
 `PHP_INI_SCAN_DIR` so the child interpreters load the extension too.
+
+Run `php vendor/bin/phpunit tests/Library/Cli/CrazyDevTest.php` to test
+`bin/CrazyDev` with a disposable Git repository and a local remote. The tests
+simulate GitHub, Composer and npm. The standalone command runs outside the
+application bootstrap and the PHP coverage report remains scoped to `src/`.
 
 ### SQL integration tests
 
@@ -409,7 +415,8 @@ php vendor/bin/phpunit --fail-on-skipped --fail-on-empty-test-suite \
 ### Static analysis
 
 Run `composer analyse` from the framework root. The [PHPStan configuration](phpstan.neon)
-checks `src/` and the seven CLI entrypoints at level 3 for PHP 8.3 through 8.5.
+checks `src/`, the seven application commands and `bin/CrazyDev` at level 3
+for PHP 8.3 through 8.5.
 The [baseline](phpstan-baseline.neon) records existing diagnostics by file,
 message, identifier and count. Fix new findings before merging. When a fix
 removes a recorded finding, reduce its count or delete its entry and rerun
