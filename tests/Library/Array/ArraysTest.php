@@ -752,4 +752,177 @@ class ArraysTest extends TestCase{
 
     }
 
+    /**
+     * Test Nested Request Transformations
+     *
+     * @return void
+     */
+    public function testNestedRequestTransformations():void {
+
+        # Prepare mixed request data
+        $data = [
+            "old_group"    =>  [
+                "key"        =>  "old label",
+                "values"     =>  [
+                    "0",
+                    "-17",
+                    "12.5",
+                    "text"
+                ],
+                "enabled"    =>  false
+            ]
+        ];
+
+        # Update keys and values in a copy
+        $renamed = Arrays::replace("old", "new", $data, true);
+
+        # Keep the original value untouched
+        $this->assertSame("old label", $data["old_group"]["key"]);
+
+        # Rename nested content
+        $this->assertSame("new label", $renamed["new_group"]["key"]);
+
+        # Preserve non-string values
+        $this->assertFalse($renamed["new_group"]["enabled"]);
+
+        # Replace text in place without changing keys
+        Arrays::stringReplaceRecursively("old", "updated", $data);
+
+        # Update the intended value
+        $this->assertSame("updated label", $data["old_group"]["key"]);
+
+        # Normalize only integer values
+        $this->assertSame([
+            0,
+            -17,
+            "12.5",
+            "text"
+        ], Arrays::convertStringsToIntegers($data)["old_group"]["values"]);
+
+        # Remove fields across the original and updated groups
+        $rows = $data + $renamed;
+
+        # Omit an individual field
+        Arrays::removeColumn($rows, "enabled");
+
+        # Omit a list of fields
+        Arrays::removeColumn($rows, [
+            "values",
+            "absent"
+        ]);
+
+        # Retain only the requested labels
+        $this->assertSame([
+            "old_group"    =>  [
+                "key"    =>  "updated label"
+            ],
+            "new_group"    =>  [
+                "key"    =>  "new label"
+            ]
+        ], $rows);
+
+    }
+
+    /**
+     * Test Missing Paths
+     *
+     * Avoid mutating arrays when no path is specified.
+     *
+     * @return void
+     */
+    public function testMissingPaths():void {
+
+        # Prepare an empty document
+        $data = Arrays::mergeMultidimensionalArrays();
+
+        # Attempt to fill an empty key
+        Arrays::fill($data, "", 42);
+
+        # Check empty path detection
+        $this->assertFalse(Arrays::has($data));
+
+        # Reject an empty key
+        $this->assertFalse(Arrays::setKey($data, "", 42));
+
+        # Check empty replacement
+        $this->assertSame([], Arrays::stringReplaceRecursively("", "", $data));
+
+        # Check root retrieval
+        $this->assertSame([], Arrays::getKey($data));
+
+        # Check an absent key
+        $this->assertFalse(Arrays::hasKey($data));
+
+        # Set a scalar leaf
+        $data["leaf"] = 42;
+
+        # Read through the leaf
+        $this->assertNull(Arrays::getKey($data, "leaf.name"));
+
+        # Match a missing nested value
+        $this->assertSame([], Arrays::filterByKeyMD([
+            $data
+        ], "missing.name", "unused"));
+
+    }
+
+    /**
+     * Test Object Removal
+     *
+     * Keep entries with missing or distinct property values.
+     *
+     * @return void
+     */
+    public function testObjectRemoval():void {
+
+        # Build a mixed collection
+        $items = [
+            (object) [
+                "key"    =>  1
+            ],
+            (object) [
+                "key"    =>  "1"
+            ],
+            []
+        ];
+
+        # Check strict removal and reindexing
+        $this->assertSame(array_slice($items, 1), Arrays::removeByKey($items, "key", 1));
+
+    }
+
+    /**
+     * Test Scalar Replacements
+     *
+     * Preserve non-string values and retain colliding values when appending.
+     *
+     * @return void
+     */
+    public function testScalarReplacements():void {
+
+        # Check string replacement
+        $this->assertSame("beta", Arrays::replace("alpha", "beta", "alpha"));
+
+        # Check numeric identity
+        $this->assertSame(1, Arrays::replace("1", "2", 1));
+
+        # Merge matching keys
+        $merged = Arrays::mergeMultidimensionalArraysBis(
+            true,
+            [
+                "key"    =>  "a"
+            ],
+            [
+                "key"    =>  "b"
+            ]
+        );
+
+        # Verify both values survive
+        $this->assertSame([
+            "KEY"    =>  "a",
+            0        =>  "b"
+        ], Arrays::changeKeyCaseRecursively($merged, -1));
+
+    }
+
 }

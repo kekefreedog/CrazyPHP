@@ -69,6 +69,30 @@ class ArrayOperationTest extends TestCase {
      */
 
     /**
+     * Test Empty Search
+     *
+     * @return void
+     */
+    public function testEmptySearch():void {
+
+        # Prepare rows with distinct labels
+        $rows = [
+            [
+                "label"    =>  "Review"
+            ],
+            [
+                "label"    =>  "Publish"
+            ]
+        ];
+
+        # Leave the collection intact when a search control is cleared
+        $this->assertSame($rows, ArrayOperation::filter($rows, [
+            "label"    =>  ""
+        ]));
+
+    }
+
+    /**
      * Test Parse Equal
      * 
      * Test parseEqual function
@@ -658,6 +682,33 @@ class ArrayOperationTest extends TestCase {
         # Check
         $this->assertEquals([
             1    =>  $input[1]
+        ], $filtered);
+
+    }
+
+    /**
+     * Test Exclusive Range
+     *
+     * Exclude both endpoints and retain the original outer row keys.
+     *
+     * @return void
+     */
+    public function testExclusiveRange():void {
+
+        # Create ordered samples
+        $rows = array_map(static fn(int $id):array => [
+            "id"    =>  $id
+        ], range(1, 4));
+
+        # Filter out the closed interval
+        $filtered = ArrayOperation::filter($rows, [
+            "id"    =>  "![2:3]"
+        ]);
+
+        # Check both retained rows
+        $this->assertSame([
+            0    =>  $rows[0],
+            3    =>  $rows[3]
         ], $filtered);
 
     }

@@ -354,12 +354,12 @@ import Crazyurl from './Crazyurl';
      * 
      * Get current page
      * 
-     * @return object
+     * @return {Crazypage|null} Current page after registration
      */
-    public getCurrent = ():Object => {
+    public getCurrent = ():Crazypage|null => {
 
-        // Return object
-        return Object;
+        // Return the active page instance
+        return this.currentPage;
 
     }
 

@@ -490,6 +490,126 @@ class FrontRunTest extends TestCase {
 
     }
 
+    /**
+     * Test Script Without Mode
+     *
+     * Derive the build mode from the selected script when no explicit flag is present.
+     *
+     * @return void
+     */
+    public function testScriptWithoutMode():void {
+
+        # Configure Vite
+        $this->_front("vite");
+
+        # Define scripts without explicit modes
+        file_put_contents($this->_root."/package.json", '{"scripts":{"dev":"vite","build":"vite build"}}');
+
+        # Check the non-interactive interface
+        $this->assertSame([], Run::getRequiredValues());
+
+        # Select the default production script
+        $run = new Run([], $this->_runtime);
+
+        # Prepare the production build
+        $run->setScript("build")->runCheckIfWatch();
+
+        # Check production mode
+        $this->assertSame("production", Config::getValue("Front.lastBuild.mode"));
+
+        # Switch to the development script
+        $run->setScript("dev")->runCheckIfWatch();
+
+        # Check development mode
+        $this->assertSame("development", Config::getValue("Front.lastBuild.mode"));
+
+        # Execute without flags
+        $run->runFrontScript();
+
+        # Check the command has no argument separator
+        $this->assertSame([
+            "run",
+            "dev"
+        ], $this->_runtime->commands[0][1]);
+
+    }
+
+    /**
+     * Test Missing Frontend
+     *
+     * Stop before attempting npm installation when no frontend exists.
+     *
+     * @return void
+     */
+    public function testMissingFrontend():void {
+
+        # Check the missing configuration message
+        $this->expectExceptionMessage("No frontend configured");
+
+        # Run the frontend command
+        (new Run([], $this->_runtime))->run();
+
+    }
+
+    /**
+     * Test Missing Manifest
+     *
+     * Stop before invoking npm when the manifest is absent.
+     *
+     * @return void
+     */
+    public function testMissingManifest():void {
+
+        # Configure a frontend
+        $this->_front("vite");
+
+        # Remove only the temporary manifest
+        unlink($this->_root."/package.json");
+
+        # Check the missing manifest message
+        $this->expectExceptionMessage("No package.json found");
+
+        # Validate the script
+        (new Run([], $this->_runtime))->setScript("build");
+
+    }
+
+    /**
+     * Test Failed Phase Without Snapshot
+     *
+     * Report a failed external build even when the previous build snapshot was lost.
+     *
+     * @return void
+     */
+    public function testFailedPhaseWithoutSnapshot():void {
+
+        # Configure a frontend
+        $this->_front("vite");
+
+        # Save the phase
+        $phase = getenv(Run::PHASE_ENV);
+
+        # Simulate failed host compilation
+        try{
+
+            # Select failure recovery
+            putenv(Run::PHASE_ENV."=failed");
+
+            # Check the failure message
+            $this->expectExceptionMessage("failed or was stopped");
+
+            # Run the recovery phase
+            (new Run([], $this->_runtime))->runFrontScript();
+
+        }finally{
+
+            # Restore the original phase
+            putenv(Run::PHASE_ENV.($phase === false ? "" : "=".$phase));
+
+        }
+
+    }
+
 }
 
 /** Fake compiler that writes observable build outputs. */

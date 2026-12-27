@@ -305,94 +305,21 @@ class Package{
      */
     public static function setValue(string $key = "", mixed $data = [], bool $createIfNotExists = true, string $path = self::PATH["package.json"]):void {
 
-        # Parse key
-        $key = str_replace(FileConfig::SEPARATOR, "___", $key);
-
-        # Explode keys 
-        $keys = explode("___", $key);
-
-        # Check config file
-        if(!$path || empty($keys))
-
-            # Stop script
-            return;
-
-        # Check not multiple file
-        if(!File::exists($path))
-
-            # New Exception
-            throw new CrazyException(
-                "No config file found for \"".$keys[0]."\".", 
-                500,
-                [
-                    "custom_code"    =>  "package-001",
-                ]
-            );
-
-        # Open File
-        $fileData = Json::open($path);
-
-        # Check if is array
-        if(!is_array($fileData))
-
-            # New Exception
-            throw new CrazyException(
-                "package.json isn't valid... Array awaited !", 
-                500,
-                [
-                    "custom_code"    =>  "package-011",
-                ]
-            );
-
-        
-
-        # Declare cursor
-        $cursor = &$fileData;
-
-        # Iteration filedata
-        $i=0;while(isset($keys[$i])){
-
-            # Check cursor.key isset
-            if(!isset($cursor[$keys[$i]]))
-
-                # Check if key should be create
-                if($createIfNotExists)
-
-                    # Create key
-                    $cursor[$keys[$i]] = [];
-
-                # Else
-                else
-
-                    # Exit
-                    return;
-
-            # Update the cursor
-            $cursor = &$cursor[$keys[$i]];
-
-        $i++;}
-
-        # Set value in cursor
-        $cursor = $data;
-
-        # Set last resultCursor
-        $result = $fileData;
-
-        # Set value
-        Json::set($path, $result, true);
+        # Share the nested manifest writer while retaining the npm target path
+        Composer::setValue($key, $data, $createIfNotExists, $path);
 
     }
 
     
     /**
-     * Read value in package.json
+     * Update values in the npm manifest.
      *
-     * @param array $values Values to update on composer.json
-     * @param bool $createIfNotExists create parameter if doesn't exists
-     * @param string $file File composer.json
+     * @param array $values Values to update
+     * @param bool $createIfNotExists Create missing parameters
+     * @param string $file Target manifest
      * @return array
      */
-    public static function update(array $values = [], bool $createIfNotExists = false, string $file = "composer.json"):array{
+    public static function update(array $values = [], bool $createIfNotExists = false, string $file = "package.json"):array{
 
         # Check parameter in path
         if(array_key_exists($file, self::PATH))
@@ -776,14 +703,7 @@ class Package{
             : "dependencies"
         ;
 
-        # Set package in package.json
-        static::update([
-            "devDependencies"    =>  [
-
-            ]
-        ]);
-
-        # Set value in package.json
+        # Create the selected dependency group directly in package.json
         static::setValue("$parent.$key", $value);
 
     }
@@ -830,9 +750,12 @@ class Package{
                         # Continie
                         continue; 
 
-                    # Push into result 
+                    # Strip only installation directories and retain scoped names
+                    $packageName = preg_replace('~^(?:.*/)?node_modules/~', '', $name);
+
+                    # Push into result
                     $dependencies[] = [
-                        'name'           =>  ltrim($name, 'node_modules/'),
+                        'name'           =>  $packageName,
                         'version'        =>  $data['version'] ?? '',
                         'description'    =>  $data['description'] ?? '',
                         'url'            =>  isset($data['funding']['url']) ? str_replace([

@@ -139,10 +139,105 @@ class BootstrapTest extends TestCase {
             ], Yaml::open($root."/docker/config/Database.yml"));
             $this->assertFileDoesNotExist($root."/config/Database.yml");
 
+            # Prepare an external endpoint and a disabled driver
+            $external = [
+                "Database"    =>  [
+                    "collection"    =>  [
+                        "mysql"      =>  false,
+                        "mongodb"    =>  [
+                            "host"    =>  "external.test",
+                            "port"    =>  27019
+                        ]
+                    ]
+                ]
+            ];
+
+            # Supply the local configuration
+            mkdir($root."/config", 0700);
+
+            # Persist the external endpoint
+            Yaml::create($root."/config/Database.yml", $external);
+
+            # Skip initialization for unmanaged drivers
+            Bootstrap::run();
+
+            # Copy external settings into the runtime configuration
+            self::assertSame($external, Yaml::open($root."/docker/config/Database.yml"));
+
         }finally{
 
             # Remove only the fixture and restore framework path resolution
             File::removeAll($root);
+            Env::reset();
+
+        }
+
+    }
+
+    /**
+     * Invalid Managed Settings
+     *
+     * Stop before connecting to a service with missing or malformed settings.
+     *
+     * @return void
+     */
+    public function testInvalidManagedSettings():void {
+
+        # Prepare an isolated application directory
+        $root = sys_get_temp_dir()."/crazy-bootstrap-".bin2hex(random_bytes(6));
+
+        # Keep the temporary configuration private
+        mkdir($root."/config", 0700, true);
+
+        # Resolve all application files under the temporary root
+        Env::set([
+            "app_root"         =>  $root,
+            "crazyphp_root"    =>  dirname(__DIR__, 4)
+        ]);
+
+        # Always release the project directory
+        try{
+
+            # Test validation before a connection is attempted
+            foreach([
+                "database: []"                                  =>  "database names",
+                "database: ['bad;name']"                        =>  "Invalid database name",
+                "database: [demo]\n      users: [{login: x}]"    =>  "login and password"
+            ] as $settings => $message){
+
+                # Write only the endpoint and settings relevant to this case
+                file_put_contents(
+                    $root."/config/Database.yml",
+                    "Database:\n  collection:\n    mariadb:\n      docker: {service: {name: database}}\n      ".$settings."\n"
+                );
+
+                # Check that the bootstrap rejects these inputs
+                try{
+
+                    # Start the real validation sequence
+                    Bootstrap::run();
+
+                    # Require a validation failure
+                    $this->fail("Unexpected database preparation");
+
+                }catch(RuntimeException $exception){
+
+                    # Identify the specific misconfiguration
+                    $this->assertStringContainsString($message, $exception->getMessage());
+
+                }
+
+            }
+
+            # Never persist an invalid configuration
+            $this->assertFileDoesNotExist($root."/docker/config/Database.yml");
+
+        }finally{
+
+            # Remove fixture files
+            File::removeAll($root);
+
+            # Release the temporary root
             Env::reset();
 
         }

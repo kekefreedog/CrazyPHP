@@ -103,4 +103,87 @@ class DateTimeTest extends TestCase {
 
     }
 
+    /**
+     * Calendar Components
+     *
+     * Round trip valid numeric strings and preserve the leap day.
+     *
+     * @return void
+     */
+    public function testCalendarComponents():void {
+
+        # Format numeric strings
+        $date = DateTime::mergeDate("2024", "2", "29");
+
+        # Check the padding
+        $this->assertSame("2024-02-29", $date);
+
+        # Read numeric components
+        $this->assertSame([
+
+            2024,
+
+            2,
+
+            29
+
+        ], DateTime::explodeDate($date));
+
+        # Reject impossible dates
+        $this->expectException(\InvalidArgumentException::class);
+
+        # Check a non-leap year
+        DateTime::mergeDate(2023, 2, 29);
+
+    }
+
+    /**
+     * Incomplete Date
+     *
+     * Reject missing date components.
+     *
+     * @return void
+     */
+    public function testIncompleteDate():void {
+
+        # Require the documented exception
+        $this->expectException(\InvalidArgumentException::class);
+
+        # Omit the day
+        DateTime::explodeDate("2024-02");
+
+    }
+
+    /**
+     * Current Date And Time
+     *
+     * Check the local date and monotonic clock independently.
+     *
+     * @return void
+     */
+    public function testCurrentDateAndTime():void {
+
+        # Read the current calendar date
+        $before = date("Y/m/d");
+
+        # Read the initial clock
+        $start = DateTime::getCurrent();
+
+        # Read the framework date
+        $current = DateTime::currentYearMonthDay();
+
+        # Check elapsed time
+        $this->assertGreaterThanOrEqual($start, DateTime::getCurrent());
+
+        # Allow a midnight transition
+        $this->assertContains($current, [
+
+            $before,
+
+            date("Y/m/d")
+
+        ]);
+
+    }
+
 }

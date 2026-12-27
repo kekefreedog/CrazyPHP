@@ -66,8 +66,8 @@ class Extension {
         # Get first key
         $key = array_key_first($properties);
 
-        # Check key is equal to name
-        if($key !== ($this->_properties["name"] ?? false))
+        # Compare the manifest key with the supplied extension name
+        if(!is_string($key) || $key === "" || $key !== ($properties[$key]["name"] ?? null))
 
             # Error
             throw new CrazyException(
@@ -94,7 +94,7 @@ class Extension {
         $this->_name = $this->_properties["name"];
 
         # Set description
-        $this->_description = $this->_properties["description"] ?? [];
+        $this->_description = $this->_properties["description"] ?? "";
 
     }
 

@@ -46,7 +46,7 @@ class ApiV2Update extends Controller {
         $id = (string) self::getParametersUrl("id");
 
         # Get data
-        $data = self::getHttpRequestData();
+        $data = self::_getModelRequestData();
 
         # Declare content
         $content = self::Model()

@@ -195,11 +195,10 @@ class Model implements CrazyModel {
      */
     public function readAttributes(?array $options = null):self {
 
-        # Set attributes as values
+        # Defer execution to the chained read so the driver retains its metadata request
         $this->driver
             ->setAttributesAsValues()
             ->forceSummary($options["summary"] ?? null)
-            ->run()
         ;
 
         # Return instance

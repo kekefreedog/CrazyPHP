@@ -15,8 +15,10 @@ namespace Tests\E2E\Support;
 /**
  * Dependencies
  */
-use Tests\E2E\Scenario\Scenario;
+use SebastianBergmann\CodeCoverage\Data\RawCodeCoverageData;
+use PHPUnit\Runner\CodeCoverage;
 use Symfony\Component\Yaml\Yaml;
+use Tests\E2E\Scenario\Scenario;
 use RuntimeException;
 
 /**
@@ -426,14 +428,78 @@ class Workspace {
      */
     private function _step(string $step, array $options):self {
 
-        # Run the generator in its own process
-        $this->run([
-            PHP_BINARY,
-            __DIR__."/step.php",
-            $step,
-            $this->root,
-            json_encode($options, JSON_THROW_ON_ERROR)
-        ]);
+        # Only collect child data when PHPUnit is measuring lines with PCOV
+        $runner = CodeCoverage::instance();
+
+        # Prepare the interpreter and any startup options
+        $command = [
+            PHP_BINARY
+        ];
+
+        # Keep each step's temporary report outside the generated project
+        $report = null;
+
+        # Check the active driver before requiring PCOV in a child
+        if($runner->isActive() && $runner->codeCoverage()->driverIsPcov()){
+
+            # Reserve a separate file for this scenario and generator
+            $report = tempnam(sys_get_temp_dir(), "crazyphp-e2e-");
+
+            # Reject a missing report destination
+            if($report === false)
+
+                # Avoid reporting a successful run with incomplete coverage
+                throw new RuntimeException("Could not create the generator coverage file.");
+
+            # Limit collection to the checkout even when the child runs in a generated app
+            array_push($command, "-d", "pcov.directory=".dirname(__DIR__, 3)."/src");
+
+        }
+
+        # Release the report even if the generator or the import fails
+        try{
+
+            # Supply the optional destination after the usual wizard arguments
+            array_push(
+                $command,
+                __DIR__."/step.php",
+                $step,
+                $this->root,
+                json_encode($options, JSON_THROW_ON_ERROR)
+            );
+
+            # Include the destination only for instrumented steps
+            if($report !== null)
+
+                # Request the child line map
+                $command[] = $report;
+
+            # Run the generator in its own process
+            $this->run($command);
+
+            # Attribute the child lines to the current PHPUnit scenario
+            if($report !== null){
+
+                # Decode the same line map used by PHPUnit's PCOV driver
+                $lines = json_decode(file_get_contents($report), true, 512, JSON_THROW_ON_ERROR);
+
+                # Merge using PHPUnit's configured source filter and executable lines
+                $runner
+                    ->codeCoverage()
+                    ->append(RawCodeCoverageData::fromXdebugWithoutPathCoverage($lines))
+                ;
+
+            }
+
+        }finally{
+
+            # Remove the temporary map after importing it
+            if($report !== null)
+
+                # Discard data from this step only
+                unlink($report);
+
+        }
 
         # Return workspace
         return $this;

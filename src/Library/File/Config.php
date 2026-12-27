@@ -38,137 +38,38 @@ class Config{
      */
 
     /**
-     * Get
-     * 
-     * Get single of multiple config 
-     * 
-     * @param string|array $inputs Name of config(s)
+     * Get Configuration
+     *
+     * Return the requested keys as a nested array, resolving references together.
+     *
+     * @param string|array $inputs Configuration keys
      * @return array
      */
     public static function get(string|array $inputs = ""):array {
 
-        # Declare result
+        # Start with an empty selection
         $result = [];
 
-        # Check input
-        if(empty($inputs))
+        # Read each key from its cached document
+        foreach((array) $inputs as $input){
 
-            # Return result
-            return $result;
+            # Retrieve the raw value before resolving references
+            $value = self::_readValue($input);
 
-        # Check is array
-        if(!is_array($inputs))
+            # Preserve false, zero and empty arrays while omitting absent keys
+            if($value !== null){
 
-            # Transform input to array
-            $inputs = [
-                $inputs
-            ];
+                # Normalize the path for the nested output
+                $key = str_replace(self::SEPARATOR, "___", $input);
 
-        # Iteration of input
-        foreach($inputs as $input){
-
-            # Check config has input
-            if(self::has($input)){
-
-                /* Get config file */
-
-                # Replace separator
-                $input = str_replace(self::SEPARATOR, "___", $input);
-
-                # Explode to get first value
-                $configFolder = explode("___", $input, 2)[0];
-
-                # Check if config is cached on global variables
-                if(isset($GLOBALS[self::PREFIX]) && array_key_exists($configFolder, $GLOBALS[self::PREFIX])){
-
-                    # Get content
-                    # $content = $GLOBALS[self::PREFIX][$configFolder];
-                    /** @disregard P1125 */
-                    $content = self::_getGlobalCache($configFolder);
-
-                ### Else get it
-                }else{
-
-                    # New finder
-                    $finder = new Finder();
-
-                    # Search files
-                    $finder
-                        ->files()
-                        ->name([
-                            "$configFolder.*",
-                            $configFolder
-                        ])
-                        ->in(File::path(self::FOLDER_PATH))
-                    ;
-
-                    # Check not multiple file
-                    if($finder->count() === 0)
-            
-                        # New Exception
-                        throw new CrazyException(
-                            "No config file found for \"$configFolder\".", 
-                            500,
-                            [
-                                "custom_code"    =>  "config-001",
-                            ]
-                        );
-
-                    # Check not multiple file
-                    if($finder->count() > 1)
-
-                        # New Exception
-                        throw new CrazyException(
-                            "Conflict of config file with the same name for \"$configFolder\".", 
-                            500,
-                            [
-                                "custom_code"    =>  "config-002",
-                            ]
-                        );
-
-                    # Iteration of files
-                    foreach ($finder as $file){
-
-                        # Get path file
-                        $filePath = $file->getPathname();
-
-                        # Get mime type
-                        $fileMime = File::guessMime($filePath);
-
-                        # break;
-                        break;
-
-                    }
-
-                    # Check file path and file mime
-                    if(!($filePath ?? false) || !($fileMime ?? false) || !isset(File::MIMTYPE_TO_CLASS[$fileMime]))
-
-                        # Return result
-                        return $result;
-
-                    # Set file instance class
-                    $fileInstance = File::MIMTYPE_TO_CLASS[$fileMime];
-
-                    # Read file path
-                    $content = $fileInstance::open($filePath);
-
-                    # Set content in global
-                    # $GLOBALS[self::PREFIX][$configFolder] = $content;
-                    self::_setGlobalCache($configFolder, $content);
-
-                }
-
-                # Get value
-                $valueToPush = Arrays::parseKey($input, $content);
-
-                # Push value in result
-                Arrays::fill($result, $input, $valueToPush);
+                # Merge the selected value with its siblings
+                Arrays::fill($result, $key, $value);
 
             }
 
         }
 
-        # Process result
+        # Resolve configuration and environment references after assembly
         $result = Process::envAndConfigValues($result);
 
         # Return result
@@ -904,66 +805,6 @@ class Config{
 
             # Set globals
             $GLOBALS[self::PREFIX] = $value;
-
-    }
-
-    /**
-     * Get GLobal Cache
-     * 
-     * Get cached value of parameter in global variable
-     *
-     * @param string $key Key in cache
-     * @return void
-     */
-    private static function _getGlobalCache(string $key = "") {
-
-        # Check key
-        if($key)
-
-            # Set globals
-            $result = $GLOBALS[self::PREFIX][$key];
-
-        # If key valid
-        else
-
-            # Set globals
-            $result = $GLOBALS[self::PREFIX];
-
-        # Return key
-        return $result;
-
-    }
-
-    /**
-     * get Key
-     * 
-     * Get key for cache
-     */
-    private static function _getKey(string $input = "", $prefix = ""):string {
-
-        # Declare result
-        $result = "";
-
-        # Check $inputs
-        if($input)
-
-            # Push in result
-            $result = $input;
-
-        # Replace {}()/\@: by dot
-        $result = str_replace([
-            "{",
-            "}",
-            "(",
-            ")",
-            "/",
-            "\\",
-            "@",
-            ":"
-        ], ".", $prefix.$result);
-
-        # Return result
-        return $result;
 
     }
 

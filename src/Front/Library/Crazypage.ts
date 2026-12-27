@@ -123,7 +123,7 @@ export default abstract class Crazypage {
      * 
      * @return string
      */
-    public static getClassName = ():string => {
+    public static getClassName():string {
 
         // Return name
         return this.className;
@@ -357,7 +357,8 @@ export default abstract class Crazypage {
             // Check if reverse
             if(reverse)
 
-                partials = partials.reverse();
+                // Search a copy to preserve the mounted partial order
+                partials = partials.slice().reverse();
 
             // Filter
             let filtered = Arrays.filterByKey(partials, "name", name);
@@ -386,8 +387,8 @@ export default abstract class Crazypage {
         // Prepare result
         let result:RegisterPartialScanned|null = null;
 
-        // Check name
-        if(id){
+        // Include the first partial when IDs start at zero
+        if(Number.isInteger(id)){
 
             // Get partials
             let partials = this.getAllPartials();
@@ -520,12 +521,13 @@ export default abstract class Crazypage {
                         
                     }else{
 
-                        // Send error
-                        throw new Error(`No page corresponding to "${name}" in the router collection`)
+                        // Identify the unresolved route
+                        throw new Error(`No page corresponding to "${name}" in the router collection`);
 
                     }
 
                 })
+                .catch(error => console.error(error))
             ;
 
         }
@@ -630,8 +632,7 @@ export default abstract class Crazypage {
     /**
      * Load Action
      * 
-     * Load Action if js file using the page name and the hash stored.
-     * Template use : `/dist/page/app/${name}.${hash}.js`
+     * Load the page bundle only when a build hash is available.
      * 
      * @deprecated
      * 
@@ -639,29 +640,31 @@ export default abstract class Crazypage {
      * @param async
      * @returns {Promise<any>}
      */
-    public static loadAction = (name:string, async:boolean = true):Promise<any> => {
+    public static loadAction = async(name:string, async:boolean = true):Promise<any> => {
 
-        // Get hash
-        let hash:string = "";
+        // Prepare the result
+        let result:Promise<any>;
 
-        // Check global
-        if("Crazyobject" in window && typeof window.Crazyobject == "object" && window.Crazyobject !== null)
+        // Allow applications that still expose the legacy hash getter
+        const application:typeof window.Crazyobject & {getHash?:()=>string|null} = window.Crazyobject;
 
-            // Set hash
-            hash = window.Crazyobject["getHash"]();
+        // Read the available build without starting a watch refresh
+        const hash = typeof application?.getHash === "function"
+            ? application.getHash()
+            : application?.hash?.get?.(false)
+        ;
 
-        else
+        // Reject unavailable builds before inserting a script
+        if(typeof hash !== "string" || !hash.trim())
 
-            // Error
-            new Error("Crazyobject isn't valid, can't retrieve the hash. Try to reload the page");
+            // Report the requested page to the caller
+            throw new Error(`Cannot load page "${name}" without a build hash.`);
 
-        // Set url
-        let url:string = `/dist/page/app/${name}.${hash}.js`;
+        // Load the versioned page script
+        result = this.loadScript(`/dist/page/app/${name}.${hash}.js`, async);
 
-        // console.log(`Url loaded : "${url}"`);
-
-        // Load script
-        return this.loadScript(url, async);
+        // Return the result
+        return result;
 
     }
 

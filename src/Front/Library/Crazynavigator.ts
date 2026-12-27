@@ -50,12 +50,7 @@ export default class Crazynavigator {
      * 
      * @return boolean
      */
-    public static isOpera = () => (
-        (
-            navigator.userAgent.indexOf("Opera") || 
-            navigator.userAgent.indexOf('OPR')
-        ) != -1 
-    );
+    public static isOpera = ():boolean => /\b(?:Opera|OPR)\b/.test(navigator.userAgent);
 
     /**
      * Is Safari
@@ -118,13 +113,12 @@ export default class Crazynavigator {
         // Set result
         let result:string = "";
 
-        // Get all methods of current class starting by is
-        let currentMethods:string[] = Object
-            .getOwnPropertyNames(this)
-            .filter(function(item) {
-                return item.startsWith("is");
-            })
-        ;
+        // Check browser-specific identifiers before their shared Chrome token
+        const currentMethods = new Set([
+            "isOpera",
+            "isEdge",
+            ...Object.getOwnPropertyNames(this).filter(item => item.startsWith("is"))
+        ]);
 
         // Iteration of currentMethods
         for(let is of currentMethods){

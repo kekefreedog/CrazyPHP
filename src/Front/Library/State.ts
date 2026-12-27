@@ -201,21 +201,19 @@ export default class State {
         // Parse the path once for all operations
         const keys = key.split(".");
 
-        // Reject empty segments and prototype traversal
-        if(keys.every(part => part && !["__proto__", "constructor", "prototype"].includes(part))){
+        // Validate read paths before resolving a branch
+        if(this._trigger === "get"){
 
-            // Resolve the branch before creating a snapshot
-            if(this._trigger === "get"){
+            // Apply the same segment rules as the store
+            if(stateStore.validPath(keys))
 
                 // Detach only the requested value
                 result = snapshot(read(this._root.current(), keys));
 
-            }else if(this._trigger === "delete" || value !== undefined){
+        }else if(this._trigger === "delete" || value !== undefined){
 
-                // Preserve unaffected branches
-                this._root.update(keys, value, this._trigger === "delete");
-
-            }
+            // Delegate validation and mutation to the store
+            this._root.update(keys, value, this._trigger === "delete");
 
         }
 

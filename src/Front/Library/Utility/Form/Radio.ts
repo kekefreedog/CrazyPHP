@@ -280,7 +280,7 @@ export default class RadioType extends FormType implements FormInputType {
         const TomSelect = TomSelectClass ?? (TomSelectClass = (await import("tom-select")).default);
 
         // Promise wrap
-        return new Promise<void>((resolve) => {
+        return new Promise<void>((resolve, reject) => {
 
             // Check input el
             if(inputEl instanceof HTMLInputElement || inputEl instanceof HTMLSelectElement){
@@ -511,6 +511,9 @@ export default class RadioType extends FormType implements FormInputType {
                     // Prepare add option
                     addOption = () => {
 
+                        // Distinguish an unavailable endpoint from an error applying its response
+                        let received = false;
+
                         // Open progression
                         progressEl?.removeAttribute("disabled");
 
@@ -542,6 +545,9 @@ export default class RadioType extends FormType implements FormInputType {
                         // Add options found
                         .then(
                             value => {
+
+                                // Surface errors in response processing to the caller
+                                received = true;
 
                                 // Check if dataKey
                                 if(typeof remoteData.dataKey === "string" && remoteData.dataKey)
@@ -650,12 +656,27 @@ export default class RadioType extends FormType implements FormInputType {
                             }
 
                         })
+                        .catch(error => {
+
+                            // Leave the dropdown available for a later search if preloading fails
+                            progressEl?.setAttribute("disabled", "");
+
+                            // Preserve errors in the options or saved selection
+                            if(received)
+
+                                // Reject initialization for invalid local state
+                                throw error;
+
+                        })
                         .finally(() => {
 
-                            // Remove completed request from pendingRequests
+                            // Release the completed initial request
                             pendingRequests.splice(pendingRequests.indexOf(query), 1);
 
                         });
+
+                        // Wait for the initial choices and the saved value before reporting readiness
+                        pendingRequests.push(query);
 
                     }
 
@@ -674,7 +695,7 @@ export default class RadioType extends FormType implements FormInputType {
                 }
 
                 // Wait for all pending requests to complete before resolving
-                Promise.all(pendingRequests).then(() => resolve());
+                Promise.all(pendingRequests).then(() => resolve(), reject);
 
             }else{
 

@@ -16,6 +16,8 @@ namespace Tests\Library\File;
  * Dependances
  */
 use CrazyPHP\Library\Exception\HttpStatusCode;
+use PHPUnit\Framework\Attributes\TestWith;
+use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\File\File;
 use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
@@ -188,6 +190,101 @@ class HttpStatusCodeTest extends TestCase{
 
         # Assert
         $this->assertEquals(static::OUTPUT_1, $input);
+
+    }
+
+    /**
+     * Invalid Collection
+     *
+     * Reject malformed collections and distinguish a missing fallback entry.
+     *
+     * @param string $yaml Isolated status configuration
+     * @param string $message Expected diagnostic
+     * @return void
+     */
+    #[TestWith([
+        "Other: {}",
+        "collection file is not valid"
+    ])]
+    #[TestWith([
+        "HttpStatusCode: {404: {code: 404}}",
+        "Default does not exist"
+    ])]
+    public function testInvalidCollection(string $yaml, string $message):void {
+
+        # Remember the active framework root
+        $previous = Env::get("crazyphp_root");
+
+        # Isolate the configuration
+        $root = sys_get_temp_dir()."/crazy-status-".bin2hex(random_bytes(8));
+
+        # Create the fixture directory
+        mkdir($root."/resources/Yml", 0700, true);
+
+        # Protect the surrounding suite
+        try{
+
+            # Provide the test collection
+            file_put_contents($root."/resources/Yml/HttpStatusCode.yml", $yaml);
+
+            # Resolve status metadata from the fixture
+            Env::set([
+                "crazyphp_root"    =>  $root
+            ]);
+
+            # Require a framework exception
+            $this->expectException(CrazyException::class);
+
+            # Identify a server configuration error
+            $this->expectExceptionCode(500);
+
+            # Check the failure reason
+            $this->expectExceptionMessage($message);
+
+            # Request an unlisted status
+            HttpStatusCode::get(599);
+
+        }finally{
+
+            # Restore the framework root
+            Env::set([
+                "crazyphp_root"    =>  $previous
+            ]);
+
+            # Remove only this fixture
+            File::removeWithin(dirname($root), basename($root));
+
+        }
+
+    }
+
+    /**
+     * Test Status Overrides
+     *
+     * Replace one field without losing nested styles or changing later lookups.
+     *
+     * @return void
+     */
+    public function testStatusOverrides():void {
+
+        # Read the original entry
+        $original = HttpStatusCode::get(404);
+
+        # Customize only the public title
+        $custom = HttpStatusCode::get(404, [
+            "_status_code"    =>  [
+                "title"    =>  "Missing page"
+            ]
+        ]);
+
+        # Apply the title override
+        $this->assertSame("Missing page", $custom["_status_code"]["title"]);
+
+        # Preserve the remaining presentation settings
+        $this->assertSame($original["_status_code"]["style"], $custom["_status_code"]["style"]);
+
+        # Keep the original entry available
+        $this->assertSame($original, HttpStatusCode::get(404));
 
     }
 

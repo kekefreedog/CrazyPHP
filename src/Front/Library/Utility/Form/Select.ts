@@ -411,8 +411,8 @@ export default class SelectType extends FormType implements FormInputType {
 
                             activeRequests++;
 
-                            // New query
-                            let query = new Crazyrequest(
+                            // Preload options without delaying form readiness
+                            void new Crazyrequest(
                                 result.url,
                                 {
                                     method: "get",
@@ -563,15 +563,6 @@ export default class SelectType extends FormType implements FormInputType {
 
                                     // Set disabled on progression
                                     progressEl?.setAttribute("disabled", "");
-
-                                // Remove only requests tracked by this initializer.
-                                const index = pendingRequests.indexOf(query);
-
-                                // Check index
-                                if(index !== -1)
-
-                                    // Slice in pending requests
-                                    pendingRequests.splice(index, 1);
 
                             });
 

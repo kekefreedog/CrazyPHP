@@ -242,7 +242,7 @@ export default class Events {
         if(duration > 0)
 
             // Set start
-            await new Promise(resolve => setTimeout(resolve, 5000));
+            await new Promise(resolve => setTimeout(resolve, duration));
 
     }
 

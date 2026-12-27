@@ -716,7 +716,7 @@ class Mongo implements CrazyDriverModel {
                 foreach($options["fields"] as $field)
 
                     # If not already on fields
-                    if(!in_array($field, $this->_fields))
+                    if(!in_array($field, $this->_fields ?? [], true))
 
                         # Push in fields
                         $this->_fields[] = $field;

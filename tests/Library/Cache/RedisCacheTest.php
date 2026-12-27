@@ -11,6 +11,11 @@
 namespace Tests\Library\Cache;
 
 /** Dependencies */
+use Phpfastcache\Core\Pool\ExtendedCacheItemPoolInterface;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use Tests\Library\Cache\Fixtures\RemotePool;
+use Tests\Library\File\Fixtures\Commands;
 use Phpfastcache\Drivers\Redis\Config as RedisConfig;
 use Phpfastcache\Config\ConfigurationOption;
 use CrazyPHP\Exception\CrazyException;
@@ -466,6 +471,204 @@ class RedisCacheTest extends TestCase {
             $observer->close();
 
         }
+
+    }
+
+    /**
+     * Test Missing Mongo Cache Package
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testMissingMongoCachePackage():void {
+
+        # Limit the test to installations without the optional driver
+        if(class_exists(\Phpfastcache\Drivers\Mongodb\Config::class))
+
+            # Avoid opening an actual database connection
+            self::markTestSkipped("The MongoDB cache package is installed.");
+
+        # Capture package queries without invoking Composer
+        require __DIR__."/../File/fixtures/Commands.php";
+
+        # Simulate a registry that lacks the requested extension
+        Commands::$output = "[]";
+
+        # Provide valid settings to reach driver selection
+        $this->_configureMongoCache();
+
+        # Reject the missing backend before attempting an update
+        try{
+
+            # Request the unavailable driver
+            new Cache("Mongodb");
+
+            # Prevent silent fallback to another driver
+            self::fail("A missing MongoDB cache package must be reported.");
+
+        }catch(CrazyException $exception){
+
+            # Identify the unavailable package
+            self::assertStringContainsString("phpfastcache/mongodb-extension", $exception->getMessage());
+
+        }
+
+        # Stop after the lookup without invoking installation
+        self::assertCount(1, Commands::$calls);
+
+        # Verify the selected command
+        self::assertStringContainsString("composer search", Commands::$calls[0]);
+
+        # Keep the application manifest untouched
+        self::assertFileDoesNotExist($this->_root."/composer.json");
+
+    }
+
+    /**
+     * Test Remote Pool Selection
+     *
+     * Verify the settings handed to both optional backends without connecting.
+     *
+     * @return void
+     */
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testRemotePoolSelection():void {
+
+        # Require a fresh process before registering the pool recorder
+        self::assertFalse(class_exists("Phpfastcache\\CacheManager", false));
+
+        # Keep all remote pool creation inside this process
+        require __DIR__."/fixtures/RemotePool.php";
+
+        # Supply an inert pool to the real PSR adapter
+        RemotePool::$pool = $this->createStub(ExtendedCacheItemPoolInterface::class);
+
+        # Prepare the connection settings
+        $this->_configureMongoCache();
+
+        # Initialize the database cache
+        $cache = new Cache("Mongodb");
+
+        # Keep file paths private to the Files driver
+        self::assertNull($cache->getFileCacheDirectory());
+
+        # Check the driver options at the factory boundary
+        self::assertEquals([
+            "setHost"                =>  "mongo.test",
+            "setPort"                =>  27019,
+            "setUsername"            =>  "cache",
+            "setPassword"            =>  "fixture",
+            "setDatabaseName"        =>  "crazy_db",
+            "setCollectionName"      =>  "cache",
+            "setItemDetailedDate"    =>  true
+        ], RemotePool::$options["Mongodb"]->values);
+
+        # Select the runtime with Redis installed
+        RemotePool::$redis = true;
+
+        # Supply an explicit configuration
+        $options = new RedisConfig();
+
+        # Pass it through the adapter
+        new Cache("Redis", $options);
+
+        # Preserve its identity
+        self::assertSame($options, RemotePool::$options["Redis"]);
+
+        # Simulate the same deployment without the Redis extension
+        RemotePool::$redis = false;
+
+        # Require a controlled failure
+        $this->expectException(CrazyException::class);
+
+        # Identify the missing native dependency
+        $this->expectExceptionMessage("requires the PHP redis extension");
+
+        # Request the same backend again
+        new Cache("Redis", $options);
+
+    }
+
+    /**
+     * Test Explicit Files Directory
+     *
+     * Keep independent caches under their selected roots.
+     *
+     * @return void
+     */
+    public function testExplicitFilesDirectory():void {
+
+        # Choose a cache outside the default location
+        $directory = $this->_root."/custom";
+
+        # Use the public factory
+        $cache = Cache::files($directory);
+
+        # Save an isolated entry
+        self::assertTrue($cache->set("value", "sample"));
+
+        # Confirm a second client can read it
+        self::assertSame("sample", Cache::files($directory)->get("value"));
+
+        # Keep the default pool separate
+        self::assertFalse(Cache::files()->has("value"));
+
+        # An empty context must not produce a separator
+        self::assertSame("", Cache::getCacheName());
+
+    }
+
+    /**
+     * Test Unknown Cache Driver
+     *
+     * @return void
+     */
+    public function testUnknownCacheDriver():void {
+
+        # Capture the rejected driver name
+        $this->expectOutputString("Unsupported");
+
+        # Reject the unrecognized backend
+        $this->expectException(CrazyException::class);
+
+        # Check the failing driver in the diagnostic
+        $this->expectExceptionMessage('Driver "Unsupported"');
+
+        # Validate before accessing a pool
+        $this->_reader->getConfiguration("Unsupported");
+
+    }
+
+    /** Private Methods
+     ******************************************************
+     */
+
+    /**
+     * Configure Mongo Cache
+     *
+     * @return void
+     */
+    private function _configureMongoCache():void {
+
+        # Prepare a project with an explicitly configured database user
+        Yaml::create($this->_root."/config/Database.yml", [
+            "Database"    =>  [
+                "collection"    =>  [
+                    "mongodb"    =>  [
+                        "host"     =>  "mongo.test",
+                        "port"     =>  27019,
+                        "users"    =>  [
+                            [
+                                "login"       =>  "cache",
+                                "password"    =>  "fixture"
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]);
 
     }
 
