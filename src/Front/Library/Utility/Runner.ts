@@ -110,9 +110,6 @@ export default class Runner {
     /** @param _options */
     private _options:RunnerOption;
 
-    /** @param _navigatorClient */
-    private _navigatorClient:NavigatorClient;
-
     /** Public methods
      ******************************************************
      */
@@ -135,8 +132,8 @@ export default class Runner {
         // Chain the methods in sequence using Promises
         let chain = Promise.resolve(options);
 
-        // New navigator client
-        this._navigatorClient = new NavigatorClient();
+        // Keep the navigation guard local to this execution
+        const navigatorClient = new NavigatorClient();
 
         // Initial setup before any methods
         chain = chain.then(
@@ -160,8 +157,8 @@ export default class Runner {
                         label: UtilityProcess.capitalize(UtilityProcess.spaceBeforeCapital(method))
                     });
 
-                // Start prevent close
-                this._navigatorClient.preventClose();
+                // Protect navigation until the complete chain settles
+                navigatorClient.preventClose();
 
                 // Check viewer
                 if(this.viewer){
@@ -210,20 +207,7 @@ export default class Runner {
                     return result
                 })
                 .then(this[method])
-                .then(
-                    options => {
-
-                        // Return last method
-                        let result = this.tearDownAfterMethod(options);
-
-                        // Close prevent close
-                        this._navigatorClient.disablePreventClose();
-
-                        // Return result
-                        return result;
-
-                    }
-                );
+                .then(options => this.tearDownAfterMethod(options));
         });
 
         // Final teardown after all methods
@@ -245,8 +229,11 @@ export default class Runner {
 
         });
 
+        // Release the guard after success, cancellation or failure, including empty runs
+        const result = chain.finally(() => navigatorClient.disablePreventClose());
+
         // Catch any errors
-        chain.catch(error => {
+        result.catch(error => {
 
             // Check error instance of Runner error
             if(error instanceof RunnerError){
@@ -268,8 +255,8 @@ export default class Runner {
 
         });
 
-        // Return chain
-        return chain;
+        // Preserve the original outcome for the caller after cleanup
+        return result;
 
     }
 

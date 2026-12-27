@@ -80,4 +80,26 @@ class EnvTest extends TestCase {
 
     }
 
+    /**
+     * Test Empty Name
+     *
+     * Reject empty lookups and ignore blank environment names.
+     *
+     * @return void
+     */
+    public function testEmptyName():void {
+
+        # Pass a blank entry
+        Env::set([
+            ""    =>  "unused"
+        ]);
+
+        # Check invalid input handling
+        $this->expectExceptionMessage("Input can't be an empty string");
+
+        # Look up an empty key
+        Env::has("");
+
+    }
+
 }

@@ -393,6 +393,494 @@ class CommandLifecycleTest extends TestCase {
 
     }
 
+    /**
+     * Test Missing Project Guard
+     *
+     * Require an installed project before deletion.
+     *
+     * @return void
+     */
+    public function testMissingProjectGuard():void {
+
+        # Check the command has no form questions
+        $this->assertSame([], AppDelete::getRequiredValues());
+
+        # Remove only the marker
+        unlink($this->_root."/config/App.yml");
+
+        # Check the safety guard
+        $this->expectExceptionMessage("initialized application directory");
+
+        # Validate the target
+        (new AppDelete([], $this->_runtime))->runCheck();
+
+    }
+
+    /**
+     * Test Linked Configuration
+     *
+     * Reject links for both cleanup commands, even when their target is inside the fixture.
+     *
+     * @return void
+     */
+    public function testLinkedConfiguration():void {
+
+        # Use a local target
+        rename($this->_root."/config/App.yml", $this->_root."/original.yml");
+
+        # Link the application configuration
+        symlink($this->_root."/original.yml", $this->_root."/config/App.yml");
+
+        # Check the project guard
+        try{
+
+            # Validate the application target
+            (new AppDelete([], $this->_runtime))->runCheck();
+
+            # Reject acceptance of a link
+            $this->fail("Linked App.yml was accepted");
+
+        }catch(CrazyException $exception){
+
+            # Check the safety message
+            $this->assertStringContainsString("requires local configuration", $exception->getMessage());
+
+        }
+
+        # Link the Docker configuration
+        symlink($this->_root."/original.yml", $this->_root."/config/Docker.yml");
+
+        # Check the Docker guard
+        $this->expectExceptionMessage("is a symlink");
+
+        # Validate the Docker target
+        (new DockerDelete([], $this->_runtime))->runCheck();
+
+    }
+
+    /**
+     * Test Framework Directory Guard
+     *
+     * Recognize the framework root before any shutdown command.
+     *
+     * @return void
+     */
+    public function testFrameworkDirectoryGuard():void {
+
+        # Check the command has no form questions
+        $this->assertSame([], DockerDelete::getRequiredValues());
+
+        # Simulate an application pointing to its own library
+        Env::set([
+            "crazyphp_root"    =>  $this->_root
+        ]);
+
+        # Create the command
+        $delete = new DockerDelete([], $this->_runtime);
+
+        # Verify compatibility with the legacy step
+        $this->assertSame($delete, $delete->runDockerComposeRemove());
+
+        # Require an application directory
+        $this->expectExceptionMessage("from an application directory");
+
+        # Validate the target
+        $delete->runCheck();
+
+    }
+
+    /**
+     * Test Partial Generation
+     *
+     * Generate matching partial files once and reject duplicate names.
+     *
+     * @return void
+     */
+    public function testPartialGeneration():void {
+
+        # Prepare a named partial
+        $command = new \CrazyPHP\Model\Partial\Create([
+            "partial"    =>  [
+                [
+                    "name"     =>  "name",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  "Card"
+                ]
+            ]
+        ]);
+
+        # Run the complete generator
+        $this->assertSame($command, $command->run());
+
+        # Check the component script
+        $this->assertFileExists($this->_root."/app/Environment/Partials/Card.ts");
+
+        # Check duplicate name handling
+        $this->expectExceptionMessage("already exists as partial");
+
+        # Attempt a second generation
+        $command->run();
+
+    }
+
+    /**
+     * Test Empty Selections
+     *
+     * Require explicit selections when deleting generated resources.
+     *
+     * @return void
+     */
+    public function testEmptySelections():void {
+
+        # Describe the command input keys
+        $commands = [
+            "partial"    =>  \CrazyPHP\Model\Partial\Delete::class,
+            "router"     =>  \CrazyPHP\Model\RouterType\Delete::class,
+            "routers"    =>  \CrazyPHP\Model\Router\Delete::class
+        ];
+
+        # Check each command
+        foreach($commands as $key => $class){
+
+            # Verify a selection is requested
+            $this->assertNotEmpty($class::getRequiredValues());
+
+            # Leave the selection empty
+            $command = new $class([
+                $key    =>  [
+                    [
+                        "value"    =>  []
+                    ]
+                ]
+            ]);
+
+            # Check preflight behavior
+            try{
+
+                # Read the selection
+                $command->runRetrieveRouter();
+
+                # Reject an implicit selection
+                $this->fail("Empty selection accepted by $class");
+
+            }catch(CrazyException $exception){
+
+                # Check the reported problem
+                $this->assertStringContainsString("selected", $exception->getMessage());
+
+            }
+
+        }
+
+    }
+
+    /**
+     * Test Router Type Generation
+     *
+     * Generate the router class and register the type in project configuration.
+     *
+     * @return void
+     */
+    public function testRouterTypeGeneration():void {
+
+        # Prepare an empty type registry
+        file_put_contents($this->_root."/config/Router.yml", "Router: {type: []}");
+
+        # Configure a new route type
+        $command = new \CrazyPHP\Model\RouterType\Create([
+            "router"    =>  [
+                [
+                    "name"     =>  "name",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  "token"
+                ],
+                [
+                    "name"     =>  "regex",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  "(.*)"
+                ]
+            ]
+        ]);
+
+        # Run the generator
+        $this->assertSame($command, $command->run());
+
+        # Read the new registry
+        $config = Yaml::open("@app_root/config/Router.yml");
+
+        # Check the new class name
+        $this->assertSame("App\\Library\\Router\\Type\\Token", $config["Router"]["type"][0]["class"]);
+
+        # Check the registry again before writing any generated files
+        try{
+
+            # Prepare another request for the registered type
+            $command->runPrepareRouterType();
+
+            # Prevent duplicate declarations
+            $this->fail("The registered router type was accepted twice.");
+
+        }catch(CrazyException $exception){
+
+            # Identify the conflicting name
+            $this->assertStringContainsString('Given name "Token" already exists', $exception->getMessage());
+
+        }
+
+        # Preserve the original registration
+        $this->assertSame($config, Yaml::open("@app_root/config/Router.yml"));
+
+    }
+
+    /**
+     * Test Existing Page Directory
+     *
+     * @return void
+     */
+    public function testExistingPageDirectory():void {
+
+        # Prepare the application registry without registered routes
+        file_put_contents($this->_root."/config/Router.yml", "Router: {app: []}");
+
+        # Isolate all page files from the framework
+        $pages = $this->_root."/pages/";
+
+        # Create an empty destination left by a previous interrupted generation
+        mkdir($pages."Reports", 0700, true);
+
+        # Populate a separate page
+        mkdir($pages."Home");
+
+        # Preserve its original template
+        file_put_contents($pages."Home/template.hbs", "Welcome");
+
+        # Direct page setup into the temporary application
+        Env::set([
+            "router_app_path"    =>  $pages
+        ]);
+
+        # Request the existing page by its normalized name
+        $command = new \CrazyPHP\Model\Router\Create([
+            "router"    =>  [
+                [
+                    "name"     =>  "type",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  "app"
+                ],
+                [
+                    "name"     =>  "name",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  "reports"
+                ],
+                [
+                    "name"     =>  "prefix",
+                    "type"     =>  "VARCHAR",
+                    "value"    =>  ""
+                ],
+                [
+                    "name"     =>  "methods",
+                    "type"     =>  "ARRAY",
+                    "value"    =>  [
+                        "get"
+                    ]
+                ]
+            ]
+        ]);
+
+        # Prepare the generated page
+        $command->runPrepareRouter();
+
+        # Leave a destination for subsequent template generation
+        $this->assertDirectoryExists($pages."Reports");
+
+        # Leave the neighboring page unchanged
+        $this->assertSame("Welcome", file_get_contents($pages."Home/template.hbs"));
+
+    }
+
+    /**
+     * Test Incomplete Extension Selection
+     *
+     * @return void
+     */
+    public function testIncompleteExtensionSelection():void {
+
+        # Use a private catalog without touching bundled packages
+        Env::set([
+            "crazyphp_root"    =>  $this->_root
+        ]);
+
+        # Prepare a catalog containing one incomplete installation
+        $catalog = $this->_root."/resources/Extensions";
+
+        # Leave the unfinished directory without a manifest
+        mkdir($catalog."/Pending", 0700, true);
+
+        # Provide a complete extension beside it
+        mkdir($catalog."/Ready", 0700);
+
+        # Create an available script
+        $source = $catalog."/Ready/example.php";
+
+        # Supply deterministic source bytes
+        file_put_contents($source, "<?php echo 42;");
+
+        # Select a destination inside the disposable application
+        $target = $this->_root."/app/example.php";
+
+        # Combine incomplete entries with a valid script
+        Yaml::create($catalog."/Ready/Extension.yml", [
+            "Ready"    =>  [
+                "name"       =>  "Ready",
+                "scripts"    =>  [
+                    [
+                        "source"         =>  $source.".missing",
+                        "destination"    =>  $target.".missing"
+                    ],
+                    [
+                        "source"    =>  $source
+                    ],
+                    [
+                        "source"         =>  $source,
+                        "destination"    =>  $target
+                    ]
+                ]
+            ]
+        ]);
+
+        # Select both folders in one request
+        $selection = [
+            "extension"    =>  [
+                [
+                    "name"     =>  "name",
+                    "value"    =>  [
+                        "Ready",
+                        "Pending"
+                    ]
+                ],
+                [
+                    "name"     =>  "symlink",
+                    "value"    =>  false
+                ]
+            ]
+        ];
+
+        # Install only the script with an available source and destination
+        (new \CrazyPHP\Model\Extension\Create($selection))
+            ->runGetExtension()
+            ->runInstallScripts()
+        ;
+
+        # Preserve the selected extension when a later folder lacks a manifest
+        $this->assertFileEquals($source, $target);
+
+        # Avoid creating an empty placeholder
+        $this->assertFileDoesNotExist($target.".missing");
+
+        # Register only the installed file
+        Yaml::create($this->_root."/config/Extension.yml", [
+            "Extension"    =>  [
+                "installed"    =>  [
+                    "Ready"    =>  [
+                        "scripts"    =>  [
+                            [
+                                "destination"    =>  $target
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]);
+
+        # Apply the same selection to the installation registry
+        (new \CrazyPHP\Model\Extension\Delete($selection))
+            ->runGetExtension()
+            ->runRemoveScripts()
+        ;
+
+        # Remove only the installed copy
+        $this->assertFileDoesNotExist($target);
+
+        # Preserve the source in the catalog
+        $this->assertFileExists($source);
+
+    }
+
+    /**
+     * Test Extension Commands
+     *
+     * Verify selection prompts and the update command chain.
+     *
+     * @return void
+     */
+    public function testExtensionCommands():void {
+
+        # Check extension removal requires a selection
+        $this->assertNotEmpty(\CrazyPHP\Model\Extension\Delete::getRequiredValues());
+
+        # Check route creation requests parameters
+        $this->assertNotEmpty(\CrazyPHP\Model\Router\Create::getRequiredValues());
+
+        # Prepare an update with no extensions selected
+        $command = new \CrazyPHP\Model\Extension\Update();
+
+        # Verify the fluent update contract
+        $this->assertSame($command, $command->run());
+
+    }
+
+    /**
+     * Test Restricted Configuration
+     *
+     * Ignore empty and unknown selections without replacing application settings.
+     *
+     * @return void
+     */
+    public function testRestrictedConfiguration():void {
+
+        # Keep the original settings
+        $before = file_get_contents($this->_root."/config/App.yml");
+
+        # Skip creation
+        \CrazyPHP\Model\Config::setup([]);
+
+        # Ignore an unrelated section
+        \CrazyPHP\Model\Config::setup("Unknown");
+
+        # Skip updates
+        \CrazyPHP\Model\Config::update([]);
+
+        # Ignore unrelated updates
+        \CrazyPHP\Model\Config::update("Unknown");
+
+        # Reject a blank file name
+        $this->assertFalse(\CrazyPHP\Model\Config::exists(""));
+
+        # Check no replacement occurred
+        $this->assertSame($before, file_get_contents($this->_root."/config/App.yml"));
+
+    }
+
+    /**
+     * Test Invalid Manifest Configuration
+     *
+     * Refuse to generate App.yml from an empty manifest.
+     *
+     * @return void
+     */
+    public function testInvalidManifestConfiguration():void {
+
+        # Provide an empty manifest
+        file_put_contents($this->_root."/composer.json", "{}");
+
+        # Check the manifest diagnostic
+        $this->expectExceptionMessage("composer.json is not valid");
+
+        # Request the App section
+        \CrazyPHP\Model\Config::setup("App");
+
+    }
+
 }
 
 /** Recorded Docker runtime for cleanup tests. */

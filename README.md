@@ -5,18 +5,22 @@
 </p>
 
 <p align="center">
-  <a href="https://www.bestpractices.dev/projects/18339"><img src="https://www.bestpractices.dev/projects/18339/badge" alt="OpenSSF Best Practices"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/kekefreedog/CrazyPHP"><img src="https://api.scorecard.dev/projects/github.com/kekefreedog/CrazyPHP/badge" alt="OpenSSF Scorecard"></a>
-  <a href="https://github.com/kekefreedog/CrazyPHP/actions/workflows/testing.yml"><img src="https://github.com/kekefreedog/CrazyPHP/actions/workflows/testing.yml/badge.svg?branch=main" alt="Tests on main"></a>
-  <a href="https://github.com/kekefreedog/CrazyPHP/actions/workflows/security.yml"><img src="https://github.com/kekefreedog/CrazyPHP/actions/workflows/security.yml/badge.svg?branch=main" alt="Security checks on main"></a>
-</p>
-
-<p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#your-first-page">Your first page</a> ·
   <a href="#cli-reference">CLI</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="CHANGELOG.md">Release notes</a>
+</p>
+
+<p align="center">
+  <a href="https://www.bestpractices.dev/projects/18339"><img src="https://www.bestpractices.dev/projects/18339/badge" alt="OpenSSF Best Practices"></a>
+  <a href="https://www.bestpractices.dev/projects/18339/baseline-1"><img src="https://www.bestpractices.dev/projects/18339/baseline" alt="OpenSSF Baseline Level 1"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/kekefreedog/CrazyPHP"><img src="https://api.scorecard.dev/projects/github.com/kekefreedog/CrazyPHP/badge" alt="OpenSSF Scorecard"></a>
+  <br>
+  <a href="https://github.com/kekefreedog/CrazyPHP/actions/workflows/testing.yml"><img src="https://github.com/kekefreedog/CrazyPHP/actions/workflows/testing.yml/badge.svg?branch=main" alt="Tests on main"></a>
+  <a href="https://app.codecov.io/gh/kekefreedog/CrazyPHP/tree/main"><img src="https://codecov.io/gh/kekefreedog/CrazyPHP/branch/main/graph/badge.svg" alt="PHP and TypeScript coverage on main"></a>
+  <a href="https://github.com/kekefreedog/CrazyPHP/actions/workflows/security.yml"><img src="https://github.com/kekefreedog/CrazyPHP/actions/workflows/security.yml/badge.svg?branch=main" alt="Security checks on main"></a>
+  <a href="phpstan.neon"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkekefreedog%2FCrazyPHP%2Fmain%2Fphpstan.neon&amp;query=%24.parameters.level&amp;label=PHPStan&amp;prefix=level%20&amp;color=4F5B93" alt="PHPStan analysis level on main"></a>
 </p>
 
 ## Quick start
@@ -149,7 +153,11 @@ To remove generated Docker configuration, use `php vendor/kzarshenas/crazyphp/bi
 
 ## Contributing and security
 
-[Report a bug or suggest a feature](https://github.com/kekefreedog/CrazyPHP/issues) · [Contribute code](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md)
+[System design, interfaces and security assessment](docs/Security.md) · [Maintainers](CONTRIBUTING.md#maintainers-and-contributors)
+
+[Verify signed release assets and dependency reports](CONTRIBUTING.md#verify-a-release)
+
+[Report a bug or suggest a feature](https://github.com/kekefreedog/CrazyPHP/issues) · [What to test](CONTRIBUTING.md#what-to-test) · [Open a pull request](CONTRIBUTING.md#prepare-a-pull-request) · [Review and approval](CONTRIBUTING.md#review-and-approval) · [Report a vulnerability privately](SECURITY.md)
 
 To work on CrazyPHP itself, run these commands from the **framework checkout**.
 
@@ -157,10 +165,11 @@ To work on CrazyPHP itself, run these commands from the **framework checkout**.
 composer install
 npm install
 composer test
+composer test:owasp
 TZ=UTC npm test
 ```
 
-See the [contribution guide](CONTRIBUTING.md) for coverage reports, Docker integration tests and security checks.
+The [OWASP HTTP checks](CONTRIBUTING.md#owasp-http-checks) verify public error responses, headers and cookie attributes. See the [contribution guide](CONTRIBUTING.md) for coverage reports and Docker integration tests.
 
 ### Performance benchmarks
 

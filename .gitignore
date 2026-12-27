@@ -5,6 +5,7 @@ composer.lock
 # Npm dependances (JS)
 node_modules
 package-lock.json
+!/package-lock.json
 
 # Distribution
 /dist

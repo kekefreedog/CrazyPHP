@@ -518,31 +518,52 @@ describe("Front/Library/Utility/DateTime", () => {
 
         });
 
-        // NOTE: just like `isDateInCurrentWeek`, `isDateInNextWeek` computes
-        // `endOfNextWeek` by cloning `today` and calling
-        // `endOfNextWeek.setDate(startOfNextWeek.getDate() + 6)`, losing the
-        // month/year of `startOfNextWeek`. Whenever next week starts in a
-        // different month than "today" (i.e. whenever next week crosses a
-        // month boundary, which happens roughly once a month), the resulting
-        // `endOfNextWeek` is computed against "today"'s month instead of next
-        // week's month and ends up *before* `startOfNextWeek` - making the
-        // range empty, so the method incorrectly returns false for every date,
-        // including dates that are genuinely in next week. With "now" pinned
-        // to Monday 2026-09-28 (next week is 2026-10-05 to 2026-10-11, in
-        // October), a clearly-next-week date like 2026-10-08 is reported as
-        // NOT being in next week. This assertion intentionally pins that
-        // current (buggy) behavior - see conversation with the maintainer.
-        // Update it once DateTime.isDateInNextWeek computes `endOfNextWeek`
-        // from a clone of `startOfNextWeek` instead of a clone of `today`.
-        it("incorrectly reports a genuine next-week date as not being in next week when next week crosses a month boundary (see note above)", () => {
+        // Regress the end date being computed in the previous month
+        it("recognizes the next week when its Monday falls in another month", () => {
 
-            // Set fixed now (Monday 2026-09-28, next week starts in October)
-            const now = new Date(2026, 8, 28, 10, 0, 0);
+            // Start on the last Monday of September
+            withFixedNow(new Date(2026, 8, 28, 10), () => {
 
-            // Check result
-            withFixedNow(now, () => {
+                // Include Thursday of the first full week of October
+                assert.equal(DateTime.isDateInNextWeek(new Date(2026, 9, 8)), true);
 
-                assert.equal(DateTime.isDateInNextWeek(new Date(2026, 9, 8)), false);
+            });
+
+        });
+
+        // Check both sides of the calendar year in one week
+        it("includes December and January dates in the same next week", () => {
+
+            // Start on the Wednesday before the year-end week
+            withFixedNow(new Date(2025, 11, 24, 10), () => {
+
+                // Include the Monday in December
+                assert.equal(DateTime.isDateInNextWeek("2025-12-29T00:00:00"), true);
+
+                // Include New Year's Day in the same week
+                assert.equal(DateTime.isDateInNextWeek(Luxon.local(2026, 1, 1)), true);
+
+            });
+
+        });
+
+        // Verify the exact boundaries from a Sunday at year end
+        it("starts tomorrow on Sunday and includes the entire following Sunday", () => {
+
+            // Start on Sunday before New Year's Day
+            withFixedNow(new Date(2023, 11, 31, 12), () => {
+
+                // Exclude the last instant of this week
+                assert.equal(DateTime.isDateInNextWeek("2023-12-31T23:59:59.999"), false);
+
+                // Include the next Monday at midnight
+                assert.equal(DateTime.isDateInNextWeek("2024-01-01T00:00:00"), true);
+
+                // Include the last millisecond of the next Sunday
+                assert.equal(DateTime.isDateInNextWeek("2024-01-07T23:59:59.999"), true);
+
+                // Exclude the Monday after next
+                assert.equal(DateTime.isDateInNextWeek("2024-01-08T00:00:00"), false);
 
             });
 
@@ -1077,9 +1098,11 @@ describe("Front/Library/Utility/DateTime", () => {
             // Set result
             const result = DateTime.alignRange(from, to, target);
 
-            // Check result
-            assert.equal(result.from.toISODate(), "2024-06-10");
-            assert.equal(result.to.toISODate(), "2024-06-20");
+            // Compare the start against the same UTC clock as the target
+            assert.equal(result.from.toMillis(), Date.UTC(2024, 5, 10));
+
+            // Preserve the full interval even when midnight falls on another local date
+            assert.equal(result.to.toMillis(), Date.UTC(2024, 5, 20));
 
         });
 

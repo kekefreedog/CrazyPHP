@@ -338,14 +338,14 @@ class Context {
         # Set result
         $result = null;
 
-        # Check name
-        if(!$name || empty($name))
+        # Return the entire collection when a selector is absent
+        if($name === "" || $name === [])
 
-            # Set result
+            # Read all parameters
             $result = self::get("routes.current.parameters");
 
-        # Check is string
-        if(is_string($name))
+        # Look up a single named parameter
+        elseif(is_string($name))
 
             # Set result
             $result = self::get("routes.current.parameters.$name");

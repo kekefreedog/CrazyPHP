@@ -238,18 +238,6 @@ class Router implements CrazyRouter {
             LibraryRouter::parseApiCollection()["api"] ?? []
         );
 
-        # Check collection
-        if(empty($collectionParsed))
-
-            # New Exception
-            throw new CrazyException(
-                "Collection of router is empty... Check your router config file.",
-                500,
-                [
-                    "custom_code"    =>  "router-001",
-                ]
-            );
-
         # Iteration of groups
         foreach(LibraryRouter::GROUPS as $group)
 

@@ -21,7 +21,6 @@ use CrazyPHP\Library\Http\RequestBody;
 use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\File\MessagePack;
 use CrazyPHP\Library\Html\Structure;
-use CrazyPHP\Library\System\Server;
 use CrazyPHP\Library\Time\DateTime;
 use CrazyPHP\Exception\CatchState;
 use CrazyPHP\Library\File\Config;
@@ -251,7 +250,10 @@ class Controller {
         # Set result
         $result = [];
 
-        # Switch
+        # Ignore media type parameters such as a JSON charset
+        $contentType = strtolower(trim(explode(";", $_SERVER["CONTENT_TYPE"] ?? $_SERVER["HTTP_CONTENT_TYPE"] ?? "")[0]));
+
+        # Dispatch by HTTP method
         switch($_SERVER['REQUEST_METHOD']){
 
             # Get
@@ -272,26 +274,15 @@ class Controller {
                 # Check result
                 if(empty($result)){
 
-                    # Check HTTP_CONTENT_TYPE
-                    if(Server::hasContentType() && Server::getContentType() === "application/msgpack"){
+                    # Read the request once with the same size limit as other mutations
+                    $rawData = RequestBody::read();
 
-                        # Get data
-                        $result = MessagePack::decode((string) file_get_contents('php://input'));
-    
-                    }else
-                    # Check if json
-                    if(Server::hasContentType() && Server::getContentType() === "application/json"){
-                
-                        # Try to get data
-                        $result = json_decode(file_get_contents('php://input'), true);
-
-                    # Other type
-                    }else{
-                
-                        # Set result
-                        $result = file_get_contents('php://input');
-
-                    }
+                    # Preserve raw bodies for custom controllers
+                    $result = match($contentType){
+                        "application/msgpack"    =>  MessagePack::decode($rawData),
+                        "application/json"       =>  json_decode($rawData, true),
+                        default                  =>  $rawData
+                    };
 
                 }
                 
@@ -302,9 +293,6 @@ class Controller {
             case 'PUT':
             case 'DELETE':
             case 'PATCH':
-
-                # Resolve the actual media type before consuming a multipart request
-                $contentType = strtolower(trim(explode(";", $_SERVER["CONTENT_TYPE"] ?? $_SERVER["HTTP_CONTENT_TYPE"] ?? "")[0]));
 
                 # Keep multipart streaming and upload ownership inside PHP on supported runtimes
                 if($contentType === "multipart/form-data"){
@@ -379,6 +367,39 @@ class Controller {
                 # Break
                 break;
         }
+
+        # Reject malformed JSON and values outside the public return contract
+        if(!is_array($result) && !is_string($result))
+
+            # Report a client error before dispatching to a model
+            throw new CrazyException("Invalid request body.", 400);
+
+        # Return result
+        return $result;
+
+    }
+
+    /** Protected Static Methods | Model input
+     ******************************************************
+     */
+
+    /**
+     * Get Model Request Data
+     *
+     * Require structured fields before creating or updating a model.
+     *
+     * @return array
+     */
+    protected static function _getModelRequestData():array {
+
+        # Decode the incoming payload
+        $result = self::getHttpRequestData();
+
+        # Reject raw and JSON strings for model operations
+        if(!is_array($result))
+
+            # Avoid passing scalar input to a model driver
+            throw new CrazyException("Model fields must be an object or array.", 400);
 
         # Return result
         return $result;

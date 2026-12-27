@@ -243,81 +243,76 @@ class Composer {
      */
     public static function setValue(string $key = "", mixed $data = [], bool $createIfNotExists = true, string $path = self::PATH["composer.json"]):void {
 
-        # Parse key
-        $key = str_replace(FileConfig::SEPARATOR, "___", $key);
+        # Ignore an absent target path
+        if($path){
 
-        # Explode keys 
-        $keys = explode("___", $key);
+            # Normalize nested keys using the configuration separators
+            $keys = explode("___", str_replace(FileConfig::SEPARATOR, "___", $key));
 
-        # Check config file
-        if(!$path || empty($keys))
+            # Require an existing manifest
+            if(!File::exists($path))
 
-            # Stop script
-            return;
+                # Report the missing file
+                throw new CrazyException(
+                    "No config file found for \"".$keys[0]."\".",
+                    500,
+                    [
+                        "custom_code"    =>  "package-001"
+                    ]
+                );
 
-        # Check not multiple file
-        if(!File::exists($path))
+            # Read the complete document to retain sibling values
+            $document = Json::open($path);
 
-            # New Exception
-            throw new CrazyException(
-                "No config file found for \"".$keys[0]."\".", 
-                500,
-                [
-                    "custom_code"    =>  "package-001",
-                ]
-            );
+            # Require an object or array
+            if(!is_array($document))
 
-        # Open File
-        $fileData = Json::open($path);
+                # Report invalid manifest data
+                throw new CrazyException(
+                    "Expected a JSON object or array in ".$path,
+                    500,
+                    [
+                        "custom_code"    =>  "package-011"
+                    ]
+                );
 
-        # Check if is array
-        if(!is_array($fileData))
+            # Start at the document root
+            $cursor = &$document;
 
-            # New Exception
-            throw new CrazyException(
-                "package.json isn't valid... Array awaited !", 
-                500,
-                [
-                    "custom_code"    =>  "package-011",
-                ]
-            );
+            # Track whether the requested path can be updated
+            $writable = true;
 
-        
+            # Traverse the requested path
+            foreach($keys as $part){
 
-        # Declare cursor
-        $cursor = &$fileData;
+                # Keep update-only calls from creating missing entries
+                if(!isset($cursor[$part]) && !$createIfNotExists){
 
-        # Iteration filedata
-        $i=0;while(isset($keys[$i])){
+                    # Leave the file unchanged
+                    $writable = false;
 
-            # Check cursor.key isset
-            if(!isset($cursor[$keys[$i]]))
+                    # Stop traversal
+                    break;
 
-                # Check if key should be create
-                if($createIfNotExists)
+                }
 
-                    # Create key
-                    $cursor[$keys[$i]] = [];
+                # Follow the entry by reference
+                $cursor = &$cursor[$part];
 
-                # Else
-                else
+            }
 
-                    # Exit
-                    return;
+            # Write only a resolved target
+            if($writable){
 
-            # Update the cursor
-            $cursor = &$cursor[$keys[$i]];
+                # Replace the entire selected value
+                $cursor = $data;
 
-        $i++;}
+                # Avoid merging obsolete values back into the updated document
+                Json::set($path, $document, mergeValues: false);
 
-        # Set value in cursor
-        $cursor = $data;
+            }
 
-        # Set last resultCursor
-        $result = $fileData;
-
-        # Set value
-        Json::set($path, $result, true);
+        }
 
     }
 
@@ -660,12 +655,12 @@ class Composer {
                 ]
             );
         
-        # Check chack package
+        # Confirm the requested package before editing the manifest
         if($checkPackage && !self::checkPackageExists($package))
                     
             # New error
             throw new CrazyException(
-                "Package  \"$package\” doesn't exit on composer db.", 
+                "Composer could not confirm the package \"$package\".",
                 500,
                 [
                     "custom_code"    =>  "composer-005",
@@ -721,12 +716,12 @@ class Composer {
                 ]
             );
         
-        # Check chack package
+        # Confirm the requested package before editing the manifest
         if($checkPackage && !self::checkPackageExists($package))
                     
             # New error
             throw new CrazyException(
-                "Package  \"$package\” doesn't exit on composer db.", 
+                "Composer could not confirm the package \"$package\".",
                 500,
                 [
                     "custom_code"    =>  "composer-005",
@@ -805,31 +800,35 @@ class Composer {
 
     /**
      * Check Package Exists
-     * 
-     * Check package exists on composer
-     * 
+     *
+     * Require an exact package name in a successful Composer search.
+     *
      * @param string $package Package name
      * @return bool
      */
-    public static function checkPackageExists(string $package = ""){
+    public static function checkPackageExists(string $package = ""):bool {
 
-        # Set result
+        # Treat empty input and failed searches as unconfirmed
         $result = false;
 
-        # Check name
-        if(!$package)
+        # Search only for a supplied name
+        if($package !== ""){
 
-            # Return result
-            return $result;
+            # Keep the query separate from options and request structured package names
+            $search = self::exec("search", "-N --format=json -- ".escapeshellarg($package), false);
 
-        # Search package
-        $result = self::exec("search", "-N $package", false);
+            # Discard partial output from failed commands
+            if(($search["result_code"] ?? null) === 0){
 
-        # Check result
-        if(isset($result["output"]) && $result["output"][0] == $package)
+                # Parse the complete output including multi-line responses
+                $matches = json_decode(implode(PHP_EOL, $search["output"]), true);
 
-            # Set result
-            $result = true;
+                # Compare names without matching descriptions or similarly named packages
+                $result = is_array($matches) && in_array($package, array_column($matches, "name"), true);
+
+            }
+
+        }
 
         # Return result
         return $result;
@@ -987,43 +986,76 @@ class Composer {
     }
 
     /**
-     * Detect Non Commercial Dependecies
-     * 
-     * Detect non-commercial or non-permissive licenses from dependency list
+     * Detect Restricted Dependencies
+     *
+     * Composer lists alternative licenses as separate array entries.
+     * Check each entry as a whole, including any mandatory AND expression.
      *
      * @param string $path Path to composer.lock file
      * @return array
      */
     public static function detectNonCommercialDependecies(string $path = self::PATH["composer.lock"]):array {
 
-        # Set result
+        # Prepare the list of packages flagged by the project policy
         $result = [];
 
-        # Get dependencies
-        $dependencies = static::getDependencies($path);
+        # Evaluate each dependency independently
+        foreach(static::getDependencies($path) as $dependency){
 
-        # Iteration dependencies
-        if(!empty($dependencies)) foreach($dependencies as $dep)
+            # Keep packages without declared licenses out of the keyword report
+            $restricted = false;
 
-            # Iteration licence
-            foreach($dep['license'] ?? [] as $license)
+            # Treat each nonempty entry as one available license choice
+            foreach($dependency["license"] as $license){
 
-                # Iteration non commerical licence
-                foreach(static::NON_COMMERCIAL_LICENSE as $pattern)
+                # Ignore blank entries that do not offer a license
+                if(trim($license) === ""){
 
-                    # Check
-                    if(stripos($license, $pattern) !== false) {
+                    # Check the next declared choice
+                    continue;
 
-                            # Set flag
-                            $result[] = $dep;
+                }
 
-                            # Stop at first match per dependency
-                            break 2; 
-                        
+                # Apply the existing keyword list to the complete entry
+                $restricted = false;
+
+                # Look for a restricted term in this choice
+                foreach(static::NON_COMMERCIAL_LICENSE as $pattern){
+
+                    # Match the configured keywords regardless of case
+                    if(stripos($license, $pattern) !== false){
+
+                        # Record the match for this entry
+                        $restricted = true;
+
+                        # One keyword is sufficient to flag the entry
+                        break;
+
                     }
 
+                }
 
-        # Return result
+                # A single unrestricted choice resolves this package
+                if(!$restricted){
+
+                    # Stop checking alternatives
+                    break;
+
+                }
+
+            }
+
+            # Report a package only when every declared choice matched
+            if($restricted){
+
+                # Preserve the complete dependency metadata
+                $result[] = $dependency;
+
+            }
+
+        }
+
+        # Return the flagged dependencies
         return $result;
 
     }

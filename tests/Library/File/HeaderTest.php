@@ -160,4 +160,57 @@ class HeaderTest extends TestCase{
  */
 ";
 
+    /**
+     * Test Request Header Normalization
+     *
+     * @return void
+     */
+    public function testRequestHeaderNormalization():void {
+
+        # Preserve equals signs inside cookie values
+        $headers = Header::clean([
+            "Cookie"             =>  [
+                "theme=dark; token=a=b; empty"
+            ],
+            "Accept-Encoding"    =>  [
+                "gzip, br"
+            ],
+            "Host"               =>  [
+                "example.test:8080"
+            ],
+            "X-Empty"            =>  []
+        ]);
+
+        # Split cookie names from their values once
+        $this->assertSame([
+            "theme"    =>  "dark",
+            "token"    =>  "a=b",
+            "empty"    =>  null
+        ], $headers["Cookie"]);
+
+        # Preserve encoding preference order
+        $this->assertSame([
+            "gzip",
+            "br"
+        ], $headers["Accept-Encoding"]);
+
+        # Keep the host and port together
+        $this->assertSame("example.test:8080", $headers["Host"]);
+
+        # Keep empty values
+        $this->assertSame([], $headers["X-Empty"]);
+
+        # Use the default content type for wildcard clients
+        $this->assertSame("text/html", Header::getHeaderAccept([
+            "Accept"    =>  "*/*"
+        ]));
+
+        # Report unsupported header formats
+        $this->expectException(\CrazyPHP\Exception\CrazyException::class);
+
+        # Request an unknown format
+        Header::get("unknown");
+
+    }
+
 }

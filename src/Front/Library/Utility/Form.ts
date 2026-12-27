@@ -249,35 +249,20 @@ export default class Form {
      */
 
     /**
-     * Get Schema
-     * 
-     * Get schema by name
-     * 
-     * @param formName:
-     * @return HTMLElement|null
+     * Get Form
+     *
+     * Find a form by its literal DOM identifier.
+     *
+     * @param formName Form identifier
+     * @return HTMLElement|null Matching form or null
      */
     public getForm = (formName:string):HTMLElement|null => {
 
-        // Declare result
-        let result:HTMLElement|null = null;
+        // Resolve the identifier without interpreting CSS selector characters
+        const element = document.getElementById(formName);
 
-        // Check formname
-        if(formName)
-
-            // Return result
-            return result;
-
-        // Search form
-        let searchEl = document.querySelector(`form#${formName}`);
-
-        // Check search
-        if(searchEl === null)
-
-            // Return result
-            return result;
-
-        // Set result
-        result = searchEl as HTMLElement;
+        // Only accept form elements
+        const result = element instanceof HTMLFormElement ? element : null;
 
         // Return result
         return result;
@@ -294,6 +279,9 @@ export default class Form {
      * @returns void
      */
     public setValue = (values:Object, valuesID:string|Object|null = null):void => {
+
+        // Track the next saved value for each group of text controls
+        const textIndexes = new Map<string, number>();
 
         // Declare var
         let currentName:string;
@@ -335,8 +323,31 @@ export default class Form {
                         // Check if filter set
                         if(this._options.filter && currentTypeHandler?.filterSet){
 
-                            // Set result
-                            currentTypeHandler.filterSet(currentItem, values[currentName], valuesID, this._formEl, this._options);
+                            // Keep native multiple controls responsible for their complete array
+                            let value = values[currentName];
+
+                            // Restore repeated scalar inputs in the same order used for serialization
+                            if(Array.isArray(value) && this._isRepeatedTextFilter(currentItem)){
+
+                                // Skip disabled controls omitted from the saved filter
+                                if(currentItem.matches(":disabled"))
+
+                                    // Leave the disabled control untouched
+                                    continue;
+
+                                // Read the next enabled control's position
+                                const index = textIndexes.get(currentName) ?? 0;
+
+                                // Clear surplus fields when restoring a shorter list
+                                value = value[index] ?? "";
+
+                                // Advance only this field's position
+                                textIndexes.set(currentName, index + 1);
+
+                            }
+
+                            // Restore the value through the registered filter handler
+                            currentTypeHandler.filterSet(currentItem, value, valuesID, this._formEl, this._options);
 
                         }else
                         // Check itemEl to use set
@@ -435,8 +446,8 @@ export default class Form {
                                 items[i].removeAttribute("value");
 
                             else
-                            // Check default value is string
-                            if(defaultValue){
+                            // Keep explicit zero and empty string defaults
+                            if(defaultValue !== false){
 
                                 // Check if date
                                 if(defaultValue instanceof Date){
@@ -486,16 +497,10 @@ export default class Form {
                                 // @ts-ignore
                                 items[i].checked = false;
 
-                            }else
-                            // Check default value is string
-                            if(defaultValue){
+                            }else{
 
-                                // Check html inpit
-                                if(items[i] instanceof HTMLInputElement)
-
-                                    // Set value
-                                    // @ts-ignore
-                                    items[i].checked = defaultValue;
+                                // Restore false as well as true
+                                (items[i] as HTMLInputElement).checked = Boolean(defaultValue);
 
                             }
 
@@ -507,11 +512,8 @@ export default class Form {
 
         }
 
-        // Check if form has value_id
-        if(this._formEl.hasAttribute("value_id"))
-
-            // Reset value
-            this._formEl.removeAttribute("value");
+        // Stop targeting the previously edited record after a reset
+        this._formEl.removeAttribute("value_id");
 
     }
 
@@ -943,177 +945,54 @@ export default class Form {
             type: "submit"
         });
 
-        // Check entity or value id for update
-        if(entity !== null && valueID !== null){
+        // Keep the editor locked until its remote submission settles
+        if(entity !== null || postUrl !== null){
 
-            // Lock form
+            // Prevent duplicate submissions
             this.lock();
 
-            // Create item
-            this._onSubmitUpdate(entity.value, valueID.value, formData)
-                // Check errors
-                .then(
-                    value => {
+            // Entity routes take precedence over a custom POST target
+            const submission = entity === null
+                ? this._onSubmitSend(postUrl!.value, formData, "post")
+                : valueID === null
+                    ? this._onSubmitCreate(entity.value, formData)
+                    : this._onSubmitUpdate(entity.value, valueID.value, formData)
+            ;
 
-                        // Parse errors
-                        value && "errors" in value && window.Crazyobject.alert.parseErrors(value.errors as CrazyError|CrazyError[], {
-                            postAction: ():void => {
+            // Process a server response before releasing the controls
+            submission.then(value => {
 
-                                // Stop event
-                                throw "";
+                // A missing envelope cannot confirm a successful write
+                if(value && typeof value === "object"){
 
-                            }
-                        });
+                    // Display messages even when the response also contains results
+                    if(value.errors && (!Array.isArray(value.errors) || value.errors.length))
 
-                        // Check if not results
-                        if(!("results" in value)){
+                        // Let the alert driver display all validation messages
+                        window.Crazyobject.alert.parseErrors(value.errors);
 
-                            // Unlock target
-                            this.unlock();
+                    // Only confirmed entity writes should update the editor or notify success
+                    if(entity !== null && "results" in value){
 
-                            // Stop
-                            throw "";
+                        // Apply the server's first record after creation
+                        if(valueID === null && value.results?.length)
 
-                        }
-
-                        // Return value
-                        return value;
-
-                    }
-                )
-                // Set data
-                .then(
-                    value => {
-
-                        // Check submit done
-                        if(this._options.onSubmitDone)
-
-                            // Call it
-                            this._options.onSubmitDone(value, entity.value, formData);
-
-                        // Unlock target
-                        this.unlock();
-
-                    }
-                );
-
-        }else
-        // Check entity for new
-        if(entity !== null){
-
-            // Lock form
-            this.lock();
-
-            // Create item
-            this._onSubmitCreate(entity.value, formData)
-                // Check errors
-                .then(
-                    value => {
-
-                        // Check error
-                        if("errors" in value && Array.isArray(value.errors) && value.errors.length){
-
-                            // Parse errors
-                            window.Crazyobject.alert.parseErrors(value.errors as CrazyError|CrazyError[], {
-                                postAction: ():void => {
-
-                                    // Stop event
-                                    throw "";
-
-                                }
-                            });
-
-                        }
-
-                        // Check if not results
-                        if(!("results" in value)){
-
-                            // Unlock target
-                            this.unlock();
-
-                            // Stop
-                            throw "";
-
-                        }
-
-                        // Return value
-                        return value;
-
-                    }
-                )
-                .then(
-                    value => {
-
-                        // Check v
-                        if("results" in value && value.results.length)
-                            
-                            // Set values
+                            // Store the new identifier and normalized values
                             this.setValue(value.results[0], value.results[0]._id);
 
-                        // Check submit done
-                        if(this._options.onSubmitDone)
-
-                            // Call it
-                            this._options.onSubmitDone(value, entity.value, formData);
-
-                        // Unlock target
-                        this.unlock();
-    
-                    }
-                );
-
-        }else
-        // Check post url
-        if(postUrl !== null){
-
-            // Lock form
-            this.lock();
-
-            // Create item
-            this._onSubmitSend(postUrl.value, formData, "post")
-                // Check errors
-                .then(
-                    value => {
-
-                        // Check error
-                        if("errors" in value && Array.isArray(value.errors) && value.errors.length){
-
-                            // Parse errors
-                            window.Crazyobject.alert.parseErrors(value.errors as CrazyError|CrazyError[], {
-                                postAction: ():void => {
-
-                                    // Stop event
-                                    throw "";
-
-                                }
-                            });
-
-                        }
-
-                        // Check if not results
-                        if(!("results" in value)){
-
-                            // Unlock target
-                            this.unlock();
-
-                            // Stop
-                            throw "";
-
-                        }
-
-                        // Return value
-                        return value;
+                        // Preserve the original entity and submitted fields
+                        this._options.onSubmitDone?.(value, entity.value, formData);
 
                     }
-                )
-                .then(
-                    value => {
 
-                        // Unlock target
-                        this.unlock();
-    
-                    }
-                );
+                }
+
+            }).finally(() => {
+
+                // Allow corrections after a rejected form as well as a saved form
+                this.unlock();
+
+            });
 
         // Else if just a form where retreive data and that's all
         }else{
@@ -1271,8 +1150,11 @@ export default class Form {
                             // If array
                             if(Array.isArray(result.results ?? false)) result.results.push(...temp.results ?? []);
 
-                            // If object
-                            else if(typeof (result.results ?? false) === "object") result = {...result.results ?? {}, ...temp.results ?? {}};
+                            // Merge object results in submission order
+                            else if(typeof (result.results ?? false) === "object")
+
+                                // Keep the first response's metadata and results envelope
+                                result.results = {...result.results, ...temp.results ?? {}};
 
                             // If string
                             else result += temp ? `,${temp ?? ""}` : "";
@@ -2712,62 +2594,12 @@ export default class Form {
                     }
 
                 }else
-                
-                // Check is date (to implement datetime)
-                if(!isMultiple && ["date"].includes(type)){
 
-                    // Convert to date
-                    result = new Date(result);
+                // Input-backed selection widgets store their defaults in the attribute
+                if(type === "select" && UtilityStrings.isJson(result)){
 
-                }else
-
-                // If radio
-                if(type === "select"){
-
-                    // Search all radioEls in parent
-                    let optionInputEls = inputEl.querySelectorAll("option");
-
-                    // Check radioInputEls
-                    if(optionInputEls?.length){
-
-                        // Iteration radioInputEls
-                        optionInputEls.forEach((optionInputEl) => {
-
-                            // Check radioInputEl
-                            if(optionInputEl instanceof HTMLOptionElement && optionInputEl.hasAttribute("default") && optionInputEl.hasAttribute("value")){
-
-                                // Check multiple
-                                if(isMultiple){
-
-                                    // Check result
-                                    if(!Array.isArray(result))
-
-                                        // Set result
-                                        result = [];
-
-                                    // Set result
-                                    // @ts-ignore
-                                    result.push(optionInputEl.value);
-
-                                }else{
-
-                                    // Set result
-                                    result = optionInputEl.value;
-
-                                }
-
-                            }
-
-                        });
-                    }
-
-                    // Check if json
-                    if(UtilityStrings.isJson(result)){
-
-                        // Decode json
-                        result = JSON.parse(result);
-
-                    }
+                    // Restore structured values without changing plain identifiers
+                    result = JSON.parse(result);
 
                 }
 
@@ -3025,67 +2857,42 @@ export default class Form {
             // Check inputType
             if(inputType){
 
-                // Get dependencyCollections
-                let dependencyCollections:{
+                // Keep registered handlers paired with their parent controls
+                const dependencyCollections:{
                     el:HTMLInputElement|HTMLSelectElement,
                     type:string,
-                    method:any
+                    method:FormInputType["getMultiple"]
                 }[] = [];
 
-                // Iteration of dependencies
-                for(let dependency of dependencies){
+                // Collect named controls once without interpolating field names into CSS
+                const controls = Array.from(this._formEl.querySelectorAll<HTMLInputElement|HTMLSelectElement>("input[name], select[name]"));
 
-                    // Search el
-                    let dependencyEl:HTMLInputElement|HTMLSelectElement|null = !dependency
-                        ? null
-                        : this._formEl.querySelector(`input[name="${dependency}"], select[name="${dependency}"`)
-                    ;
+                // Resolve each parent by its exact field name
+                for(const dependency of dependencies){
 
-                    // Check dependency
+                    // Skip unnamed dependencies
+                    const dependencyEl = dependency && controls.find(field => field.name === dependency);
+
+                    // Ignore missing parents
                     if(dependencyEl){
 
-                        // Get type of input el
-                        let dependencyType = dependencyEl.dataset.type
-                            ? dependencyEl.dataset.type
-                            : dependencyEl.type
-                        ;
+                        // Native multiple selects expose "select-multiple" instead of the registered type
+                        const dependencyType = dependencyEl.dataset.type || (
+                            dependencyEl.type === "select-multiple" ? "select" : dependencyEl.type
+                        );
 
-                        // Check if multiple
-                        if(dependencyEl.multiple){
+                        // Resolve the handler for the declared input type
+                        const handler = this._typeRegistry[dependencyType];
 
-                            // Check if method to retrieve value is set
-                            if(dependencyType && this._typeRegistry[dependencyType]){
+                        // Read the same list of name/value pairs for single and multiple fields
+                        if(handler)
 
-                                // Set result
-                                let retrieveMethold = this._typeRegistry[dependencyType].get;
-
-                                // Fill dependencyCollections
-                                dependencyCollections.push({
-                                    el: dependencyEl,
-                                    type: dependencyType,
-                                    method: retrieveMethold
-                                });
-
-                            }
-
-                        }else{
-
-                            // Check if method to retrieve value is set
-                            if(dependencyType && this._typeRegistry[dependencyType]){
-
-                                // Set result
-                                let retrieveMethold = this._typeRegistry[dependencyType].getMultiple;
-
-                                // Fill dependencyCollections
-                                dependencyCollections.push({
-                                    el: dependencyEl,
-                                    type: dependencyType,
-                                    method: retrieveMethold
-                                });
-
-                            }
-
-                        }
+                            // Track the parent for the initial check and subsequent changes
+                            dependencyCollections.push({
+                                el: dependencyEl,
+                                type: dependencyType,
+                                method: handler.getMultiple
+                            });
 
                     }
 
@@ -3104,12 +2911,12 @@ export default class Form {
                         if(dependencyCollections.length) for(let dependency of dependencyCollections){
 
                             // Retrieve value
-                            let result = dependency.method(dependency.el, this._options);
+                            const result = dependency.method(dependency.el, this._options);
 
                             // Read the dependency value used to enable this field
                             let dependencyValue = dependency.type === "select"
-                                ? (result[0][1][0] ?? "")
-                                : result[0][1]
+                                ? (result?.[0]?.[1]?.[0] ?? "")
+                                : result?.[0]?.[1]
                             ;
 
                             // Treat a fixed parent ID as resolved while its backend label loads
@@ -3618,7 +3425,27 @@ export default class Form {
     }
 
     /**
-     * Precess For Filter
+     * Identify Repeated Text Filters
+     *
+     * @param input Control providing a scalar value in an array of search terms
+     * @returns {boolean}
+     */
+    private _isRepeatedTextFilter(input:Element|null):boolean {
+
+        // Distinguish repeated text controls from selectors that own a full array
+        const result = input instanceof HTMLInputElement &&
+            input.name.endsWith("[]") &&
+            !input.multiple &&
+            (input.dataset.type || input.type) === "text"
+        ;
+
+        // Return result
+        return result;
+
+    }
+
+    /**
+     * Serialize Filter Values
      *
      * @param currentTarget 
      * @returns {void}
@@ -3672,20 +3499,23 @@ export default class Form {
         // Iteration grouped formdata
         groupedByKey.forEach((values, key) => {
 
-            // Build the full key, e.g. "root[key]" or "root[user.name]"
-            let fullKey = parsedRoot
-                ? `${parsedRoot}[${key}]`
-                : key
-            ;
-
             // Set raw values (File -> its name)
             let rawValues = values.map(value => value instanceof File ? value.name : value);
 
-            // Combine operator with value
+            // Locate the original control before normalizing its query key
             let itemEl =
                 currentTarget.querySelector(`[name="${key}"]`) ??
                 currentTarget.querySelector(`[name="${key}[]"]`)
             ;
+
+            // Use one PHP array index per repeated text control
+            const repeatedText = key.endsWith("[]") && this._isRepeatedTextFilter(itemEl);
+
+            // Remove the native array suffix before adding query brackets
+            const field = repeatedText ? key.slice(0, -2) : key;
+
+            // Build the full query key
+            const fullKey = `${parsedRoot}[${field}]`;
 
             // Set multiple
             let multiple = (
@@ -3699,8 +3529,22 @@ export default class Form {
             // Check item el
             if(itemEl instanceof HTMLElement){
 
-                // Check multiple
-                if(multiple){
+                // Keep the text handler's scalar operator encoding for each term
+                if(repeatedText){
+
+                    // Resolve the group's shared comparison
+                    const operator = FormType.getFilterOperatorValue(currentTarget, key);
+
+                    // Preserve wildcard wrapping and custom comparison handlers
+                    combined = rawValues.map(value => FormType.combineFilterOperatorValue(
+                        operator,
+                        value,
+                        key,
+                        this._options,
+                        true
+                    ));
+
+                }else if(multiple){
 
                     // Combine the full set of raw values at once, so the operator can lead the array
                     combined = FormType.combineFilterOperatorValue(
@@ -3735,7 +3579,7 @@ export default class Form {
             if(rawValues.length && (rawValues.some(rawValue => rawValue !== "") || combined === "!=") && fullKey){
 
                 // Check if multiple : append every element of the combined array under its own indexed key
-                if(multiple || fullKey.endsWith("[]]")){
+                if(multiple || repeatedText || fullKey.endsWith("[]]")){
 
                     // Set combined array (combineFilterOperatorValue may return a scalar when there's nothing to combine)
                     let combinedArray = Array.isArray(combined) ? combined : [combined];
@@ -3771,7 +3615,7 @@ export default class Form {
                 }
 
                 // Store the encoded condition so SPA restoration retains its operator.
-                stateResult[key] = combined;
+                stateResult[field] = combined;
 
             }
 

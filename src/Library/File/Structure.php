@@ -625,13 +625,11 @@ class Structure{
                     # Delete folder
                     unlink($path.$folderName); */
 
-            # Return result
-            return empty($result) ?
-                false :
-                    $result;
-        
-    }    
-    
+        # Keep the declared array type even when there are no folders
+        return $result;
+
+    }
+
     /**
      * Get File Tree Simple
      * 
@@ -649,83 +647,24 @@ class Structure{
      */
     public static function getFileTreeSimple(string|array $input = ""):array|false {
 
-        # Declare result
+        # Prepare result
         $result = false;
 
-        # Check if input is valid
-        if(empty($input))
-
-            # Return result
-            return $result;
-
-        /**
-         * If input is path
-         */
+        # Read an existing directory
         if(is_string($input) && is_dir($input)){
 
-            function _loop(string $path = ""):array|null {
+            # Build the tree without declaring a global function
+            $result = self::_readDirectoryTree($input);
 
-                # Declare result
-                $result = null;
+        }elseif(is_array($input) && $input){
 
-                # New finder
-                $finder = new Finder();
+            # Preview a template
+            $result = self::treeFolderGeneratorPreview($input);
 
-                # Prepare finder
-                $finder->in($path)->ignoreDotFiles(false)->depth("== 0");
-
-                # Check finder find something
-                if($finder->hasResults())
-
-                    # Iteration 
-                    foreach($finder as $item){
-
-                        # Check item is file
-                        if($item->isFile())
-
-                            # Push item in result
-                            $result[$item->getFilename()] = null;
-
-                        elseif($item->isDir()){
-
-                            # Get subfolders
-                            $temp = _loop($item->getRealPath());
-
-                            # Check result 
-                            if(!$temp || empty($temp))
-
-                                # Update result
-                                $result[$item->getFilename()] = null;
-
-                            else
-
-                                # Push temps in result
-                                $result[$item->getFilename()] = $temp;
-
-                        }
-
-                    }
-
-                # Return result
-                return $result;
-
-            }
-
-            $result = _loop($input);
-
-        }else
-        /**
-         * If input is array
-         */
-        if(is_array($input)){
-
-            # Get tree folder
-            $result = Structure::treeFolderGeneratorPreview($input);
-
-            # Check if root is defined
+            # Unwrap the root entry
             if($result["/"] ?? false)
 
-                # Update result
+                # Keep the original root representation
                 $result = array_pop($result);
 
         }
@@ -789,11 +728,11 @@ class Structure{
                     true
                 );
 
-            # Check permission
-            if($folder['permission'] ?? false)
+            # Apply explicit directory permissions
+            if(isset($folder["permission"]) && !is_link($path))
 
-                # Changer permission
-                chmod($path, 0777/* $folder['permission'] */);
+                # Respect the schema's mode
+                chmod($path, $folder["permission"]);
 
         };
 
@@ -839,11 +778,11 @@ class Structure{
                     $content
                 );
 
-                # Check permission
-                if($folder['permission'] ?? false)
-    
-                    # Changer permission
-                    chmod($path, $file['permission']);
+                # Apply explicit file permissions
+                if(isset($file["permission"]) && !is_link($path))
+
+                    # Respect the schema's mode
+                    chmod($path, $file["permission"]);
 
             }
 
@@ -1091,6 +1030,49 @@ class Structure{
     /** Private static method - version 2
      ******************************************************
      */
+
+    /**
+     * Read Directory Tree
+     *
+     * Represent files and empty child directories as leaves.
+     *
+     * @param string $path Directory to inspect
+     * @return array Directory entries
+     */
+    private static function _readDirectoryTree(string $path):array {
+
+        # Prepare result
+        $result = [];
+
+        # Include hidden entries at the current depth
+        $finder = (new Finder())
+            ->in($path)
+            ->ignoreDotFiles(false)
+            ->depth("== 0")
+        ;
+
+        # Read each immediate child
+        foreach($finder as $item){
+
+            # Record files without opening their contents
+            if($item->isFile()){
+
+                # Mark the file as a leaf
+                $result[$item->getFilename()] = null;
+
+            }elseif($item->isDir()){
+
+                # Keep nested empty directories as leaves
+                $result[$item->getFilename()] = self::_readDirectoryTree($item->getRealPath()) ?: null;
+
+            }
+
+        }
+
+        # Return result
+        return $result;
+
+    }
 
     /**
      * Get Schema

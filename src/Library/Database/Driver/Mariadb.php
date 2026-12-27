@@ -275,20 +275,13 @@ class Mariadb implements CrazyDatabaseDriver {
                 ]
             );
 
-        # Switch to database
-        $database = $this->client->{$this->config["database"][0]};
+        # Prepare the configured database and its encoding
+        $query = SqlOperation::createDatabaseStatement($this->config["database"][0] ?? "", $option);
 
-        # Prepare query
-        $query = "CREATE DATABASE IF NOT EXISTS $database";
+        # Translate database errors to the driver's exception format
+        try{
 
-        # Check option
-        if (!empty($options))
-
-            # Append option to query
-            $query .= " $options";
-
-        try {
-
+            # Create the database only when it is missing
             $this->client->exec($query);
 
         } catch (PDOException $e) {
@@ -414,14 +407,10 @@ class Mariadb implements CrazyDatabaseDriver {
                     : 'NULL'
                 ;
 
-                # Set default
-                $default = isset($attribute['default']) 
-                    ? (
-                        $attribute['default'] === null 
-                            ? "DEFAULT NULL"
-                            : "DEFAULT '{".$attribute['default']."}'"
-                    ) 
-                    : ''
+                # Omit null defaults while preserving zero and empty strings
+                $default = isset($attribute["default"])
+                    ? "DEFAULT ".$this->client->quote((string)$attribute["default"])
+                    : ""
                 ;
 
             }else
@@ -443,14 +432,10 @@ class Mariadb implements CrazyDatabaseDriver {
                     : 'NULL'
                 ;
 
-                # Set default
-                $default = isset($attribute['default']) 
-                    ? (
-                        $attribute['default'] === null 
-                            ? "DEFAULT NULL"
-                            : "DEFAULT '".$attribute['default']."'"
-                    ) 
-                    : ''
+                # Omit null defaults while preserving zero and empty strings
+                $default = isset($attribute["default"])
+                    ? "DEFAULT ".$this->client->quote((string)$attribute["default"])
+                    : ""
                 ;
 
             }else
@@ -490,7 +475,7 @@ class Mariadb implements CrazyDatabaseDriver {
 
                 # Set default
                 $default = isset($attribute['default']) 
-                    ? "DEFAULT '{".$attribute['default']."}'" 
+                    ? "DEFAULT ".(int)filter_var($attribute["default"], FILTER_VALIDATE_BOOLEAN)
                     : ''
                 ;
 
@@ -514,7 +499,7 @@ class Mariadb implements CrazyDatabaseDriver {
                     ? (
                         $attribute['default'] == "today()"
                             ? "DEFAULT current_timestamp"
-                            : "DEFAULT '{".$attribute['default']."}'" 
+                            : "DEFAULT ".$this->client->quote((string)$attribute["default"])
                     )
                     : ''
                 ;
@@ -532,14 +517,10 @@ class Mariadb implements CrazyDatabaseDriver {
                     : 'NULL'
                 ;
 
-                # Set default
-                $default = isset($attribute['default']) 
-                    ? (
-                        $attribute['default'] === null 
-                            ? "DEFAULT NULL"
-                            : "DEFAULT '{".$attribute['default']."}'"
-                    ) 
-                    : ''
+                # Omit null defaults while preserving zero and empty strings
+                $default = isset($attribute["default"])
+                    ? "DEFAULT ".$this->client->quote((string)$attribute["default"])
+                    : ""
                 ;
 
             }else
@@ -608,7 +589,7 @@ class Mariadb implements CrazyDatabaseDriver {
                 if(is_string($attribute["key"]) && $attribute["key"]){
 
                     # Set unique
-                    $multipleKeys[$attribute["unique"]][] = $columnName;
+                    $multipleKeys[$attribute["key"]][] = $columnName;
 
                 }
 
@@ -1106,65 +1087,28 @@ class Mariadb implements CrazyDatabaseDriver {
 
     /**
      * Find One
-     * 
-     * Find value
-     * 
-     * @param string $table
-     * @param string $database
-     * @param array $options = [
-     *      "filters":array,
-     *      "sort":array
-     *      "limit":array
-     * ]
+     *
+     * Return a single matching row using the same parameters as a filtered read.
+     *
+     * @param string $table Table to query
+     * @param string $database Database name or an empty string for the configured default
+     * @param array $options Filters and optional sort order
+     * @return array|null Matching row if present
      */
     public function findOne(string $table, string $database, array $options = []):array|null {
 
-        # Set result
+        # Prepare result
         $result = null;
 
-        # Check input
-        if(!$table || empty($value) || !$database)
+        # Restrict the read to the single-record options
+        $selection = [
+            "filters"    =>  $options["filters"] ?? [],
+            "sort"       =>  $options["sort"] ?? null,
+            "limit"      =>  1
+        ];
 
-            # Return result
-            return $result;
-
-        # Check database
-        if(!$database)
-
-            # Get main database
-            $database = $this->_getDefaultDatabase();
-
-        # Use database
-        $this->client->exec("USE " . $database);
-
-        # Set filters
-        $filters = isset($options["filters"]) && is_array($options["filters"])
-            ? $options["filters"]
-            : []
-        ;
-    
-        try {
-
-            # Update table
-            $result = $this->manager
-                ->from($table)
-                ->where($filters)
-                ->limit(1)
-                ->fetch()
-            ;
-
-        } catch (PDOException $e) {
-
-            # New exception
-            throw new CrazyException(
-                "Error finding item: " . $e->getMessage(),
-                500,
-                [
-                    "custom_code"    =>  "mariadb-009",
-                ]
-            );
-
-        }
+        # Use the driver query builder and normalize missing results
+        $result = $this->find($table, $database, $selection)[0] ?? null;
 
         # Return result
         return $result;
@@ -1173,66 +1117,24 @@ class Mariadb implements CrazyDatabaseDriver {
 
     /**
      * Find Last One
-     * 
-     * Find last value
-     * 
-     * @param string $table
-     * @param string $database
-     * @param array $options = [
-     *      "filters":array,
-     *      "sort":array
-     *      "limit":array
-     * ]
+     *
+     * Read the greatest matching ID.
+     *
+     * @param string $table Table to query
+     * @param string $database Database name or an empty string for the configured default
+     * @param array $options Filters for the lookup
+     * @return array|null Matching row if present
      */
     public function findLastOne(string $table, string $database, array $options = []):array|null {
 
-        # Set result
+        # Prepare result
         $result = null;
 
-        # Check input
-        if(!$table || empty($value) || !$database)
+        # Select the greatest matching identifier
+        $options["sort"] = "desc";
 
-            # Return result
-            return $result;
-
-        # Check database
-        if(!$database)
-
-            # Get main database
-            $database = $this->_getDefaultDatabase();
-
-        # Use database
-        $this->client->exec("USE " . $database);
-
-        # Set filters
-        $filters = isset($options["filters"]) && is_array($options["filters"])
-            ? $options["filters"]
-            : []
-        ;
-    
-        try {
-
-            # Update table
-            $result = $this->manager
-                ->from($table)
-                ->where($filters)
-                ->orderBy('id DESC')
-                ->limit(1)
-                ->fetch()
-            ;
-
-        } catch (PDOException $e) {
-
-            # New exception
-            throw new CrazyException(
-                "Error finding last item: " . $e->getMessage(),
-                500,
-                [
-                    "custom_code"    =>  "mariadb-009",
-                ]
-            );
-
-        }
+        # Request one matching row
+        $result = $this->findOne($table, $database, $options);
 
         # Return result
         return $result;

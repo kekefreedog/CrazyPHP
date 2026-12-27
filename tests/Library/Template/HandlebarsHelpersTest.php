@@ -263,6 +263,23 @@ class HandlebarsHelpersTest extends TestCase {
     }
 
     /**
+     * Test Empty Http Status Field
+     *
+     * @return void
+     */
+    public function testEmptyHttpStatusField():void {
+
+        # Require an explicit field or the wildcard
+        $this->expectException(CrazyException::class);
+
+        # Reject the empty field even with a valid status
+        $this->httpStatusCode([
+            "code"    =>  404
+        ], "");
+
+    }
+
+    /**
      * Test Color Suffix
      *
      * @return void
@@ -367,6 +384,12 @@ class HandlebarsHelpersTest extends TestCase {
 
         # Assert theme and suffix are combined
         $this->assertSame("light-mode-blue-text", Helpers::colorThemeSuffix("blue", "text", "light"));
+
+        # Preserve both theme directions for a color and shade
+        $this->assertSame(
+            "light-mode-blue darken-2-text text-blue darken-2-light-mode",
+            Helpers::colorThemeSuffix("blue darken-2", "text", "light")
+        );
 
         # Assert the theme works without a suffix
         $this->assertSame("dark-mode-red", Helpers::colorThemeSuffix("red", "", "dark"));
@@ -1528,6 +1551,115 @@ class HandlebarsHelpersTest extends TestCase {
             }
 
         }
+
+    }
+
+    /**
+     * Calendar Dates
+     *
+     * Return real zero-padded dates through the last day of the month.
+     *
+     * @return void
+     */
+    public function testCalendarDates():void {
+
+        # Read a leap month
+        $dates = Helpers::daysOfMonth(2024, 2, []);
+
+        # Verify the first date
+        $this->assertSame("2024-02-01", $dates[0]);
+
+        # Verify the extra day
+        $this->assertSame("2024-02-29", end($dates));
+
+        # Check a common year
+        $this->assertCount(28, Helpers::daysOfMonth(2023, 2, []));
+
+    }
+
+    /**
+     * Test Fallback Rendering
+     *
+     * Use safe defaults for unsupported values and incomplete colors.
+     *
+     * @return void
+     */
+    public function testFallbackRendering():void {
+
+        # Check absent filter settings
+        $this->assertFalse(Helpers::numberFilterBounds(null)["enabled"]);
+
+        # Keep an unknown frame rate unchanged
+        $this->assertSame("00:00:02:00", Helpers::timecodeToFrame("00:00:02:00", -1));
+
+        # Reject an incomplete RGB value
+        $this->assertSame("", Helpers::toHexColor("rgb(1,2)", []));
+
+        # Check the current month fallback
+        $days = Helpers::daysOfMonth(null, 0, []);
+
+        # Verify the generated month starts on day one
+        $this->assertStringEndsWith("-01", $days[0]);
+
+        # Verify the number of dates
+        $this->assertCount((int) (new \DateTimeImmutable($days[0]))->format("t"), $days);
+
+    }
+
+    /**
+     * Test Exact Helper
+     *
+     * Render the positive block for strictly equal values.
+     *
+     * @return void
+     */
+    public function testExactHelper():void {
+
+        # Prepare both outcomes
+        $options = [
+            "hash"       =>  [
+                "exact"    =>  true
+            ],
+            "fn"         =>  static fn():string => "same",
+            "inverse"    =>  static fn():string => "different"
+        ];
+
+        # Check equal integers
+        $this->assertSame("same", Helpers::is(1, 1, $options));
+
+        # Check a textual number
+        $this->assertSame("different", Helpers::is(1, "1", $options));
+
+    }
+
+    /**
+     * Test Serialization Failure
+     *
+     * Return the serializer message when a JSON callback throws.
+     *
+     * @return void
+     */
+    public function testSerializationFailure():void {
+
+        # Prepare a value with a failing custom serializer
+        $value = new class implements \JsonSerializable {
+
+            /**
+             * Reject Serialization
+             *
+             * @return never
+             */
+            public function jsonSerialize():never {
+
+                # Simulate a missing required value
+                throw new \RuntimeException("Missing data");
+
+            }
+
+        };
+
+        # Check the helper output
+        $this->assertSame("Missing data", Helpers::JSONstringify($value));
 
     }
 

@@ -286,7 +286,10 @@ export default class DateTime {
      * @returns True if the date is in the next week, false otherwise.
      * @see {@link ../../../../tests/Front/Library/Utility/DateTime.test.ts} - describe("isDateInNextWeek", ...)
      */
-    public static isDateInNextWeek = (date: Date | Luxon | string): boolean => {
+    public static isDateInNextWeek = (date:Date|Luxon|string):boolean => {
+
+        // Prepare the result
+        let result = false;
 
         // Set target as a Luxon DateTime
         const target = typeof date === "string"
@@ -296,26 +299,14 @@ export default class DateTime {
                 : date
         ;
 
-        // Set today
-        const today = Luxon.now();
+        // Anchor both boundaries in the next calendar week
+        const nextWeek = Luxon.now().plus({weeks: 1});
 
-        // Sunday - 0, Monday - 1, etc. (Luxon's weekday is 1=Monday..7=Sunday)
-        const dayOfWeek = today.weekday % 7;
+        // Include Monday at midnight through the last millisecond of Sunday
+        result = target >= nextWeek.startOf("week") && target <= nextWeek.endOf("week");
 
-        // Calculate the start of the next week (Monday)
-        const startOfNextWeek = today.set({day: today.day + (dayOfWeek === 0 ? 1 : 8 - dayOfWeek)});
-
-        // Calculate the end of the next week (Sunday)
-        const endOfNextWeek = today.set({day: startOfNextWeek.day + 6});
-
-        // Set hours to 0 to compare only date parts
-        const start = startOfNextWeek.set({hour: 0, minute: 0, second: 0, millisecond: 0});
-
-        // Set hour
-        const end = endOfNextWeek.set({hour: 23, minute: 59, second: 59, millisecond: 999});
-
-        // Compare the given date with the start and end of the next week
-        return target >= start && target <= end;
+        // Return the result
+        return result;
 
     }
 

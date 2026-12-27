@@ -75,4 +75,46 @@ class FormPersistenceTest extends TestCase {
 
     }
 
+    /**
+     * Test Reset And Confirmation
+     *
+     * Preserve reset behavior and custom confirmation text across serialization.
+     *
+     * @return void
+     */
+    public function testResetAndConfirmation():void {
+
+        # Build a tagged select with a single saved choice
+        $form = new Form();
+
+        # Configure the form
+        $form
+            ->setReset(true)
+            ->setConfirm("Keep changes?")
+            ->pushItem([
+                "name"       =>  "tag",
+                "type"       =>  "select",
+                "default"    =>  "active",
+                "_style"     =>  [
+                    "select"    =>  [
+                        "tag"    =>  true
+                    ]
+                ]
+            ])
+        ;
+
+        # Render compact state
+        $state = $form->render();
+
+        # Check reset availability
+        $this->assertTrue($state["reset"]);
+
+        # Check confirmation text
+        $this->assertSame("Keep changes?", $state["confirm"]);
+
+        # Check the selected default
+        $this->assertSame("active", $state["items"][0]["default"]);
+
+    }
+
 }

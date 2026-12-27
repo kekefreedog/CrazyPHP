@@ -361,4 +361,48 @@ class OperationTest extends TestCase{
 
     }
 
+    /**
+     * Test Named Operations
+     *
+     * @return void
+     */
+    public function testNamedOperations():void {
+
+        # Select an operation by name
+        $operation = new Operation("equal");
+
+        # Resolve the symbol
+        $this->assertArrayHasKey("=", $operation->get());
+
+        # Select named handlers for a list of filters
+        $operation->set([
+            "equal",
+            "greater"
+        ]);
+
+        # Parse a supported array value
+        $result = $operation->run([
+            ">10"
+        ]);
+
+        # Retain the operation metadata
+        $this->assertSame("greater", $result[0]["name"]);
+
+        # Disable all operations
+        $operation->set([]);
+
+        # Treat all entries as literals
+        $values = $operation->run([
+            ">10",
+            "=value"
+        ]);
+
+        # Keep both defaults in order
+        $this->assertSame([
+            ">10",
+            "=value"
+        ], array_column($values, "value"));
+
+    }
+
 }

@@ -533,6 +533,49 @@ it("schedules the initial and changed hashes once and drops late downloads from 
 
 });
 
+// Retry failed background maintenance during the next startup
+it("reports a failed background purge without marking the build complete", async() => {
+
+    // Expose the initial build to both manager instances
+    window.Crazyobject = {hash: new Hash("aaaaaa")} as unknown as typeof window.Crazyobject;
+
+    // Simulate transient denial of cache enumeration
+    const failure = new Error("Page keys are unavailable");
+
+    // Fail only the first scan
+    mock.method(cache, "keys", async() => {
+
+        // Reject the background operation
+        throw failure;
+
+    }, {times: 1});
+
+    // Observe the diagnostic without writing to the test output
+    const warning = mock.method(console, "warn", () => undefined);
+
+    // Start the first maintenance job
+    new PageCacheManager();
+
+    // Settle the background failure
+    await idle.shift()!();
+
+    // Report the underlying cause
+    assert.deepEqual(warning.mock.calls[0].arguments, ["Could not purge the page cache", failure]);
+
+    // Leave the build eligible for another cleanup
+    assert.equal(markers.has(MARKER_KEY), false);
+
+    // Start a new manager on the same build
+    new PageCacheManager();
+
+    // Complete the retry
+    await idle.shift()!();
+
+    // Remember the successfully cleaned build
+    assert.equal(markers.get(MARKER_KEY), "aaaaaa");
+
+});
+
 // Verify a successful purge survives a manager restart
 it("skips a previously completed hash and tolerates denied marker storage", async () => {
 

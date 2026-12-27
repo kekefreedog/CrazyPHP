@@ -22,6 +22,53 @@ import assert from "node:assert/strict";
  */
 describe("Front/Library/Utility/Objects", () => {
 
+    // Protect earlier entries when a third value shares a key
+    it("appends repeated legacy values in input order", () => {
+
+        // Collect three independent submissions
+        const merged = Objects.deepMergeOld(true, {id: 4}, {id: 7}, {id: 8});
+
+        // Preserve a flat ordered list
+        assert.deepEqual(merged, {id: [4, 7, 8]});
+
+    });
+
+    // Merge arrays index by index
+    it("retains untouched rows during partial array updates", () => {
+
+        // Supply a replacement for the first row
+        const merged = Objects.deepMerge(true, {rows: [1, 2]}, {rows: [3]});
+
+        // Keep the remaining row
+        assert.deepEqual(merged, {rows: [3, 2]});
+
+    });
+
+    // Compare records that change their shape
+    it("reports all fields when a scalar becomes an object", () => {
+
+        // Replace a numeric identifier with a full record
+        const change = Objects.difference(false, {user: 7}, {user: {id: 7, name: "Ada"}});
+
+        // Retain every newly introduced field
+        assert.deepEqual(change, {user: {id: 7, name: "Ada"}});
+
+    });
+
+    // Enforce nested property descriptors
+    it("rejects updates to frozen fields without mutating their owner", () => {
+
+        // Freeze the nested object only
+        const record = {user: Object.freeze({id: 7})};
+
+        // Reject the nested write
+        assert.throws(() => Objects.setValue(record, "user.id", 8), TypeError);
+
+        // Keep the existing identifier
+        assert.equal(record.user.id, 7);
+
+    });
+
     /** convertToNestedObject
      ******************************************************
      */
@@ -271,6 +318,45 @@ describe("Front/Library/Utility/Objects", () => {
      */
     describe("deepMerge", () => {
 
+        // Check the destination branch
+        it("keeps inherited defaults separate when merging nested fields", () => {
+
+            // Share a default profile
+            const defaults = {profile:{name:"Default"}};
+
+            // Prepare a destination with inherited data
+            const settings = Object.create(defaults);
+
+            // Merge an explicit profile
+            const result = Objects.deepMerge(false, {settings}, {settings:{profile:{name:"Local"}}});
+
+            // Keep the defaults unchanged
+            assert.equal(defaults.profile.name, "Default");
+
+            // Check the local data
+            assert.equal(result.settings.profile.name, "Local");
+
+        });
+
+        // Check literal fields in both initialization modes
+        it("merges reserved field names as data", () => {
+
+            // Exercise both initialization modes
+            for(const create of [false, true]){
+
+                // Merge a literal field
+                const result = Objects.deepMerge(create, {["__proto__"]:"label"});
+
+                // Check the stored value
+                assert.equal(Object.getOwnPropertyDescriptor(result, "__proto__")?.value, "label");
+
+                // Keep the original prototype
+                assert.equal(Object.getPrototypeOf(result), Object.prototype);
+
+            }
+
+        });
+
         it("deeply merges plain objects, the later value winning", () => {
 
             // Check result
@@ -324,6 +410,25 @@ describe("Front/Library/Utility/Objects", () => {
      ******************************************************
      */
     describe("deepMergeWithSeparator", () => {
+
+        // Check inherited string handling
+        it("joins only local values and preserves literal keys", () => {
+
+            // Inherit a label that must stay out of the result
+            const settings = Object.create({label:"Default"});
+
+            // Merge two local labels and a literal field
+            const result = Objects.deepMergeWithSeparator(false, "/", {settings},
+                {settings:{label:"A"}}, {settings:{label:"B", ["__proto__"]:"literal"}}
+            );
+
+            // Join local labels only
+            assert.equal(result.settings.label, "A/B");
+
+            // Check the literal field
+            assert.equal(Object.getOwnPropertyDescriptor(result.settings, "__proto__")?.value, "literal");
+
+        });
 
         it("concatenates string leaves with the given separator", () => {
 
@@ -399,6 +504,45 @@ describe("Front/Library/Utility/Objects", () => {
      */
     describe("setValue", () => {
 
+        // Check ownership during path traversal
+        it("creates a local branch when the path starts with an inherited object", () => {
+
+            // Share a default profile through the prototype
+            const defaults = {profile:{name:"Default"}};
+
+            // Create a separate destination
+            const target = Object.create(defaults);
+
+            // Set the local name
+            Objects.setValue(target, "profile.name", "Local");
+
+            // Check the inherited profile
+            assert.deepEqual(defaults.profile, {name:"Default"});
+
+            // Require a local profile
+            assert.equal(Object.hasOwn(target, "profile"), true);
+
+            // Check the local value
+            assert.deepEqual(target.profile, {name:"Local"});
+
+        });
+
+        // Check accessor isolation
+        it("creates a branch without reading a getter", () => {
+
+            // Provide an accessor that must stay idle
+            const target = Object.defineProperty({}, "profile", {
+                configurable:true, get:() => assert.fail("Unexpected getter")
+            });
+
+            // Write through an array path
+            Objects.setValue(target, ["profile", "name"], "Local");
+
+            // Check the new data property
+            assert.deepEqual(target, {profile:{name:"Local"}});
+
+        });
+
         it("sets a nested value using a dotted string path", () => {
 
             // Set input
@@ -435,6 +579,37 @@ describe("Front/Library/Utility/Objects", () => {
 
             // Check result
             assert.deepEqual(obj, { x: { y: 10 } });
+
+        });
+
+        // Check literal leaf names
+        it("keeps a reserved leaf as an own field without changing the prototype", () => {
+
+            // Prepare a plain target
+            const target = {};
+
+            // Store a literal field
+            Objects.setValue(target, ["__proto__"], "label");
+
+            // Check the field independently of the prototype
+            assert.equal(Object.getOwnPropertyDescriptor(target, "__proto__")?.value, "label");
+
+            // Keep the original prototype
+            assert.equal(Object.getPrototypeOf(target), Object.prototype);
+
+        });
+
+        // Check existing array descriptors
+        it("preserves array length semantics", () => {
+
+            // Prepare a nested array
+            const target = {items:[1, 2]};
+
+            // Shorten the array
+            Objects.setValue(target, "items.length", 1);
+
+            // Check the remaining item
+            assert.deepEqual(target.items, [1]);
 
         });
 
@@ -644,5 +819,22 @@ describe("Front/Library/Utility/Objects", () => {
         });
 
     });
+
+});
+
+// Preserve literal names and replace modified arrays
+it("writes dotted names literally without a separator", () => {
+
+    // Prepare the destination
+    const record = {};
+
+    // Use a literal key with a dot
+    Objects.setValue(record, "tasks.open", [1, 2], null);
+
+    // Keep the key intact
+    assert.deepEqual(record, {"tasks.open": [1, 2]});
+
+    // Select the latest array without merging the previous indices
+    assert.deepEqual(Objects.difference(false, [1, 2], [3]), [3]);
 
 });

@@ -121,6 +121,40 @@ describe("Front/Library/Utility/Cookie", () => {
      */
     describe("set", () => {
 
+        // Keep empty values distinct from missing cookies
+        it("reads empty values and clears the root cookie when the path is empty", () => {
+
+            // Write an empty value
+            Cookie.set("empty", "");
+
+            // Preserve an explicit empty cookie in both readers
+            assert.equal(Cookie.get("empty"), "");
+
+            // Retain the key when listing cookies
+            assert.deepEqual(Cookie.getAll(), {empty: ""});
+
+            // Fall back to the root path
+            Cookie.clear("empty", "");
+
+            // Confirm the cookie is gone
+            assert.equal(Cookie.get("empty"), null);
+
+        });
+
+        // Enforce the domain set by the application
+        it("prevents a foreign domain from replacing a local cookie", () => {
+
+            // Store a local cookie
+            Cookie.set("scope", "local");
+
+            // Attempt to set it for another domain
+            Cookie.set("scope", "foreign", {domain: "example.org"});
+
+            // The browser should keep the local value
+            assert.equal(Cookie.get("scope"), "local");
+
+        });
+
         it("sets a session cookie readable through document.cookie", () => {
 
             // Set cookie

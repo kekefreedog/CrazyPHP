@@ -203,21 +203,21 @@ export default class Strings {
         // Check input
         if(input){
 
-            // Try
-            try {
+            // Validate the entire input
+            try{
 
-                // Parse json
+                // Require a complete JSON document
                 JSON.parse(input);
 
-            // Catch exception
-            } catch (e) {
+                // Accept the input only after successful parsing
+                result = true;
 
-                // Return false
+            }catch{
+
+                // Keep invalid widget configuration out of JSON consumers
                 result = false;
-            }
 
-            // Set result
-            result = true;
+            }
 
         }
 
@@ -331,14 +331,17 @@ export default class Strings {
 
     /**
      * Increment Character
-     * 
-     * @param input 
-     * @returns {string}
+     *
+     * @param input Character to advance by one UTF-16 code unit
+     * @returns {string} Next character or an empty string for empty input
      */
-    public static incrementCharacter = (input:string) => {
+    public static incrementCharacter = (input:string):string => {
 
-        // Return next character
-        let result = String.fromCharCode(input.charCodeAt(0) + 1);
+        // Calculate the next character
+        const result = input ? String.fromCharCode(input.charCodeAt(0) + 1) : "";
+
+        // Return result
+        return result;
 
     }
 

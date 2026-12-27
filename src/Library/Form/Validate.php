@@ -93,66 +93,59 @@ class Validate {
      */
     public function __construct(array $formResult = []){
 
-        # Set input
-        $this->values = $formResult;
+        # Preserve the return shape for callers submitting a single field
+        $this->oneItemOnly = !empty($formResult["name"]) || !empty($formResult["type"]);
 
-        # Check if only one value
-        if( ( $formResult['name'] ?? false ) || ( $formResult['type'] ?? false )):
+        # Process both input shapes as a collection
+        $this->values = $this->oneItemOnly ? [
+            $formResult
+        ] : $formResult;
 
-            # Put input in an array
-            $formResult = [
-                $formResult
-            ];
+        # Validate every field regardless of its position in the form
+        foreach($this->values as &$input){
 
-            # Set 
-            $this->oneItemOnly = true;
-        
-        endif;
+            # Keep length-qualified types such as VARCHAR(255) supported
+            $type = strtoupper(trim($input["type"]));
 
-        # Iteration inputs
-        foreach($this->values as &$input)
+            # Dispatch to the validator for the declared type
+            if(str_starts_with($type, "INT")){
 
-            # Type int
-            if(strtoupper(substr(trim($input['type']), 0, 3)) == "INT")
-
-                # Action for varchar
+                # Check integer input
                 $this->_actionInt($input);
 
-            # Type int
-            elseif(strtoupper(substr(trim($input['type']), 0, 7)) == "DECIMAL")
+            }elseif(str_starts_with($type, "DECIMAL")){
 
-                # Action for varchar
+                # Check decimal input
                 $this->_actionDecimal($input);
-                
-            # Type Boolean
-            elseif(strtoupper(substr(trim($input['type']), 0, 4)) == "BOOL")
 
-                # Action for bool
+            }elseif(str_starts_with($type, "BOOL")){
+
+                # Check boolean input
                 $this->_actionBool($input);
-                
-            # Type Fil
-            elseif(strtoupper(substr(trim($input['type']), 0, 4)) == "FILE")
 
-                # Action for file
+            }elseif(str_starts_with($type, "FILE")){
+
+                # Check uploaded files
                 $this->_actionFile($input);
 
-            # Type array
-            elseif(strtoupper(substr(trim($input['type']), 0, 5)) == "ARRAY")
+            }elseif(str_starts_with($type, "ARRAY")){
 
-                # Action for array
+                # Check collection input
                 $this->_actionArray($input);
 
-            # Type varchar
-            if(strtoupper(substr(trim($input['type']), 0, 7)) == "VARCHAR")
+            }elseif(str_starts_with($type, "VARCHAR")){
 
-                # Action for varchar
+                # Check text input
                 $this->_actionVarchar($input);
 
-            # Type varchar
-            if(strtoupper(substr(trim($input['type']), 0, 4)) == "JSON")
+            }elseif(str_starts_with($type, "JSON")){
 
-                # Action for json
+                # Check JSON input
                 $this->_actionJson($input);
+
+            }
+
+        }
 
     }
 
@@ -161,35 +154,25 @@ class Validate {
      */
 
     /**
-     * Action for int
-     * 
+     * Validate Integer
+     *
+     * @param array $input Field definition and submitted value
      * @return void
      */
     private function _actionInt(array &$input = []):void {
 
-        # Check value is same type
-        if(
-            (
-                $input['value'] !== null && !is_int($input['value']) && !@ctype_digit($input['value'])
-            ) && (
-                (
-                    isset($input['required']) &&
-                    $input['required'] == false &&
-                    $input['value'] !== null
-                ) ||
-                (
-                    !isset($input['required']) &&
-                    $input['value'] !== null
-                )
-            )
-        ){
+        # Leave missing values for the default resolution step
+        $value = $input["value"] ?? null;
 
-            # New Exception
+        # Accept native integers and digit strings for both optional and required fields
+        if($value !== null && !is_int($value) && !(is_string($value) && ctype_digit($value))){
+
+            # Identify the invalid field without exposing its contents
             throw new CrazyException(
-                "Value of \”".$input["name"]."\” isn't a integer...",
+                "Invalid integer for field \"".($input["name"] ?? "")."\".",
                 500,
                 [
-                    "custom_code"    =>  "validate-010",
+                    "custom_code"    =>  "validate-010"
                 ]
             );
 
@@ -198,35 +181,31 @@ class Validate {
     }
 
     /**
-     * Action for decimal
-     * 
+     * Validate Decimal
+     *
+     * @param array $input Field definition and submitted value
      * @return void
      */
     private function _actionDecimal(array &$input = []):void {
 
-        # Check value is same type
-        if(
-            (
-                $input['value'] !== null && !is_int($input['value']) && !@ctype_digit($input['value'])
-            ) && (
-                (
-                    isset($input['required']) &&
-                    $input['required'] == false &&
-                    $input['value'] !== null
-                ) ||
-                (
-                    !isset($input['required']) &&
-                    $input['value'] !== null
-                )
-            )
-        ){
+        # Preserve the input representation until compilation
+        $value = $input["value"] ?? null;
 
-            # New Exception
+        # Match decimal notation without accepting whitespace or scientific notation
+        $decimal = is_string($value) && preg_match('/^[+-]?\d+(?:\.\d+)?$/D', $value);
+
+        # Require a finite value for both submitted strings and processed numbers
+        $valid = (is_int($value) || is_float($value) || $decimal) && is_finite((float)$value);
+
+        # Leave missing values for the default resolution step
+        if($value !== null && !$valid){
+
+            # Identify the invalid field without exposing its contents
             throw new CrazyException(
-                "Value of \”".$input["name"]."\” isn't a integer...",
+                "Invalid decimal for field \"".($input["name"] ?? "")."\".",
                 500,
                 [
-                    "custom_code"    =>  "validate-010",
+                    "custom_code"    =>  "validate-010"
                 ]
             );
 
@@ -253,23 +232,26 @@ class Validate {
                 ]
             );
 
-        # Check process
-        if(!empty($input['process'] ?? null))
+        # Run configured validators on nonempty values
+        if($input["value"] !== "" && !empty($input["process"]))
 
-            # Iteration process
-            foreach($input['process'] as $process){
+            # Handle only known rules with a field validator
+            foreach($input["process"] as $process){
 
-                # Prepare method name
-                $methodName = "_is".ucfirst($process);
+                # Skip processing callbacks
+                if(!in_array($process, $this->dispatch["VARCHAR"], true))
 
-                # Check methods exists
-                if(
-                    method_exists($this, $methodName) && 
-                    in_array($process, $this->dispatch['VARCHAR'])
-                )
+                    # Continue with the next rule
+                    continue;
 
-                    # Process value
-                    $input['value'] = $this->{$methodName}($input);
+                # Resolve the validator name without repeating the is prefix
+                $methodName = "_".$process;
+
+                # Check that the field validator is available
+                if(method_exists($this, $methodName))
+
+                    # Preserve the value on successful validation
+                    $this->{$methodName}($input);
 
             }
 
@@ -317,30 +299,43 @@ class Validate {
     /**
      * Action for boolean
      * 
-     * @return array
+     * @return void
      */
-    private function _actionBool(array &$input = []){
+    private function _actionBool(array &$input = []):void {
 
-        # Check value is same type
-        if(!is_bool(filter_var($input['value'], FILTER_VALIDATE_BOOLEAN)))
+        # Resolve absent input before validation
+        $this->_applyRequiredDefault($input);
+
+        # Distinguish invalid boolean strings from explicit false values
+        if(filter_var($input["value"] ?? null, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === null)
 
             # New Exception
             throw new CrazyException(
-                "Value of \"".$input["name"]."\" isn't an boolean...",
+                "Invalid boolean for field \"".$input["name"]."\".",
                 500,
                 [
                     "custom_code"    =>  "validate-040",
                 ]
             );
 
-        # Check if required
-        if(($input["required"] ?? false ) && !$input['value'])
+    }
 
-            # If default value
-            if($input['default'] ?? false)
+    /**
+     * Apply Required Default
+     *
+     * @param array $input Field definition and submitted value
+     * @return void
+     */
+    private function _applyRequiredDefault(array &$input):void {
 
-                # Set default value
-                $input['value'] = Process::setDefault($input["default"]);
+        # Treat zero and false as explicit input
+        $missing = !isset($input["value"]) || $input["value"] === "";
+
+        # Apply a configured default only when required
+        if($missing && ($input["required"] ?? false) && isset($input["default"]))
+
+            # Keep false and zero defaults
+            $input["value"] = Process::setDefault($input["default"]);
 
     }
 
@@ -476,12 +471,15 @@ class Validate {
      */
     private function _actionJson(array &$input = []):void {
 
-        # Check value is same type
-        if(!is_string($input['value']) && Json::check($input["value"]))
+        # Resolve absent input before checking the JSON text
+        $this->_applyRequiredDefault($input);
 
-            # New Exception
+        # Preserve already decoded values and optional empty fields
+        if(is_string($input["value"] ?? null) && $input["value"] !== "" && !Json::check($input["value"]))
+
+            # Report malformed JSON without echoing the payload
             throw new CrazyException(
-                "Value of \”".$input["name"]."\” isn't a correct json...",
+                "Invalid JSON for field \"".$input["name"]."\".",
                 500,
                 [
                     "custom_code"    =>  "validate-020",
@@ -507,15 +505,6 @@ class Validate {
                     $input['value'] = $this->{$methodName}($input);
 
             }
-
-        # Check if required
-        if( ( $input["required"] ?? false ) && !$input['value'])
-
-            # If default value
-            if($input['default'] ?? false)
-
-                # Set default value
-                $input['value'] = Process::setDefault($input["default"]);
 
     }
 
@@ -777,11 +766,12 @@ class Validate {
      */
     private function _isEmail(array &$input = []):void {
 
-        if(!filter_var($input['value'], FILTER_VALIDATE_EMAIL))
+        # Verify the submitted address
+        if(!filter_var($input["value"], FILTER_VALIDATE_EMAIL))
 
-            # New Exception
+            # Identify the field without exposing personal data
             throw new CrazyException(
-                "\”".$input["value"]."\” isn't a valid email...",
+                "Invalid email for field \"".$input["name"]."\".",
                 500,
                 [
                     "custom_code"    =>  "validate-070",

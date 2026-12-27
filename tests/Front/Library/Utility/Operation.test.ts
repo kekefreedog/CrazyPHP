@@ -130,6 +130,12 @@ describe("Front/Library/Utility/Operation", () => {
             // Check result
             assert.deepEqual(op.get(), {});
 
+            // Keep operator prefixes literal when no operation is enabled
+            assert.deepEqual(op.run(["=x", "true"]), [
+                {name: "default", value: "=x"},
+                {name: "default", value: "true"}
+            ]);
+
         });
 
         it("ingests options given at construction time", () => {

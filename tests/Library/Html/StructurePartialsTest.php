@@ -12,7 +12,10 @@ namespace Tests\Library\Html;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
+use CrazyPHP\Exception\CrazyException;
 use CrazyPHP\Library\Html\Structure;
+use CrazyPHP\Library\Html\Head;
 use CrazyPHP\Library\Cache\Cache;
 use CrazyPHP\Library\File\Config;
 use CrazyPHP\Library\State\Page;
@@ -412,6 +415,353 @@ final class StructurePartialsTest extends TestCase {
 
         # Return the complete rendered HTML
         return $result;
+
+    }
+
+    /**
+     * Test Missing Watch Entrypoint
+     *
+     * @return void
+     */
+    public function testMissingWatchEntrypoint():void {
+
+        # Start a development watcher before its first build finishes
+        $this->_build("development", true);
+
+        # Require a framework error before page script discovery
+        $this->expectException(CrazyException::class);
+
+        # Identify the unavailable watch bundle
+        $this->expectExceptionMessage("generation of js files with watch mode enable failed");
+
+        # Request the application's scripts
+        (new Structure(false))->setJsScripts("Project");
+
+    }
+
+    /**
+     * Test Page Scripts
+     *
+     * @return void
+     */
+    public function testPageScripts():void {
+
+        # Simulate the output of a development build
+        $this->_build("development", true);
+
+        # Keep all assets under the disposable application
+        $dist = $this->_root."/public/dist";
+
+        # Create the page bundle folder
+        mkdir($dist."/page/app", 0700, true);
+
+        # Include an unrelated file from an older build
+        foreach([
+            "index.rev.js",
+            "runtime.rev.js",
+            "vendors.rev.js",
+            "vendors.old.js",
+            "page/app/fixture.rev.js"
+        ] as $bundle){
+
+            # Provide an empty script for asset discovery
+            touch($dist."/".$bundle);
+
+        }
+
+        # Render the document through the current route
+        $document = (new Structure(false))->setJsScripts()->prepare()->render();
+
+        # Capture script references in their execution order
+        preg_match_all('~src="(/dist/[^"]+)"~', $document, $matches);
+
+        # Keep the runtime before application code and skip unrelated bundles
+        $this->assertSame([
+            "/dist/runtime.rev.js",
+            "/dist/vendors.rev.js",
+            "/dist/index.rev.js",
+            "/dist/page/app/fixture.rev.js"
+        ], $matches[1]);
+
+        # Remove route metadata to exercise a direct bundle request
+        Context::set([], "routes.current");
+
+        # Simulate the asset URL
+        $_SERVER["REQUEST_URI"] = "/dist/page/app/fixture.rev.js";
+
+        # Resolve the current page from the URL
+        $fallback = (new Structure(false))->setJsScripts()->prepare()->render();
+
+        # Keep the same page script
+        $this->assertStringContainsString("/dist/page/app/fixture.rev.js", $fallback);
+
+        # Reject a page absent from the current build
+        $this->expectException(CrazyException::class);
+
+        # Include the missing page in the diagnostic
+        $this->expectExceptionMessage("missing");
+
+        # Select a missing page explicitly
+        (new Structure(false))->setJsScripts("missing");
+
+    }
+
+    /**
+     * Test HTML Metadata
+     *
+     * @return void
+     */
+    public function testHtmlMetadata():void {
+
+        # Use the production renderer
+        $this->_build("production", false);
+
+        # Configure a default color for the document
+        $GLOBALS[Config::PREFIX]["Style"] = [
+            "Style"    =>  [
+                "materialDynamicColors"    =>  [
+                    "source"    =>  "#112233"
+                ]
+            ]
+        ];
+
+        # Supply a language from the route
+        Context::set([
+            "lang"    =>  "fr"
+        ], "routes.current.parameters");
+
+        # Render a document with a nested section
+        $document = (new Structure(false))
+            ->setDoctype()
+            ->setLanguage()
+            ->setBodyColorSchema("#336699")
+            ->setElement("html/body/main", "Résumé", null)
+            ->setElement("html.body.absent", "Ignored", null, null, false)
+            ->prepare()
+            ->render()
+        ;
+
+        # Use the HTML5 doctype
+        $this->assertStringContainsString("<!DOCTYPE html>", $document);
+
+        # Use the language from the current route
+        $this->assertStringContainsString('lang="fr"', $document);
+
+        # Keep the default color available for future transitions
+        $this->assertStringContainsString('data-default-color="#112233"', $document);
+
+        # Render the page color
+        $this->assertStringContainsString('data-crazy-color="#336699"', $document);
+
+        # Render the nested content
+        $this->assertStringContainsString("Résumé", $document);
+
+        # Skip a missing parent when creation was disabled
+        $this->assertStringNotContainsString("Ignored", $document);
+
+        # Refuse unknown document types
+        $this->expectException(CrazyException::class);
+
+        # Try an unsupported version
+        (new Structure(false))->setDoctype("unknown");
+
+    }
+
+    /**
+     * Document Head
+     *
+     * Cache each named head independently and report missing sections.
+     *
+     * @return void
+     */
+    public function testDocumentHead():void {
+
+        # Create a temporary configuration directory
+        mkdir($this->_root."/config");
+
+        # Write both head variants
+        file_put_contents($this->_root."/config/Head.yml", "Head:\n  main:\n    title: Home\n  detail:\n    title: Details\n");
+
+        # Read the default head
+        $this->assertSame(["title" => "Home"], (new Head())->get());
+
+        # Read an alternate head
+        $this->assertSame(["title" => "Details"], (new Head(["config" => "detail"]))->get());
+
+        # Use the cached default
+        $this->assertSame(["title" => "Home"], (new Head())->get());
+
+        # Expect an unknown configuration error
+        $this->expectException(CrazyException::class);
+
+        # Request an absent head
+        new Head(["config" => "missing"]);
+
+    }
+
+    /**
+     * Production Bundles
+     *
+     * Use the recorded build and append only existing page bundles.
+     *
+     * @return void
+     */
+    public function testProductionBundles():void {
+
+        # Set a production build
+        $this->_build("production", false);
+
+        # Record a shared bundle
+        $GLOBALS[Config::PREFIX]["Front"]["Front"]["lastBuild"]["files"] = ["index.abc123.js"];
+
+        # Locate compiled files
+        $dist = $this->_root."/public/dist";
+
+        # Prepare the page directory
+        mkdir($dist."/page/app", 0700, true);
+
+        # Create the shared bundle
+        touch($dist."/index.abc123.js");
+
+        # Create the page bundle
+        touch($dist."/page/app/demo.abc123.js");
+
+        # Render a configured page
+        $html = (new Structure(false))->setJsScripts("demo")->prepare()->render();
+
+        # Include the shared scripts
+        $this->assertStringContainsString("/dist/index.abc123.js", $html);
+
+        # Include the page bundle
+        $this->assertStringContainsString("/dist/page/app/demo.abc123.js", $html);
+
+        # Clear the build manifest
+        $GLOBALS[Config::PREFIX]["Front"]["Front"]["lastBuild"]["files"] = [];
+
+        # Require a build when neither script exists
+        $this->expectException(CrazyException::class);
+
+        # Load an unknown page
+        (new Structure(false))->setJsScripts("missing");
+
+    }
+
+    /**
+     * Missing Script
+     *
+     * Report a missing page script even without an active route.
+     *
+     * @param string $uri Browser request
+     * @param string $message Expected diagnostic
+     * @return void
+     */
+    #[TestWith([
+        "/dist/page/app/absent.rev.js",
+        "absent"
+    ])]
+    #[TestWith([
+        "/unknown",
+        "generation of js files"
+    ])]
+    public function testMissingScript(string $uri, string $message):void {
+
+        # Use a development bundle
+        $this->_build("development", true);
+
+        # Prepare the application script directory
+        mkdir($this->_root."/public/dist/page/app", 0700, true);
+
+        # Provide a valid entry point
+        touch($this->_root."/public/dist/index.rev.js");
+
+        # Clear the current route
+        Context::set([], "routes.current");
+
+        # Simulate the browser address
+        $_SERVER["REQUEST_URI"] = $uri;
+
+        # Require a framework exception
+        $this->expectException(CrazyException::class);
+
+        # Check the reported cause
+        $this->expectExceptionMessage($message);
+
+        # Resolve page scripts
+        (new Structure(false))->setJsScripts();
+
+    }
+
+    /**
+     * Html Body
+     *
+     * Render a custom body with a default container and nested content.
+     *
+     * @return void
+     */
+    public function testHtmlBody():void {
+
+        # Prepare the document settings
+        $this->_build("production", false);
+
+        # Provide the application theme
+        $GLOBALS[Config::PREFIX]["Style"] = [
+            "Style"    =>  [
+                "materialDynamicColors"    =>  [
+                    "source"    =>  "#112233"
+                ]
+            ]
+        ];
+
+        # Render the nested element
+        $document = (new Structure(false))
+
+            ->setBody([
+                "class"    =>  "board"
+            ])
+
+            ->setElement("", "hidden", "", [
+                [
+                    "html"    =>  "Panel"
+                ]
+            ])
+
+            ->prepare()
+
+            ->render()
+
+        ;
+
+        # Preserve the body class
+        $this->assertStringContainsString('class="board"', $document);
+
+        # Use the default container
+        $this->assertStringContainsString("<div", $document);
+
+        # Keep the hidden attribute
+        $this->assertStringContainsString("hidden", $document);
+
+        # Keep child content
+        $this->assertStringContainsString("Panel", $document);
+
+    }
+
+    /**
+     * Invalid Parent
+     *
+     * Reject elements outside the document root.
+     *
+     * @return void
+     */
+    public function testInvalidParent():void {
+
+        # Require a document error
+        $this->expectException(CrazyException::class);
+
+        # Identify the invalid parent
+        $this->expectExceptionMessage("outside");
+
+        # Append an invalid element
+        (new Structure(false))->setElement("outside", "content");
 
     }
 
