@@ -39,7 +39,7 @@ final class CrazyDev {
         2    =>  "🔄 Resume an issue       → Switch to a linked PR branch",
         3    =>  "💾 Save current work     → Commit & push (tests optional)",
         4    =>  "🧪 Run tests             → PHPStan, PHPUnit & npm",
-        5    =>  "🚀 Finish current issue  → Save, merge, close & return to main",
+        5    =>  "🚀 Finish current issue  → Update PR & return to main",
         6    =>  "📊 Repository status     → Issues, PRs & CI",
         0    =>  "Exit"
     ];
@@ -64,7 +64,7 @@ final class CrazyDev {
                 number title headRefName headRefOid baseRefName isCrossRepository
                 isDraft reviewDecision mergeStateStatus updatedAt
                 closingIssuesReferences(first: 10) {
-                  nodes { number title bodyText state repository { nameWithOwner } }
+                  nodes { number title bodyText state viewerDidAuthor repository { nameWithOwner } }
                 }
                 commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
               }
@@ -1834,8 +1834,11 @@ final class CrazyDev {
         # Verify the destination before applying local work
         $this->_checkWorktree($branch);
 
-        # Restore saved work only when returning to an existing task
-        if(!$newIdea){
+        # Offer saved work only when resuming an existing issue
+        if(
+            !$newIdea &&
+            $branch !== "main"
+        ){
 
             # Offer saved work for this branch only
             $this->_restore($branch);
@@ -1904,6 +1907,13 @@ final class CrazyDev {
                     fn($issue) =>
                         $issue["state"] === "OPEN" &&
                         $issue["repository"]["nameWithOwner"] === self::REPOSITORY
+                );
+
+                # Identify PRs linked to any open issue created by the active GitHub account
+                $pull["hasViewerIssue"] = in_array(
+                    true,
+                    array_column($pull["issues"], "viewerDidAuthor"),
+                    true
                 );
 
                 # Include all linked issue numbers in the confirmation
@@ -1978,6 +1988,17 @@ final class CrazyDev {
 
             # Treat an empty list as a normal result
             echo " No open CrazyPHP pull requests linked to open issues.\n";
+
+        }else if($resume){
+
+            # Keep GitHub's update order within each group before numbering the choices
+            usort(
+                $rows,
+                fn($first, $second) => $second["hasViewerIssue"] <=> $first["hasViewerIssue"]
+            );
+
+            # Explain the priority used by Resume
+            echo "\n Active issues · yours first\n";
 
         }else{
 
@@ -2447,9 +2468,9 @@ final class CrazyDev {
         # Create the draft from the already pushed branch
         try{
 
-            # Supply all fields explicitly to avoid prompting for a fork or a push
-            $this->_execute(
-                true,
+            # Capture the new PR URL directly from GitHub CLI
+            $url = $this->_execute(
+                false,
                 "gh",
                 "pr",
                 "create",
@@ -2470,6 +2491,25 @@ final class CrazyDev {
             throw new RuntimeException(
                 "Draft unavailable for #$number. Your branch is pushed. Use Save after your first edit to retry. ".$error->getMessage()
             );
+
+        }
+
+        # Show the new draft without waiting for it to appear in the PR list
+        if(
+            preg_match(
+                "~^https://github\.com/".self::REPOSITORY."/pull/([0-9]+)$~iD",
+                $url,
+                $match
+            ) === 1
+        ){
+
+            # Use the same clickable link as an existing PR
+            $this->_reviewLink((int)$match[1]);
+
+        }else{
+
+            # Preserve unexpected GitHub CLI output for troubleshooting
+            echo " ".$this->_label($url)."\n";
 
         }
 
@@ -2647,7 +2687,7 @@ final class CrazyDev {
      * Save Work For The Current Issue
      *
      * @param string $branch Checked out branch
-     * @param bool $finish Continue to review and merge
+     * @param bool $finish Show the PR link and return to main
      */
     private function _save(string $branch, bool $finish):void {
 
@@ -2698,7 +2738,7 @@ final class CrazyDev {
             );
 
             # Compare the merged head with the current local commit
-            $this->_returnToMain($branch, $this->_git("rev-parse", "HEAD"), $merged, $issues);
+            $this->_finishMerged($branch, $this->_git("rev-parse", "HEAD"), $merged, $issues);
 
         }else{
 
@@ -2713,7 +2753,7 @@ final class CrazyDev {
      * Save Work On An Active Issue Branch
      *
      * @param string $branch Checked out branch
-     * @param bool $finish Continue to review and merge
+     * @param bool $finish Show the PR link and return to main
      * @param array|null $pull Open PR or a missing draft
      */
     private function _saveWork(string $branch, bool $finish, ?array $pull):void {
@@ -2938,11 +2978,19 @@ final class CrazyDev {
 
         }
 
-        # Continue with the same commit when finishing
+        # Leave review and merging to the user on GitHub
         if($finish){
 
-            # Review and merge through GitHub
-            $this->_finish($branch, $head);
+            # Reuse the linked PR because GitHub can still report the previous head after a push
+            if($pull !== null){
+
+                # Show the existing PR link before any checkout operations
+                $this->_reviewLink($pull["number"]);
+
+            }
+
+            # Return to main only if the saved checkout is still clean
+            $this->_switchToMain($branch, $head);
 
         }else{
 
@@ -2954,219 +3002,23 @@ final class CrazyDev {
     }
 
     /**
-     * Verify A Pull Request Still Matches The Local Commit
+     * Show The Pull Request Link For Manual Review
      *
-     * @param string $branch Current branch
-     * @param string $head Expected commit
-     * @return array
+     * @param int $number Verified pull request number
      */
-    private function _verifiedPull(string $branch, string $head):array {
+    private function _reviewLink(int $number):void {
 
-        # Refresh GitHub state instead of trusting an old menu selection
-        $result = $this->_pulls()[$branch] ?? null;
+        # Build the public URL from the verified repository and PR number
+        $url = "https://github.com/".self::REPOSITORY."/pull/".$number;
 
-        # Require the expected head and a complete set of same-repository issue links
-        $this->_require(
-            $result !== null &&
-            $result["headRefOid"] === $head &&
-            $result["issues"] !== [] &&
-            $result["issues"] === $result["closingIssuesReferences"]["nodes"],
-            "Check the PR head and linked issues on GitHub before finishing."
-        );
+        # Keep the full URL readable in terminals without hyperlink support
+        $link = $this->_interactive
+            ? "\e]8;;".$url."\e\\".$url."\e]8;;\e\\"
+            : $url
+        ;
 
-        # Return the verified pull request
-        return $result;
-
-    }
-
-    /**
-     * Finish The Current Issue Branch
-     *
-     * @param string $branch Current branch
-     * @param string $head Expected commit
-     */
-    private function _finish(string $branch, string $head):void {
-
-        # Identify the exact public change
-        $pull = $this->_verifiedPull($branch, $head);
-
-        # Use a numeric PR identifier for every GitHub operation
-        $number = (string)$pull["number"];
-
-        # Reject the empty starter commit
-        $base = $this->_fetch("main");
-
-        # Check for actual changes relative to the branch point
-        $this->_require(
-            $this->_git("diff", "--name-only", "$base...$head") !== "",
-            "There are no changes to merge."
-        );
-
-        # Show the final diff summary
-        $this->_execute(
-            true,
-            "git",
-            "--no-pager",
-            "diff",
-            "--stat",
-            "$base...$head"
-        );
-
-        # Show the public review location
-        echo " https://github.com/".self::REPOSITORY."/pull/$number\n";
-
-        # Offer a review without leaving the terminal
-        if($this->_confirm("Read the full PR diff?")){
-
-            # Display all changes in the proposed commit range
-            $this->_execute(
-                true,
-                "git",
-                "--no-pager",
-                "diff",
-                "--no-ext-diff",
-                "$base...$head"
-            );
-
-        }
-
-        # Publish a draft for review only on request
-        if($pull["isDraft"]){
-
-            # Require explicit intent before notifying reviewers
-            $this->_require(
-                $this->_confirm("Mark PR #$number ready for review?"),
-                "Kept PR #$number as a draft."
-            );
-
-            # Transition the draft through GitHub
-            $this->_execute(
-                true,
-                "gh",
-                "pr",
-                "ready",
-                $number
-            );
-
-        }
-
-        # Let GitHub evaluate its own required checks
-        echo " Waiting for required checks on ".substr($head, 0, 10).". Run Finish again to retry interrupted checks.\n";
-
-        # Give GitHub time to register workflows after a push
-        for(
-            $attempt = 0;
-            $attempt < 6 &&
-            $pull["ci"] === "NO CHECKS";
-            $attempt++
-        ){
-
-            # Avoid polling the API continuously
-            sleep(5);
-
-            # Check that the selected PR still refers to this commit
-            $progress = $this->_verifiedPull($branch, $head);
-
-            # Stop once the first check appears
-            if($progress["ci"] !== "NO CHECKS"){
-
-                # Delegate progress reporting to the GitHub CLI
-                break;
-
-            }
-
-        }
-
-        # Stop on unavailable or failed required checks
-        $this->_execute(
-            true,
-            "gh",
-            "pr",
-            "checks",
-            $number,
-            "--required",
-            "--watch",
-            "--fail-fast"
-        );
-
-        # Revalidate the head and all issue links after waiting
-        $latest = $this->_verifiedPull($branch, $head);
-
-        # Wait for additional workflows that started later
-        if(
-            $latest["ci"] === "PENDING" ||
-            $latest["ci"] === "EXPECTED"
-        ){
-
-            # Surface optional check failures before merging
-            $this->_execute(
-                true,
-                "gh",
-                "pr",
-                "checks",
-                $number,
-                "--watch",
-                "--fail-fast"
-            );
-
-            # Read the completed result
-            $latest = $this->_verifiedPull($branch, $head);
-
-        }
-
-        # Refuse to override reviews, conflicts, failed CI or branch protection
-        $this->_require(
-            $latest["number"] === $pull["number"] &&
-            $latest["issues"] === $pull["issues"] &&
-            !$latest["isDraft"] &&
-            $latest["mergeStateStatus"] === "CLEAN" &&
-            $latest["ci"] === "SUCCESS" &&
-            $latest["reviewDecision"] !== "CHANGES_REQUESTED" &&
-            $latest["reviewDecision"] !== "REVIEW_REQUIRED",
-            "GitHub has not cleared this PR for merging. Check reviews, CI and branch protection."
-        );
-
-        # Show every issue that GitHub will close
-        $this->_require(
-            $this->_confirm(
-                "Squash merge PR #$number into main and close ".$latest["links"]."?"
-            ),
-            "PR #$number remains open."
-        );
-
-        # Leave new local changes in place
-        $this->_checkWorktree($branch);
-
-        # Require the same clean checkout before merging
-        $this->_require(
-            $this->_changes() === "" &&
-            $this->_git("rev-parse", "HEAD") === $head,
-            "The local checkout changed. Run Finish again."
-        );
-
-        # Require GitHub to compare the head atomically with the approved commit
-        $this->_execute(
-            true,
-            "gh",
-            "pr",
-            "merge",
-            $number,
-            "--squash",
-            "--match-head-commit",
-            $head
-        );
-
-        # A queued or pending merge must leave issues and branches intact
-        $merged = $this->_github(
-            "pr",
-            "view",
-            $number,
-            "--json",
-            self::MERGE_FIELDS
-        );
-
-        # Return only after GitHub confirms the approved merge
-        $this->_returnToMain($branch, $head, $merged, $latest["issues"]);
+        # Leave the link visible for manual review
+        echo "\n PR #$number   ".$link."\n";
 
     }
 
@@ -3178,7 +3030,7 @@ final class CrazyDev {
      * @param array $merged GitHub merge details
      * @param array $issues Linked CrazyPHP issues
      */
-    private function _returnToMain(string $branch, string $head, array $merged, array $issues):void {
+    private function _finishMerged(string $branch, string $head, array $merged, array $issues):void {
 
         # Identify the pull request in recovery messages
         $number = $merged["number"];
@@ -3200,36 +3052,14 @@ final class CrazyDev {
             "PR #$number does not match this issue branch."
         );
 
+        # Keep the link available for an already merged pull request
+        $this->_reviewLink($number);
+
         # Report the confirmed result before local maintenance
         echo " PR #$number merged.\n";
 
-        # Retrieve the actual merge commit even for squash merges
-        $commit = $merged["mergeCommit"]["oid"];
-
-        # Refresh the default branch before checking its history
-        $main = $this->_fetch("main");
-
-        # Verify that the fetched history includes the confirmed merge
-        $this->_require(
-            $this->_git("merge-base", $commit, $main) === $commit,
-            "PR #$number is not on origin/main yet. Run Finish again."
-        );
-
-        # Recheck the checkout after the network requests
-        $this->_checkWorktree($branch);
-
-        # Leave new commits and local edits on their original branch
-        $this->_require(
-            $this->_git("rev-parse", "HEAD") === $head &&
-            $this->_changes() === "",
-            "Local work changed. Staying on $branch."
-        );
-
-        # Fast-forward main and offer any saved work
-        $this->_switch("main");
-
-        # Confirm the checkout only after the switch succeeded
-        echo " Back on main.\n";
+        # Require the verified merge commit on the fetched main branch
+        $this->_switchToMain($branch, $head, $merged["mergeCommit"]["oid"]);
 
         # Verify GitHub's automatic issue closure after merging
         foreach($issues as $issue){
@@ -3251,6 +3081,43 @@ final class CrazyDev {
             )."\n";
 
         }
+
+    }
+
+    /**
+     * Switch A Clean Checkout Back To Main
+     *
+     * @param string $branch Checked out issue branch
+     * @param string $head Saved issue commit
+     * @param string|null $commit Confirmed merge commit when available
+     */
+    private function _switchToMain(string $branch, string $head, ?string $commit = null):void {
+
+        # Refresh main without waiting for a review or merge
+        $main = $this->_fetch("main");
+
+        # Verify any confirmed merge against the fetched history
+        $this->_require(
+            $commit === null ||
+            $this->_git("merge-base", $commit, $main) === $commit,
+            "The merge is not on origin/main yet. Run Finish again."
+        );
+
+        # Recheck the checkout after the network requests
+        $this->_checkWorktree($branch);
+
+        # Keep newer commits and edits on their original branch
+        $this->_require(
+            $this->_git("rev-parse", "HEAD") === $head &&
+            $this->_changes() === "",
+            "Local work changed. Staying on $branch."
+        );
+
+        # Fast-forward main without rewriting local commits
+        $this->_switch("main");
+
+        # Report the verified checkout
+        echo " Back on main.\n";
 
     }
 

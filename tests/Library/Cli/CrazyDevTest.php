@@ -114,46 +114,40 @@ final class CrazyDevTest extends TestCase {
                 "issue develop")
                     git -C "$HOME/origin.git" branch "$7" main ;;
                 "pr create")
-                    printf '%s\n' "$@" > "$HOME/draft" ;;
-                "pr ready") exit 0 ;;
-                "pr checks") [ -f "$HOME/passing" ] ;;
-                "pr merge")
-                    head=$(git -C "$HOME/origin.git" rev-parse refs/heads/feature/42-topic)
-                    [ "$*" = "pr merge 50 --squash --match-head-commit $head" ] || exit 98
-                    merge=$(git -C "$HOME/origin.git" commit-tree "$head^{tree}" -p main -m "Topic (#50)")
-                    git -C "$HOME/origin.git" update-ref refs/heads/main "$merge"
-                    /bin/cat > "$HOME/merged" <<JSON
-            {"number":50,"state":"MERGED","headRefName":"feature/42-topic","headRefOid":"$head","baseRefName":"main",
+                    printf '%s\n' "$@" > "$HOME/draft"
+                    echo https://github.com/kekefreedog/CrazyPHP/pull/50 ;;
+                "pr list")
+                    head=$(/bin/cat "$HOME/merged")
+                    merge=$(git -C "$HOME/origin.git" rev-parse refs/heads/main)
+                    /bin/cat <<JSON
+            [{"number":50,"state":"MERGED","headRefName":"feature/42-topic","headRefOid":"$head","baseRefName":"main",
              "isCrossRepository":false,"mergeCommit":{"oid":"$merge"},
-             "closingIssuesReferences":[{"number":42,"url":"https://github.com/kekefreedog/CrazyPHP/issues/42"}]}
+             "closingIssuesReferences":[{"number":42,"url":"https://github.com/kekefreedog/CrazyPHP/issues/42"}]}]
             JSON
                     ;;
-                "pr view")
-                    if [ -f "$HOME/pending" ]; then
-                        echo '{"number":50,"state":"OPEN","mergeCommit":null}'
-                    else
-                        /bin/cat "$HOME/merged"
-                    fi ;;
-                "pr list")
-                    printf '[%s]\n' "$(/bin/cat "$HOME/merged")" ;;
                 "issue view") echo '{"state":"CLOSED"}' ;;
                 "api graphql")
                     if [ -f "$HOME/merged" ]; then
                         echo '[{"data":{"repository":{"pullRequests":{"nodes":[]}}}}]'
                         exit 0
                     fi
-                    ci=FAILURE
-                    draft=true
-                    if [ -f "$HOME/passing" ]; then
-                        ci=SUCCESS
-                        draft=false
-                    fi
                     head=$(git -C "$HOME/origin.git" rev-parse --verify --quiet refs/heads/feature/42-topic || :)
+                    if [ -f "$HOME/stale-head" ]; then
+                        head=$(/bin/cat "$HOME/stale-head")
+                    fi
                     /bin/cat <<JSON
             [{"data":{"repository":{"pullRequests":{"nodes":[
-                {"number":50,"title":"Linked","headRefName":"feature/42-topic","isDraft":$draft,"baseRefName":"main","isCrossRepository":false,
-                 "headRefOid":"$head","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"$ci"}}}]},
-                 "closingIssuesReferences":{"nodes":[{"number":42,"title":"Topic","state":"OPEN","repository":{"nameWithOwner":"kekefreedog/CrazyPHP"}}]}},
+                {"number":49,"title":"Other","headRefName":"other","isDraft":false,"baseRefName":"main","isCrossRepository":false,
+                 "updatedAt":"2026-12-03","closingIssuesReferences":{"nodes":[
+                    {"number":41,"state":"OPEN","viewerDidAuthor":false,"repository":{"nameWithOwner":"kekefreedog/CrazyPHP"}},
+                    {"number":40,"state":"CLOSED","viewerDidAuthor":true,"repository":{"nameWithOwner":"kekefreedog/CrazyPHP"}}]}},
+                {"number":50,"title":"Linked","headRefName":"feature/42-topic","isDraft":true,"baseRefName":"main","isCrossRepository":false,
+                 "updatedAt":"2026-12-02","headRefOid":"$head","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"PENDING"}}}]},
+                 "closingIssuesReferences":{"nodes":[{"number":42,"title":"Topic","state":"OPEN","viewerDidAuthor":true,"repository":{"nameWithOwner":"kekefreedog/CrazyPHP"}}]}},
+                {"number":54,"title":"Shared","headRefName":"shared","isDraft":false,"baseRefName":"main","isCrossRepository":false,
+                 "updatedAt":"2026-12-01","closingIssuesReferences":{"nodes":[
+                    {"number":45,"state":"OPEN","viewerDidAuthor":false,"repository":{"nameWithOwner":"kekefreedog/CrazyPHP"}},
+                    {"number":46,"state":"OPEN","viewerDidAuthor":true,"repository":{"nameWithOwner":"kekefreedog/CrazyPHP"}}]}},
                 {"number":51,"title":"Unlinked","headRefName":"unlinked","baseRefName":"main","isCrossRepository":false,
                  "closingIssuesReferences":{"nodes":[]}},
                 {"number":52,"title":"Closed","headRefName":"closed","baseRefName":"main","isCrossRepository":false,
@@ -406,7 +400,10 @@ final class CrazyDevTest extends TestCase {
         file_put_contents($this->_repo."/notes", "working\n");
 
         # Move the edits and approve only issue and draft creation
-        $this->_menu(self::IDEA."1\ny\n0\n");
+        $output = $this->_menu(self::IDEA."1\ny\n0\n");
+
+        # Show the link returned by the draft creation command
+        self::assertStringContainsString("PR #50   https://github.com/kekefreedog/CrazyPHP/pull/50", $output);
 
         # Verify line trimming and the double Enter terminator
         self::assertSame(
@@ -536,6 +533,33 @@ final class CrazyDevTest extends TestCase {
     }
 
     /**
+     * Test Resume Ordering For The Active GitHub Account
+     *
+     * @return void
+     */
+    public function testResumePrioritizesIssuesOpenedByTheViewer():void {
+
+        # Prepare a linked branch behind another contributor's newer PR
+        $this->_checkoutIssue();
+
+        # Select the first entry and then inspect the repository dashboard
+        $output = $this->_menu("2\n1\n6\n0\n");
+
+        # Keep recent updates first within the viewer's group and include shared PRs
+        self::assertMatchesRegularExpression(
+            "/1\\. ● #42 · PR #50.*2\\. #45, #46 · PR #54.*3\\. #41 · PR #49/s",
+            $output
+        );
+
+        # Verify the selection matches the reordered row
+        self::assertStringContainsString(" #42 Topic", $output);
+
+        # Preserve the original update order in Repository status
+        self::assertMatchesRegularExpression("/Compared with local origin.*PR #49.*PR #50.*PR #54/s", $output);
+
+    }
+
+    /**
      * Test Skipping Optional Steps
      *
      * @param string $action Save or Finish
@@ -560,7 +584,7 @@ final class CrazyDevTest extends TestCase {
         $this->_checkoutIssue();
 
         # Skip both checks and accept the suggested message before approving publication
-        $output = $this->_menu("$action\ny\n$answer\n$answer\n\ny\nn\ny\n0\n");
+        $output = $this->_menu("$action\ny\n$answer\n$answer\n\ny\n0\n");
 
         # Identify local checks as optional
         self::assertStringContainsString("Run PHPStan, PHPUnit and npm tests locally? ✅ (Optional) [y/n]", $output);
@@ -591,106 +615,160 @@ final class CrazyDevTest extends TestCase {
             )
         );
 
-        # Stay on the issue branch after Save or a failed check
-        self::assertSame(self::BRANCH, $this->_git("branch", "--show-current"));
-
-        # Verify that Finish still requires successful GitHub checks
-        if($action === "5"){
-
-            # Inspect GitHub calls after the simulated remote failure
-            $calls = file_get_contents($this->_root."/calls");
-
-            # Require remote validation even when local tests were skipped
-            self::assertStringContainsString("gh pr checks", $calls);
-
-            # Keep the failing pull request open
-            self::assertStringNotContainsString("gh pr merge", $calls);
-
-        }
+        # Return to main only when finishing
+        self::assertSame(
+            $action === "5"
+                ? "main"
+                : self::BRANCH,
+            $this->_git("branch", "--show-current")
+        );
 
     }
 
     /**
-     * Test Returning To Main After A Confirmed Merge
+     * Test Manual Review Through The Pull Request Link
      *
-     * @param bool $pending Whether GitHub initially reports a pending merge
      * @return void
      */
-    #[TestWith([
-        false
-    ])]
-    #[TestWith([
-        true
-    ])]
-    public function testFinishReturnsToMainOnlyAfterConfirmedMerge(bool $pending):void {
+    public function testFinishShowsLinkAndReturnsToMainWithoutWaitingForApproval():void {
 
-        # Prepare a linked branch with successful checks
+        # Prepare a linked draft with pending checks
         $this->_checkoutIssue();
 
-        # Allow the simulated pull request to merge
-        touch($this->_root."/passing");
+        # Simulate work previously stashed for main
+        file_put_contents($this->_repo."/composer.json", "\n", FILE_APPEND);
 
-        # Simulate GitHub reporting the merge asynchronously
-        if($pending){
+        # Keep the saved work available for manual restoration
+        $this->_git("stash", "push", "-m", "bin/CrazyDev main");
 
-            # Delay the first confirmation
-            touch($this->_root."/pending");
+        # Approve the push and provide no further answers
+        $output = $this->_menu("5\ny\nn\nn\n\ny\n");
 
-        }
+        # Show the public URL and switch without another prompt
+        self::assertStringContainsString(
+            "https://github.com/kekefreedog/CrazyPHP/pull/50\n Back on main.",
+            $output
+        );
 
-        # Approve the commit, push and squash merge
-        $output = $this->_menu("5\ny\nn\nn\n\ny\nn\ny\n0\n");
+        # Leave draft status, approval, checks and merging to GitHub
+        self::assertStringNotContainsString("gh pr ", file_get_contents($this->_root."/calls"));
 
-        # Resume Finish after GitHub confirms the merge
-        if($pending){
+        # Confirm the actual checkout
+        self::assertSame("main", $this->_git("branch", "--show-current"));
 
-            # Keep the original checkout until confirmation
-            self::assertSame(self::BRANCH, $this->_git("branch", "--show-current"));
+        # Leave the issue commit on its own branch
+        self::assertNotSame($this->_remoteHead(), $this->_git("rev-parse", "HEAD"));
 
-            # Simulate the merged branch disappearing from the remote
-            $this->_git(
-                "-C",
-                $this->_root."/origin.git",
-                "branch",
-                "-m",
-                self::BRANCH,
-                "archived"
-            );
+        # Match the fetched main branch
+        self::assertSame($this->_remoteHead("main"), $this->_git("rev-parse", "HEAD"));
 
-            # Protect edits made while waiting
-            file_put_contents($this->_repo."/notes", "new work");
+        # Preserve the main stash without restoring it
+        self::assertStringContainsString("bin/CrazyDev main", $this->_git("stash", "list"));
 
-            # Retry without approving any further work
-            $this->_menu("5\n0\n");
+    }
 
-            # Keep the new work on its original branch
-            self::assertSame(self::BRANCH, $this->_git("branch", "--show-current"));
+    /**
+     * Test Finishing Before GitHub Reports The Pushed Commit
+     *
+     * @return void
+     */
+    public function testFinishReturnsToMainWhenGitHubStillReportsThePreviousHead():void {
 
-            # Verify that Finish preserved the edits
-            self::assertStringEqualsFile($this->_repo."/notes", "new work");
+        # Prepare a linked draft with a pending change
+        $this->_checkoutIssue();
 
-            # Put the pending work aside before retrying
-            $this->_git("stash", "push", "--include-untracked");
+        # Remember the original pull request head
+        $before = $this->_remoteHead();
 
-            # Complete only the local checkout
-            $output = $this->_menu("5\n0\n");
+        # Keep GitHub reporting the previous commit after the push
+        file_put_contents($this->_root."/stale-head", $before);
 
-        }
+        # Approve the push without providing any further answers
+        $output = $this->_menu("5\ny\nn\nn\n\ny\n");
 
-        # Confirm the switch in the menu
-        self::assertStringContainsString("Back on main.", $output);
+        # Confirm that the push advanced the issue branch
+        self::assertNotSame($before, $this->_remoteHead());
 
-        # Verify the issue state on GitHub
+        # Show the linked PR before returning to main
+        self::assertStringContainsString(
+            "https://github.com/kekefreedog/CrazyPHP/pull/50\n Back on main.",
+            $output
+        );
+
+        # Verify the actual checkout
+        self::assertSame("main", $this->_git("branch", "--show-current"));
+
+    }
+
+    /**
+     * Test The Review Link When New Work Prevents A Branch Switch
+     *
+     * @return void
+     */
+    public function testFinishShowsLinkAndPreservesEditsMadeDuringPush():void {
+
+        # Prepare a linked draft with a pending change
+        $this->_checkoutIssue();
+
+        # Simulate another edit after the commit has been approved
+        $this->_tool("pre-push", "printf 'new work' > notes");
+
+        # Enable the hook only in the disposable checkout
+        $this->_git("config", "core.hooksPath", $this->_root."/tools");
+
+        # Finish and publish the approved commit
+        $output = $this->_menu("5\ny\nn\nn\n\ny\n");
+
+        # Keep the review link visible even when the switch is unsafe
+        self::assertStringContainsString("https://github.com/kekefreedog/CrazyPHP/pull/50", $output);
+
+        # Keep the new edit on the issue branch
+        self::assertSame(self::BRANCH, $this->_git("branch", "--show-current"));
+
+        # Preserve its contents outside the published commit
+        self::assertStringEqualsFile($this->_repo."/notes", "new work");
+
+    }
+
+    /**
+     * Test Recovery After A Manual Merge
+     *
+     * @return void
+     */
+    public function testFinishRecoversAfterManualMergeWithDeletedRemoteBranch():void {
+
+        # Prepare a branch already merged outside CrazyDev
+        $this->_mergedIssue();
+
+        # Protect edits made while waiting
+        file_put_contents($this->_repo."/notes", "new work");
+
+        # Retry without approving any further work
+        $this->_menu("5\n0\n");
+
+        # Keep the new work on its original branch
+        self::assertSame(self::BRANCH, $this->_git("branch", "--show-current"));
+
+        # Verify that Finish preserved the edits
+        self::assertStringEqualsFile($this->_repo."/notes", "new work");
+
+        # Put the pending work aside before retrying
+        $this->_git("stash", "push", "--include-untracked");
+
+        # Complete only the local checkout
+        $output = $this->_menu("5\n0\n");
+
+        # Check the verified issue closure
         self::assertStringContainsString("Issue #42 closed.", $output);
 
         # Verify the actual checkout
         self::assertSame("main", $this->_git("branch", "--show-current"));
 
-        # Use the remote squash commit instead of the issue head
+        # Verify the squash commit reached main
         self::assertSame($this->_remoteHead("main"), $this->_git("rev-parse", "HEAD"));
 
-        # Ensure retries never request another merge
-        self::assertSame(1, substr_count(file_get_contents($this->_root."/calls"), "gh pr merge"));
+        # Never submit a merge from the command
+        self::assertStringNotContainsString("gh pr merge", file_get_contents($this->_root."/calls"));
 
     }
 
@@ -701,17 +779,8 @@ final class CrazyDevTest extends TestCase {
      */
     public function testFinishKeepsLocalCommitsAddedAfterMerge():void {
 
-        # Start with a linked issue branch
-        $this->_checkoutIssue();
-
-        # Allow a successful merge
-        touch($this->_root."/passing");
-
-        # Delay the confirmation until the next Finish
-        touch($this->_root."/pending");
-
-        # Publish and request the merge
-        $this->_menu("5\ny\nn\nn\n\ny\nn\ny\n0\n");
+        # Prepare a manually merged issue branch
+        $this->_mergedIssue();
 
         # Commit new work before retrying
         $this->_git("commit", "--allow-empty", "-m", "New local work");
@@ -890,6 +959,48 @@ final class CrazyDevTest extends TestCase {
 
         # Give the local remote the same starting point
         $this->_git("push", "origin", self::BRANCH);
+
+    }
+
+    /**
+     * Simulate A Manual Squash Merge In The Disposable Remote
+     *
+     * @return void
+     */
+    private function _mergedIssue():void {
+
+        # Prepare and publish a change on the issue branch
+        $this->_checkoutIssue();
+
+        # Save without switching away from the branch
+        $this->_menu("3\ny\nn\nn\n\ny\n0\n");
+
+        # Keep the original PR head available to the GitHub fixture
+        $head = $this->_remoteHead();
+
+        # Record the published commit before removing its branch name
+        file_put_contents($this->_root."/merged", $head);
+
+        # Locate the disposable bare repository
+        $remote = $this->_root."/origin.git";
+
+        # Create a distinct squash commit from the published tree
+        $merge = $this->_git(
+            "-C",
+            $remote,
+            "commit-tree",
+            "$head^{tree}",
+            "-p",
+            "main",
+            "-m",
+            "Topic (#50)"
+        );
+
+        # Advance only the disposable main branch
+        $this->_git("-C", $remote, "update-ref", "refs/heads/main", $merge);
+
+        # Simulate the remote branch disappearing after merge
+        $this->_git("-C", $remote, "branch", "-m", self::BRANCH, "archived");
 
     }
 
