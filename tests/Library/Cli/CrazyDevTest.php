@@ -114,7 +114,8 @@ final class CrazyDevTest extends TestCase {
                 "issue develop")
                     git -C "$HOME/origin.git" branch "$7" main ;;
                 "pr create")
-                    printf '%s\n' "$@" > "$HOME/draft" ;;
+                    printf '%s\n' "$@" > "$HOME/draft"
+                    echo https://github.com/kekefreedog/CrazyPHP/pull/50 ;;
                 "pr list")
                     head=$(/bin/cat "$HOME/merged")
                     merge=$(git -C "$HOME/origin.git" rev-parse refs/heads/main)
@@ -131,6 +132,9 @@ final class CrazyDevTest extends TestCase {
                         exit 0
                     fi
                     head=$(git -C "$HOME/origin.git" rev-parse --verify --quiet refs/heads/feature/42-topic || :)
+                    if [ -f "$HOME/stale-head" ]; then
+                        head=$(/bin/cat "$HOME/stale-head")
+                    fi
                     /bin/cat <<JSON
             [{"data":{"repository":{"pullRequests":{"nodes":[
                 {"number":49,"title":"Other","headRefName":"other","isDraft":false,"baseRefName":"main","isCrossRepository":false,
@@ -396,7 +400,10 @@ final class CrazyDevTest extends TestCase {
         file_put_contents($this->_repo."/notes", "working\n");
 
         # Move the edits and approve only issue and draft creation
-        $this->_menu(self::IDEA."1\ny\n0\n");
+        $output = $this->_menu(self::IDEA."1\ny\n0\n");
+
+        # Show the link returned by the draft creation command
+        self::assertStringContainsString("PR #50   https://github.com/kekefreedog/CrazyPHP/pull/50", $output);
 
         # Verify line trimming and the double Enter terminator
         self::assertSame(
@@ -657,6 +664,69 @@ final class CrazyDevTest extends TestCase {
 
         # Preserve the main stash without restoring it
         self::assertStringContainsString("bin/CrazyDev main", $this->_git("stash", "list"));
+
+    }
+
+    /**
+     * Test Finishing Before GitHub Reports The Pushed Commit
+     *
+     * @return void
+     */
+    public function testFinishReturnsToMainWhenGitHubStillReportsThePreviousHead():void {
+
+        # Prepare a linked draft with a pending change
+        $this->_checkoutIssue();
+
+        # Remember the original pull request head
+        $before = $this->_remoteHead();
+
+        # Keep GitHub reporting the previous commit after the push
+        file_put_contents($this->_root."/stale-head", $before);
+
+        # Approve the push without providing any further answers
+        $output = $this->_menu("5\ny\nn\nn\n\ny\n");
+
+        # Confirm that the push advanced the issue branch
+        self::assertNotSame($before, $this->_remoteHead());
+
+        # Show the linked PR before returning to main
+        self::assertStringContainsString(
+            "https://github.com/kekefreedog/CrazyPHP/pull/50\n Back on main.",
+            $output
+        );
+
+        # Verify the actual checkout
+        self::assertSame("main", $this->_git("branch", "--show-current"));
+
+    }
+
+    /**
+     * Test The Review Link When New Work Prevents A Branch Switch
+     *
+     * @return void
+     */
+    public function testFinishShowsLinkAndPreservesEditsMadeDuringPush():void {
+
+        # Prepare a linked draft with a pending change
+        $this->_checkoutIssue();
+
+        # Simulate another edit after the commit has been approved
+        $this->_tool("pre-push", "printf 'new work' > notes");
+
+        # Enable the hook only in the disposable checkout
+        $this->_git("config", "core.hooksPath", $this->_root."/tools");
+
+        # Finish and publish the approved commit
+        $output = $this->_menu("5\ny\nn\nn\n\ny\n");
+
+        # Keep the review link visible even when the switch is unsafe
+        self::assertStringContainsString("https://github.com/kekefreedog/CrazyPHP/pull/50", $output);
+
+        # Keep the new edit on the issue branch
+        self::assertSame(self::BRANCH, $this->_git("branch", "--show-current"));
+
+        # Preserve its contents outside the published commit
+        self::assertStringEqualsFile($this->_repo."/notes", "new work");
 
     }
 

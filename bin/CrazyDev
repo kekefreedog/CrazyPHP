@@ -2468,9 +2468,9 @@ final class CrazyDev {
         # Create the draft from the already pushed branch
         try{
 
-            # Supply all fields explicitly to avoid prompting for a fork or a push
-            $this->_execute(
-                true,
+            # Capture the new PR URL directly from GitHub CLI
+            $url = $this->_execute(
+                false,
                 "gh",
                 "pr",
                 "create",
@@ -2491,6 +2491,25 @@ final class CrazyDev {
             throw new RuntimeException(
                 "Draft unavailable for #$number. Your branch is pushed. Use Save after your first edit to retry. ".$error->getMessage()
             );
+
+        }
+
+        # Show the new draft without waiting for it to appear in the PR list
+        if(
+            preg_match(
+                "~^https://github\.com/".self::REPOSITORY."/pull/([0-9]+)$~iD",
+                $url,
+                $match
+            ) === 1
+        ){
+
+            # Use the same clickable link as an existing PR
+            $this->_reviewLink((int)$match[1]);
+
+        }else{
+
+            # Preserve unexpected GitHub CLI output for troubleshooting
+            echo " ".$this->_label($url)."\n";
 
         }
 
@@ -2959,11 +2978,19 @@ final class CrazyDev {
 
         }
 
-        # Continue with the same commit when finishing
+        # Leave review and merging to the user on GitHub
         if($finish){
 
-            # Show the review link and return to main
-            $this->_finish($branch, $head);
+            # Reuse the linked PR because GitHub can still report the previous head after a push
+            if($pull !== null){
+
+                # Show the existing PR link before any checkout operations
+                $this->_reviewLink($pull["number"]);
+
+            }
+
+            # Return to main only if the saved checkout is still clean
+            $this->_switchToMain($branch, $head);
 
         }else{
 
@@ -2971,51 +2998,6 @@ final class CrazyDev {
             echo " Saved $branch at ".substr($head, 0, 10).".\n";
 
         }
-
-    }
-
-    /**
-     * Verify A Pull Request Still Matches The Local Commit
-     *
-     * @param string $branch Current branch
-     * @param string $head Expected commit
-     * @return array
-     */
-    private function _verifiedPull(string $branch, string $head):array {
-
-        # Refresh GitHub state instead of trusting an old menu selection
-        $result = $this->_pulls()[$branch] ?? null;
-
-        # Require the expected head and a complete set of same-repository issue links
-        $this->_require(
-            $result !== null &&
-            $result["headRefOid"] === $head &&
-            $result["issues"] !== [] &&
-            $result["issues"] === $result["closingIssuesReferences"]["nodes"],
-            "Check the PR head and linked issues on GitHub before finishing."
-        );
-
-        # Return the verified pull request
-        return $result;
-
-    }
-
-    /**
-     * Finish The Current Issue Branch
-     *
-     * @param string $branch Current branch
-     * @param string $head Expected commit
-     */
-    private function _finish(string $branch, string $head):void {
-
-        # Identify the exact public change
-        $pull = $this->_verifiedPull($branch, $head);
-
-        # Leave approval and merging to the user on GitHub
-        $this->_reviewLink($pull["number"]);
-
-        # Return directly to main without waiting for GitHub checks
-        $this->_switchToMain($branch, $head);
 
     }
 
