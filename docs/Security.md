@@ -49,6 +49,13 @@ an application or upgrading existing generated files.
 | API client, [v2 model routes](../resources/Yml/Api.yml) | Entity, ID, count, date, filters, field values or a batch of operations | Entity metadata, records, counts, mutation results or errors. [Model configuration](Model/About%20Model.md) determines the available fields and driver. |
 | Frontend developer, [TypeScript entry point](../src/Front/index.ts) | Import from `crazyphp` in the application build. Pass typed options, templates, DOM elements, events, request data and state to the exported modules. | [Pages](Src/Pages.md), [components](Src/Components.md), [forms](Src/Forms.md), [state notifications](Src/State.md), navigation, decoded responses and utility results. [Form persistence](Src/FormPersistence.md) can retain selected values locally. |
 
+For double-encoded [shared form links](Src/Forms.md#shared-get-filters),
+`Query::canonicalFilterQuery()` decodes one additional layer for specified
+form groups. Choose the groups in the controller and validate the resulting
+fields and values as on any ordinary GET request. The helper emits no
+response. For a redirect on the current route, prefix its non-null result
+with a literal `?` to keep the target local.
+
 For binary downloads, `Crazyrequest` accepts `responseType: "blob"` and
 returns the original response bytes even for HTTP errors. Check
 `lastResponse?.ok` before using the Blob. This mode bypasses the decoded

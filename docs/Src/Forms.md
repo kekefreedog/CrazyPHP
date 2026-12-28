@@ -193,6 +193,38 @@ let data = formPartial.scriptRunning.getFormData();
 
 ---
 
+## Shared GET filters
+
+Some embedding tools escape an already encoded form link a second time.
+When PHP receives `filters%255Breport%255D%255Bname%255D=A%2526B`, it leaves
+a flat key in `$_GET`. A GET controller can use
+[`Query::canonicalFilterQuery()`](../../src/Library/Form/Query.php)
+to restore the selected filter groups before rendering.
+
+```php
+use CrazyPHP\Library\Form\Query;
+
+# Allow only the forms displayed on this page
+$query = Query::canonicalFilterQuery(Query::get(), [
+    "report",
+    "toolbar"
+]);
+```
+
+The method returns a query string without the leading `?` when it repairs
+a field. A controller can send a 302 response with `"?" . $query` as its
+`Location` and skip rendering. A `null` result means the normal page can
+render. The method leaves `$_GET` and the existing query readers unchanged.
+
+Only scalar values with names shaped like `filters[report][name]` or
+`filters[report][status][0]` qualify for one extra decoding pass. Ordinary
+form values win on conflicts. Other parameters retain their parsed values.
+For dotted field names, encode the dot as `%2E` before the second pass.
+PHP replaces literal dots in flat parameter names with underscores before
+the controller can read them.
+
+---
+
 ## PHP form processing
 
 When an API controller receives a form submission it uses `CrazyPHP\Library\Form\Process` to sanitise and type-cast the raw input:
