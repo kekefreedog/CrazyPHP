@@ -369,3 +369,126 @@ describe("Crazyrequest query strings", () => {
     });
 
 });
+
+// Exercise opt-in binary responses through the public request API
+describe("Crazyrequest binary responses", () => {
+
+    // Preserve bytes that cannot be decoded as UTF-8
+    it("returns the original image, MIME type and response metadata", async() => {
+
+        // Include invalid UTF-8 and a null byte
+        const bytes = new Uint8Array([137, 80, 78, 71, 0, 255]);
+
+        // Return a binary fixture without network access
+        mock.method(globalThis, "fetch", async() => new Response(bytes, {
+            headers: {
+                "Content-Type": "image/png",
+                "X-Request-ID": "fixture"
+            }
+        }));
+
+        // Opt into the binary decoder
+        const request = new Crazyrequest(baseUrl, {responseType: "blob"});
+
+        // Decode the attachment
+        const image = await request.fetch();
+
+        // Require an actual browser Blob
+        assert.ok(image instanceof Blob);
+
+        // Preserve the entire original payload
+        assert.deepEqual(new Uint8Array(await image.arrayBuffer()), bytes);
+
+        // Keep the content type on the file
+        assert.equal(image.type, "image/png");
+
+        // Expose the decoded content type
+        assert.equal(request.lastResponseContentType, "image/png");
+
+        // Preserve headers for the caller
+        assert.equal(request.lastResponse?.headers.get("X-Request-ID"), "fixture");
+
+    });
+
+    // Accept a body without a content type
+    it("keeps an empty error response inspectable", async() => {
+
+        // Simulate an empty HTTP error
+        mock.method(globalThis, "fetch", async() => new Response(null, {status: 404}));
+
+        // Request bytes even for a missing attachment
+        const request = new Crazyrequest(baseUrl, {responseType: "blob"});
+
+        // Wait for the full response
+        const file = await request.fetch();
+
+        // Preserve the response type when the payload is empty
+        assert.ok(file instanceof Blob);
+
+        // Avoid fabricating bytes
+        assert.equal(file.size, 0);
+
+        // Allow consumers to reject the failed download
+        assert.equal(request.lastResponse?.status, 404);
+
+    });
+
+    // Prefer explicitly requested bytes even when response metadata suggests JSON
+    it("keeps a structured error body in binary mode", async() => {
+
+        // Return a JSON error from a file endpoint
+        mock.method(globalThis, "fetch", async() => Response.json({missing: true}, {status: 404}));
+
+        // Preserve the file response for a caller that handles errors separately
+        const request = new Crazyrequest(baseUrl, {responseType: "blob"});
+
+        // Decode the original body
+        const file = await request.fetch();
+
+        // Avoid applying JSON decoding to a binary request
+        assert.ok(file instanceof Blob);
+
+        // Keep the original media type
+        assert.equal(file.type, "application/json");
+
+        // Keep the original JSON bytes
+        assert.equal(await file.text(), JSON.stringify({missing: true}));
+
+    });
+
+    // Keep MessagePack negotiation independent of binary file downloads
+    it("decodes a MessagePack response in automatic mode", async() => {
+
+        // Encode a one-entry map with a boolean value
+        const bytes = new Uint8Array([0x81, 0xa2, 0x6f, 0x6b, 0xc3]);
+
+        // Supply the MessagePack header used by API responses
+        mock.method(globalThis, "fetch", async() => new Response(bytes, {
+            headers: {
+                "Content-Type": "application/msgpack"
+            }
+        }));
+
+        // Preserve the decoded API envelope
+        assert.deepEqual(await new Crazyrequest(baseUrl).fetch(), {ok: true});
+
+    });
+
+    // Preserve the existing automatic decoding rules
+    it("leaves JSON and text detection unchanged by default", async() => {
+
+        // Serve ordinary API and document responses
+        const send = mock.method(globalThis, "fetch", async() => new Response("plain text"));
+
+        // Decode an ordinary document
+        assert.equal(await new Crazyrequest(baseUrl).fetch(), "plain text");
+
+        // Return structured data on the next call
+        send.mock.mockImplementation(async() => Response.json({ok: true}));
+
+        // Preserve automatic JSON decoding
+        assert.deepEqual(await new Crazyrequest(baseUrl).fetch(), {ok: true});
+
+    });
+
+});

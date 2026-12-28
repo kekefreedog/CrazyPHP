@@ -91,147 +91,142 @@ export default class Crazyrequest{
      */
 
     /**
-     * Fetch
-     * 
-     * Fetch current request
-     * 
-     * @param body
-     * @returns {Promise<Response|any>}
+     * Fetch the Requested Resource
+     *
+     * @param body Optional request parameters or payload
+     * @returns {Promise<any>} Decoded content or an explicitly requested Blob
      */
-    public fetch = (body:Array<any>|Object|string|BodyInit|undefined|FormData|string = undefined):Promise<Response|any> => {
+    public fetch = (body:Array<any>|Object|string|BodyInit|undefined = undefined):Promise<any> => {
 
-        // Clean last response & last response type
+        // Prepare result
+        let result:Promise<any>;
+
+        // Release the previous response
         this.lastResponse = undefined;
+
+        // Reset the content type for empty responses
         this.lastResponseContentType = undefined;
 
-        // Prepare request options
-        this.pushBodyInRequestOptions(body)
+        // Apply the original request serialization
+        this.pushBodyInRequestOptions(body);
 
-        // Set url
-        let url = this.getUrl(true);
+        // Include query parameters in the request URL
+        const request = new Request(this.getUrl(true), this.requestOptions);
 
-        // Prepare request
-        let request:Request = new Request(url, this.requestOptions);
+        // Keep binary downloads separate from cached decoded objects
+        const key = this.options.cache && this.options.responseType !== "blob"
+            ? this.getKey(request, body)
+            : null
+        ;
 
-        // Get key of current request
-        let key = this.options.cache ? this.getKey(request, body) : null;
+        // Preserve the request cache's asynchronous lookup contract
+        if(key)
 
-        // Check if cache exists
-        if(key){
+            // Return the cached value without performing a network read
+            result = new Crazycache("request").get(key);
 
-            // New cache
-            let cache = new Crazycache("request");
+        else
 
-            // Check if item has current key
-            let cachedData = cache.get(key);
+            // Decode the response once and expose its metadata to the caller
+            result = fetch(request).then(response => this._decode(response));
 
-            // Check cachedData
-            if(cachedData !== null)
+        // Return result
+        return result;
 
-                // Return current cached data
-                return cachedData;
+    }
+
+    /** Private Methods | Fetch
+     ******************************************************
+     */
+
+    /**
+     * Decode a Response
+     *
+     * @param response Original HTTP response including its status and headers
+     * @returns {Promise<any>} Requested binary body or automatically decoded content
+     */
+    private async _decode(response:Response):Promise<any> {
+
+        // Prepare result
+        let result:any = null;
+
+        // Keep status and headers available even when decoding fails
+        this.lastResponse = response;
+
+        // Resolve the application revision
+        const revision = response.headers.get("Crazy-Hash");
+
+        // Update internal requests unless the caller opted out
+        if(this.options.from === "internal" && revision && this.options.ignoreHash !== true){
+
+            // Retain the revision on the request
+            this.lastResponseCrazyHash = revision;
+
+            // Update the application revision
+            window.Crazyobject.hash.set(revision);
 
         }
 
-        // Return fetch result
-        return fetch(request)
-            .then(
-                result => {   
-                    
-                    // Set last response
-                    this.lastResponse = result;
+        // Preserve support for responses without a content type
+        const contentType = response.headers.get("Content-Type");
 
-                    // Check Crazy Hash
-                    if(this.options.from === "internal" && result.headers.get("Crazy-Hash")){
+        // Respect explicit binary reads before attempting any textual decoding
+        if(this.options.responseType === "blob"){
 
-                        // Check if ignore hash
-                        if(!("ignoreHash" in this.options && this.options.ignoreHash === true)){
+            // Expose the MIME type independently of the payload
+            this.lastResponseContentType = contentType?.split(";")[0].trim();
 
-                            // Get crazy hash
-                            let crazyHash = result.headers.get("Crazy-Hash");
+            // Preserve every byte including empty and non-UTF-8 bodies
+            result = await response.blob();
 
-                            // Check hash
-                            if(crazyHash){
+        }else
+        // If json
+        if(contentType?.includes("application/json")){
 
-                                // Set response hash
-                                this.lastResponseCrazyHash = crazyHash;
+            // Preserve the original JSON content type
+            this.lastResponseContentType = contentType;
 
-                                // set hash in global
-                                window.Crazyobject.hash.set(crazyHash);
+            // Decode the structured body
+            result = await response.json();
 
-                            }
+        }else
+        // If message pack
+        if(contentType?.includes("application/msgpack")){
 
-                        }
+            // Preserve the original MessagePack content type
+            this.lastResponseContentType = contentType;
 
-                    }
+            // Decode the binary message
+            result = MessagePack.parse(new Uint8Array(await response.arrayBuffer()));
 
-                    // Check content type
-                    if(result.headers.has("Content-Type")){
+        }else
+        // Other case
+        if(contentType){
 
-                        // Set content type
-                        let contentType = result.headers.get("Content-Type");
+            // Strip optional charset parameters from text metadata
+            this.lastResponseContentType = contentType.split(";")[0].trim();
 
-                        // Check if json
-                        if(contentType !== null && contentType.includes("application/json")){
+            // Keep the default text decoder for other media types
+            result = await response.text();
 
-                            // This last response type
-                            this.lastResponseContentType = contentType;
+        }
 
-                            // Return json
-                            return result.json();
+        // Dispatch events only from structured responses
+        if(
+            this.options.catchEvents &&
+            result &&
+            typeof result === "object" &&
+            Array.isArray(result._events) &&
+            result._events.length
+        )
 
-                        }else
-                        // Check if message pack
-                        if(contentType !== null && contentType.includes("application/msgpack")){
+            // Deliver the events in response order
+            new LoaderEvents(result);
 
-                            // This last response type
-                            this.lastResponseContentType = contentType;
+        // Return result
+        return result;
 
-                            // Return data
-                            return result.arrayBuffer()
-                                .then(value => new Uint8Array(value))
-                                .then(value => MessagePack.parse(value))
-                            ;
-
-                        }else
-                        // Check content type  
-                        if(contentType){
-
-                            // This last response type
-                            this.lastResponseContentType = contentType.split(';')[0].trim();
-
-                            // Return result
-                            return result.text();
-
-                        }
-
-                    }
-
-                    // Return null
-                    return null;
-
-                }
-            ).then(
-                response => {
-
-                    // Check if object
-                    if(this.options.catchEvents && typeof response === "object" && response && "_events" in response && Array.isArray(response._events) && response._events.length)
-
-                        // New events loader
-                        new LoaderEvents(response);
-
-                    // Return value
-                    return response;
-
-                }
-            )
-        ;
-        
     }
-
-    /** Private Methods | Fetch
-     ******************************************************
-     */
 
     /**
      * Ger Json

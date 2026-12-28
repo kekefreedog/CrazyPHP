@@ -105,7 +105,7 @@ declare global {
         method?: "get"|"GET"|"post"|"POST"|"put"|"PUT"|"delete"|"DELETE",
         header?: object,
         cache?: "local"|"session"|boolean,
-        responseType?: "arraybuffer"|"document"|"json"|"text"|"stream"|"msgpack"|boolean,
+        responseType?: "arraybuffer"|"blob"|"document"|"json"|"text"|"stream"|"msgpack"|boolean,
         requestType?: "json"|"msgpack",
         responseEncoding?: "utf8",
         from?: "internal"|"external",
