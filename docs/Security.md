@@ -49,6 +49,12 @@ an application or upgrading existing generated files.
 | API client, [v2 model routes](../resources/Yml/Api.yml) | Entity, ID, count, date, filters, field values or a batch of operations | Entity metadata, records, counts, mutation results or errors. [Model configuration](Model/About%20Model.md) determines the available fields and driver. |
 | Frontend developer, [TypeScript entry point](../src/Front/index.ts) | Import from `crazyphp` in the application build. Pass typed options, templates, DOM elements, events, request data and state to the exported modules. | [Pages](Src/Pages.md), [components](Src/Components.md), [forms](Src/Forms.md), [state notifications](Src/State.md), navigation, decoded responses and utility results. [Form persistence](Src/FormPersistence.md) can retain selected values locally. |
 
+For binary downloads, `Crazyrequest` accepts `responseType: "blob"` and
+returns the original response bytes even for HTTP errors. Check
+`lastResponse?.ok` before using the Blob. This mode bypasses the decoded
+request cache. Set `requestOptions.cache` to `"no-store"` for private files
+and release temporary object URLs when the view closes.
+
 With the default API prefixes, `GET /api/v2/list` lists entities. Under
 `/api/v2/{entity}/`, use GET with `all`, `fields`, `filter`, `count`,
 `{id}`, `last/{count}` or `new/from/{date}`. Use POST with `create`, PUT
