@@ -266,6 +266,53 @@ class ResponseTest extends TestCase {
     }
 
     /**
+     * Test Headers Preserve API Content Chaining
+     *
+     * Keep the two-argument API method available after consecutive inherited header calls.
+     *
+     * @return void
+     */
+    public function testAddHeaderPreservesApiContentChaining():void {
+
+        # Check the return type used by static analysis for the next method in the chain
+        $method = new \ReflectionMethod(Response::class, "addHeader");
+
+        # Preserve the concrete response type through inherited header calls
+        $this->assertSame("static", (string) $method->getReturnType());
+
+        # Use the configured JSON response with a deterministic request
+        $response = new ApiResponse(new ServerRequest("GET", "/"));
+
+        # Chain two headers before adding the API results
+        $result = $response
+            ->addHeader("Cache-Control", "private, no-store")
+            ->addHeader("X-CSRF-Token", "fixture")
+            ->pushContent("results", [
+                "user"    =>  42
+            ])
+        ;
+
+        # Preserve the original instance throughout the chain
+        $this->assertSame($response, $result);
+
+        # Prepare the outgoing HTTP message without sending it
+        $result->prepare();
+
+        # Keep the default success status
+        $this->assertSame(200, $result->response->getStatusCode());
+
+        # Keep the first header after adding the second
+        $this->assertSame("private, no-store", $result->response->getHeaderLine("Cache-Control"));
+
+        # Keep the second header after adding content
+        $this->assertSame("fixture", $result->response->getHeaderLine("X-CSRF-Token"));
+
+        # Verify the serialized API envelope
+        $this->assertJsonStringEqualsJsonString('{"results":{"user":42}}', (string) $result->response->getBody());
+
+    }
+
+    /**
      * Test API Content Types
      *
      * @param string $name Extension or explicit MIME type

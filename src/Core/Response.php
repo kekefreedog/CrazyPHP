@@ -258,20 +258,23 @@ class Response {
 
     /**
      * Add Header
-     * 
-     * Add new header
-     * 
+     *
+     * Preserve the concrete response type when chaining subclass methods.
+     *
      * @param string $name Name of the header
      * @param string|bool|null $value Value of the header
-     * @return self
+     * @return static Current response instance
      */
-    public function addHeader(string $name = "", string|bool|null $value = ""):self {
+    public function addHeader(string $name = "", string|bool|null $value = ""):static {
 
-        # Add header in current instance
+        # Prepare result
+        $result = $this;
+
+        # Set the header on the current response
         $this->header[$name] = $value;
 
-        # Return self
-        return $this;
+        # Return result
+        return $result;
 
     }
 
