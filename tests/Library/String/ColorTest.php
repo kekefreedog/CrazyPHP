@@ -1,16 +1,16 @@
 <?php declare(strict_types=1);
 /**
- * Test Json
+ * Color Tests
  *
- * Test Json
+ * Check color conversion and validation with Iris.
  *
- * PHP version 8.1.2
+ * PHP version 8.3.0
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
  * @copyright  2022-2024 Kévin Zarshenas
  */
-namespace Tests\Library\Array;
+namespace Tests\Library\String;
 
 /**
  * Dependances
@@ -21,17 +21,17 @@ use PHPUnit\Framework\TestCase;
 use CrazyPHP\Model\Env;
 
 /**
- * Color test
+ * Color Test
  *
- * Methods for test interactions with color
+ * Verify the public color helpers across supported Iris versions.
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
  * @copyright  2022-2024 Kévin Zarshenas
  */
-# Ignore PHP 8.5 "(double) cast" deprecations raised by ozdemirburak/iris until it is fixed upstream
+# Allow Iris 3.1 to use its legacy double casts on PHP 8.5
 #[IgnoreDeprecations]
-class ColorTest extends TestCase{
+class ColorTest extends TestCase {
 
     /** Public method | Preparation
      ******************************************************
@@ -133,20 +133,20 @@ class ColorTest extends TestCase{
     }
 
     /**
-     * Test Remove Package
-     * 
+     * Test Hexadecimal Colors With Alpha
+     *
      * @return void
      */
     public static function testToHexa():void {
 
-        # New instance
-        $color = new Color('hsla(300,100,50,1.0)');
+        # Convert an opaque HSLA color
+        $color = new Color("hsla(300,100,50,1.0)");
 
-        # Convert
-        $result = (string) $color->toHexa();
+        # Include the opaque alpha channel
+        self::assertSame("#ff00ffff", $color->toHexa());
 
-        # Check
-        static::assertEquals("#ff00ffff", $result);
+        # Preserve the original channels without blending them against white
+        self::assertSame("#abcdef33", (new Color("#abcdef33"))->toHexa());
 
     }
     

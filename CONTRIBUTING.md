@@ -31,6 +31,12 @@ use case and show how you would use the proposed API. For other changes,
 describe the problem and how a reviewer can verify the result. Record
 the expected behavior in the issue before implementing it.
 
+From the framework checkout, run `./bin/CrazyDev` and choose **Start a new idea**
+to create an issue, branch and draft PR together. In an interactive terminal,
+use Left and Right to edit the **Subject** or Ctrl+A and Ctrl+E to jump to
+the start and end. Press Enter once to accept the title or Escape to cancel.
+Press Enter twice to finish the description. Review both before publishing.
+
 ## Set up the framework
 
 Clone [CrazyPHP](https://github.com/kekefreedog/CrazyPHP) if you have write
@@ -385,8 +391,9 @@ If you load PCOV through a custom ini file, include its directory in
 
 Run `php vendor/bin/phpunit tests/Library/Cli/CrazyDevTest.php` to test
 `bin/CrazyDev` with a disposable Git repository and a local remote. The tests
-simulate GitHub, Composer and npm. The standalone command runs outside the
-application bootstrap and the PHP coverage report remains scoped to `src/`.
+simulate GitHub, Composer and npm. The title editing tests require `stty`
+and PHP's `proc_open` pseudo-terminal support. The standalone command runs
+outside the application bootstrap and PHP coverage remains scoped to `src/`.
 
 ### SQL integration tests
 

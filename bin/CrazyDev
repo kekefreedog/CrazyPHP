@@ -521,7 +521,7 @@ final class CrazyDev {
      */
     private function _select(string $question, array $choices, int $default = 1):string {
 
-        # Navigate with the same terminal setup as the description editor
+        # Navigate with the same terminal setup as the text editor
         $result = $this->_terminalInput(
             fn(int $rows, int $columns) => $this->_navigate(
                 $question,
@@ -922,18 +922,18 @@ final class CrazyDev {
     }
 
     /**
-     * Draw The Editable Description
+     * Draw The Editable Text
      *
      * Map byte offsets to terminal columns without inserting line breaks at soft wraps.
      *
-     * @param string $text Current description
+     * @param string $text Current subject or description
      * @param int $cursor Byte offset of the caret
      * @param int $rows Terminal height
      * @param int $columns Terminal width
      * @param int $above Previously drawn rows above the caret
      * @return array Cursor positions for the next edit
      */
-    private function _drawDescription(
+    private function _drawText(
         string $text,
         int $cursor,
         int $rows,
@@ -947,7 +947,7 @@ final class CrazyDev {
         # Reserve space for the prompt and the cursor at the right edge
         $width = max(1, $columns - 6);
 
-        # Keep the first prompt visible for an empty description
+        # Keep the first prompt visible for empty text
         $screen = [
             "   › "
         ];
@@ -1028,7 +1028,7 @@ final class CrazyDev {
         # Keep the caret on screen when the draft exceeds the terminal height
         $height = max(1, $rows - 3);
 
-        # Scroll through long descriptions
+        # Scroll through long drafts
         $start = max(0, min($active, count($screen) - $height));
 
         # Limit the redraw to visible lines
@@ -1079,13 +1079,14 @@ final class CrazyDev {
     }
 
     /**
-     * Edit A Multiline Issue Description
+     * Edit An Issue Subject Or Description
      *
      * @param int $rows Terminal height
      * @param int $columns Terminal width
-     * @return string Trimmed description or a terminal interrupt
+     * @param bool $multiline Allow line breaks until the second Enter
+     * @return string Trimmed text or a terminal interrupt
      */
-    private function _editDescription(int $rows, int $columns):string {
+    private function _editText(int $rows, int $columns, bool $multiline = true):string {
 
         # Cancel by default
         $result = "";
@@ -1109,7 +1110,7 @@ final class CrazyDev {
         while(true){
 
             # Refresh the visible lines and their cursor positions
-            $layout = $this->_drawDescription(
+            $layout = $this->_drawText(
                 $text,
                 $cursor,
                 $rows,
@@ -1200,12 +1201,16 @@ final class CrazyDev {
             # Start a new vertical movement after any other key
             $goal = null;
 
-            # Move by whole characters or to either end of the current row
+            # Move by whole characters or jump to the ends of the subject or description row
             $cursor = match($key){
                 "left"          => $layout["previous"],
                 "right"         => $layout["next"],
-                "home", "\x01"  => array_key_first($layout["cells"][$layout["row"]]),
-                "end", "\x05"   => array_key_last($layout["cells"][$layout["row"]]),
+                "home", "\x01"  => $multiline
+                    ? array_key_first($layout["cells"][$layout["row"]])
+                    : 0,
+                "end", "\x05"   => $multiline
+                    ? array_key_last($layout["cells"][$layout["row"]])
+                    : strlen($text),
                 default         => $cursor
             };
 
@@ -1228,8 +1233,9 @@ final class CrazyDev {
 
             }else if($enter){
 
-                # Finish on double Enter anywhere or an empty final line
+                # Submit a subject immediately or finish a description on a blank line or double Enter
                 if(
+                    !$multiline ||
                     $beforeBreak !== null ||
                     (
                         $cursor === strlen($text) &&
@@ -1287,7 +1293,7 @@ final class CrazyDev {
 
         }
 
-        # Clear the editing area before printing the final description
+        # Clear the editing area before printing the final text
         echo "\r".$this->_cursorUp($above)."\e[J";
 
         # Leave the submitted lines visible without a trailing blank prompt
@@ -2162,8 +2168,17 @@ final class CrazyDev {
         # Introduce the numbered form like CrazyCommand new
         echo "\n".$this->_style("👋 New issue 👋")."\n\n";
 
-        # Read the issue subject
-        $subject = $this->_ask("1. Subject (blank to cancel) ?");
+        # Leave the question above the editor or beside a plain line of input
+        echo "1. Subject (blank to cancel) ?".(
+            $this->_interactive
+                ? "\n"
+                : " "
+        );
+
+        # Submit the whole subject on Enter even when the cursor is in the middle
+        $subject = $this->_terminalInput(
+            fn(int $rows, int $columns) => $this->_editText($rows, $columns, multiline: false)
+        ) ?? $this->_ask("");
 
         # Allow cancellation before collecting the description
         $this->_require($subject !== "", "Cancelled.");
@@ -2172,7 +2187,7 @@ final class CrazyDev {
         echo "2. Description (Enter for a new line, Enter twice to finish)\n";
 
         # Edit all lines together when the terminal supports cursor movement
-        $draft = $this->_terminalInput($this->_editDescription(...));
+        $draft = $this->_terminalInput($this->_editText(...));
 
         # Prepare the description lines
         $lines = [];

@@ -15,7 +15,7 @@ services:
   mongodb:
     image: mongo:7@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
   mysql:
-    image: mysql:8.4@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
+    image: mysql:8.4@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
   mariadb:
     image: mariadb:11.4@sha256:a106fece95d9c406df814614fb6c7922df0687a04b38810c794223e12758eca0
   postgresql:
@@ -25,16 +25,16 @@ services:
   apache-8.3:
     image: php:8.3-apache-bookworm@sha256:3ffa42fa962c85f68e8d2f9f9cef71cd17f899ccd19262b54ac034141f9ecb74
   frankenphp-8.3:
-    image: dunglas/frankenphp:1-php8.3-bookworm@sha256:99c1e64caf145f9f1120c7fa8829d78f573fe0b9c53924264ac55b4c0465ef82
+    image: dunglas/frankenphp:1-php8.3-bookworm@sha256:cc4156a7d18e28d6cd9f70263caf1577a7e78061dda7abb0388430c2d0a12c01
   nginx-8.4:
     image: php:8.4-fpm-bookworm@sha256:8f2f9ada86be4a7b638132043aad265b384ff175a2204e17fd292850ce12a16a
   apache-8.4:
     image: php:8.4-apache-bookworm@sha256:98d1970c5c3496f512afbc95e9aca9f7f6aaf901a54429e5dca31c07ab139c24
   frankenphp-8.4:
-    image: dunglas/frankenphp:1-php8.4-bookworm@sha256:21ea814d9cbe65d779bc3f5275af30a5bee498e26fa0b40541189ca249cadab0
+    image: dunglas/frankenphp:1-php8.4-bookworm@sha256:3cc79baefc7d57f3e715dd41751a0d2100858bc7e6b39e4474b6831caebaaaaf
   nginx-8.5:
     image: php:8.5-fpm-bookworm@sha256:7ee47e005c25ffcc7df2d82b3fd6f9f49dd37abadfda293d6550d5a654f45330
   apache-8.5:
     image: php:8.5-apache-bookworm@sha256:064db5d626d35853eb910647cc0dfd9baa94ea19420afab8664d7951711ab877
   frankenphp-8.5:
-    image: dunglas/frankenphp:1-php8.5-bookworm@sha256:ba10fed55d5d94f471524f30692a92ac7b44d6e4c1dee80e24254588af9683d9
+    image: dunglas/frankenphp:1-php8.5-bookworm@sha256:76608c4ca1a1fb42fcc7bda36e50efbcf65d907222c006967323aebeafc538fb

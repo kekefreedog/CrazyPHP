@@ -33,7 +33,10 @@ an application or upgrading existing generated files.
    messages with other services. Their service accounts and files can have
    different privileges from a signed-in web user.
 7. **Contributors and the maintainer** submit and review changes through
-   GitHub. Actions tests pull requests and builds unsigned previews.
+   GitHub. When starting an issue with [CrazyDev](../bin/CrazyDev), check the
+   edited title and description for private data before confirming publication.
+   The title also supplies the draft PR title and part of the branch name.
+   Actions tests pull requests and builds unsigned previews.
    Publication triggers a separate signing job. Consumers can verify the
    attached archive before installing it and report issues
    [privately](../SECURITY.md).
