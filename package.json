@@ -51,12 +51,12 @@
         "imask": "^7.6.1",
         "localforage": "^1.10.0",
         "luxon": "^3.7.2",
-        "msgpackr": "^2.1.4",
+        "msgpackr": "^2.1.6",
         "object-hash": "^3.0.0",
         "pako": "^3.0.1",
         "reconnecting-websocket": "^4.4.0",
         "tom-select": "^2.3.1",
-        "zustand": "^5.1.0"
+        "zustand": "^5.1.1"
     },
     "peerDependencies": {
         "@materializecss/materialize": "^2.1.0",
