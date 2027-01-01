@@ -37,7 +37,7 @@
         "ramsey/uuid": "^4.9",
         "psr/clock": "^1.0",
         "lcobucci/clock": "^3.5",
-        "league/route": "^6.0",
+        "league/route": "^6.0 || ^7.0",
         "symfony/routing": "^7.4.27",
         "nikic/fast-route": "^1.3"
     },
