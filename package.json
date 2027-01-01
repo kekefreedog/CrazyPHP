@@ -34,7 +34,7 @@
         "esbuild": "0.28.2",
         "fast-check": "^4.11.1",
         "handlebars": "^4.7.10",
-        "jsdom": "^29.1.1",
+        "jsdom": "^31.3.0",
         "kmaterialize": "*",
         "tslib": "^2.4.1",
         "tsx": "^4.23.13",
