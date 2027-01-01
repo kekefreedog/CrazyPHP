@@ -47,7 +47,7 @@
     "require-dev": {
         "envms/fluentpdo": "^2.2",
         "phpunit/phpunit": "^11",
-        "phpstan/phpstan": "2.4.0"
+        "phpstan/phpstan": "2.4.1"
     },
     "autoload-dev": {
         "psr-4": {
