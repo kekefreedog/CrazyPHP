@@ -348,6 +348,105 @@ final class CrazyDevTest extends TestCase {
     }
 
     /**
+     * Test Editing The Subject Before Publishing An Idea
+     *
+     * @return void
+     */
+    public function testArrowsEditTheSubjectBeforePublication():void {
+
+        # Prepare the disposable repository and remote
+        $this->_checkout();
+
+        # Move to the start, step past T and replace the accented character
+        $subject = "Te\u{0301}pic".str_repeat("\e[D", 5)."\e[C\e[3~o";
+
+        # Submit from the middle, enter a multiline body and confirm publication
+        $output = $this->_terminalIdea([
+            "1. Subject"            =>  $subject."\n",
+            "2. Description"        =>  "First line\nSecond line\n\n",
+            "3. Branch type"        =>  "\n",
+            "4. Uncommitted"        =>  "1\n",
+            "Publish this issue"    =>  "y\n"
+        ]);
+
+        # Show the corrected subject in the confirmation
+        self::assertStringContainsString("Subject      Topic", $output);
+
+        # Keep key sequences out of the issue and preserve the description
+        self::assertStringEqualsFile(
+            $this->_root."/issue",
+            "issue\ncreate\n--title=Topic\n--body=First line\nSecond line\n"
+        );
+
+        # Use the same title for the draft pull request
+        self::assertStringContainsString("--title=Topic\n", file_get_contents($this->_root."/draft"));
+
+        # Derive the branch name from the edited title
+        self::assertSame(self::BRANCH, $this->_git("branch", "--show-current"));
+
+    }
+
+    /**
+     * Test Editing Both Ends Of A Wrapped Subject
+     *
+     * @return void
+     */
+    public function testHomeAndEndSpanTheWholeSubject():void {
+
+        # Start on the default branch
+        $this->_checkout();
+
+        # Exceed the default terminal width
+        $text = str_repeat("word ", 18);
+
+        # Add a prefix and suffix then decline to enter a description
+        $output = $this->_terminalIdea([
+            "1. Subject"        =>  $text."\e[HStart \e[Fend\n",
+            "2. Description"    =>  "\n"
+        ]);
+
+        # Keep the wrapped text on one logical line
+        self::assertStringContainsString("Start ".$text."end", $output);
+
+    }
+
+    /**
+     * Test Cancelling An Idea From The Subject
+     *
+     * @param string $keys Clear the title or press Escape
+     * @return void
+     */
+    #[TestWith([
+        "É\e[D\e[3~\n"
+    ])]
+    #[TestWith([
+        "Draft\e"
+    ])]
+    public function testCancellingTheSubjectStopsBeforeTheDescription(string $keys):void {
+
+        # Start on the default branch
+        $this->_checkout();
+
+        # Cancel before supplying any other answers
+        $output = $this->_terminalIdea([
+            "1. Subject"    =>  $keys
+        ]);
+
+        # Confirm cancellation
+        self::assertStringContainsString("Cancelled.", $output);
+
+        # Stop before the description
+        self::assertStringNotContainsString("2. Description", $output);
+
+        # Leave the issue unpublished
+        self::assertFileDoesNotExist($this->_root."/issue");
+
+        # Stay on the original branch
+        self::assertSame("main", $this->_git("branch", "--show-current"));
+
+    }
+
+    /**
      * Test Cancellation Before A Stash
      *
      * @return void
@@ -1088,20 +1187,133 @@ final class CrazyDevTest extends TestCase {
     }
 
     /**
-     * Run An Isolated Process
+     * Start An Idea In A Pseudo-Terminal
      *
-     * @param array $command Executable and arguments
-     * @param string $input Standard input
-     * @param array $environment Scenario overrides
+     * @param array<string, string> $answers Keystrokes keyed by prompt
+     * @return string
+     */
+    private function _terminalIdea(array $answers):string {
+
+        # Prepare the terminal transcript
+        $result = "";
+
+        # Allow the command to configure only the disposable terminal
+        $this->_tool("stty", 'PATH="$GIT_PATH" exec stty "$@"');
+
+        # Connect both input and output to the same terminal
+        $process = proc_open(
+            [
+                PHP_BINARY,
+                "bin/CrazyDev"
+            ],
+            array_fill(
+                0,
+                3,
+                [
+                    "pty"
+                ]
+            ),
+            $pipes,
+            $this->_repo,
+            $this->_environment() + [
+                "TERM"    =>  "xterm"
+            ]
+        );
+
+        # Require a running command
+        self::assertIsResource($process);
+
+        # Accept the first action and exit when the menu returns
+        $prompts = [
+            "Action"     =>  "\n",
+            ...$answers,
+            "0. Exit"    =>  "0\n"
+        ];
+
+        # Match each prompt only after the previous answer
+        $offset = 0;
+
+        # Wait only for output
+        $write = $except = null;
+
+        # Drain the terminal until the command exits
+        while(true){
+
+            # Reset the stream set after each read
+            $read = [
+                $pipes[1]
+            ];
+
+            # Bound the wait if a prompt consumes an unexpected key
+            if(!stream_select($read, $write, $except, 10)){
+
+                # Stop the stalled command
+                proc_terminate($process);
+
+                # Release its terminal
+                proc_close($process);
+
+                # Show the last prompt
+                self::fail("CrazyDev stopped responding. ".$result);
+
+            }
+
+            # Treat Linux EIO on closing the slave as end of input
+            $chunk = @fread($pipes[1], 8192);
+
+            # Stop when the terminal closes
+            if(
+                $chunk === false ||
+                $chunk === ""
+            ){
+
+                # Finish reading
+                break;
+
+            }
+
+            # Preserve the complete transcript
+            $result .= $chunk;
+
+            # Wait for the next prompt before sending more input
+            $prompt = array_key_first($prompts);
+
+            # Allow the prompt to span multiple reads
+            if(
+                $prompt !== null &&
+                strpos($result, $prompt, $offset) !== false
+            ){
+
+                # Send only the keys for this prompt
+                fwrite($pipes[0], array_shift($prompts));
+
+                # Ignore earlier menu rows when matching the next prompt
+                $offset = strlen($result);
+
+            }
+
+        }
+
+        # Require a clean exit from the menu
+        self::assertSame(0, proc_close($process), $result);
+
+        # Verify the full interaction took place
+        self::assertSame([], $prompts, $result);
+
+        # Return the terminal output
+        return $result;
+
+    }
+
+    /**
+     * Isolate Git Configuration And Credentials From The Host
+     *
      * @return array
      */
-    private function _run(array $command, string $input = "", array $environment = []):array {
+    private function _environment():array {
 
-        # Prepare the process result
-        $result = [];
-
-        # Isolate Git configuration and credentials from the host
-        $environment += [
+        # Limit commands to the test tools and local remote
+        $result = [
             "HOME"                       =>  $this->_root,
             "PATH"                       =>  $this->_root."/tools",
             "GIT_PATH"                   =>  getenv("PATH"),
@@ -1118,6 +1330,27 @@ final class CrazyDevTest extends TestCase {
             "GH_ENTERPRISE_TOKEN"        =>  "fixture",
             "GITHUB_ENTERPRISE_TOKEN"    =>  "fixture"
         ];
+
+        # Return the isolated environment
+        return $result;
+
+    }
+
+    /**
+     * Run An Isolated Process
+     *
+     * @param array $command Executable and arguments
+     * @param string $input Standard input
+     * @param array $environment Scenario overrides
+     * @return array
+     */
+    private function _run(array $command, string $input = "", array $environment = []):array {
+
+        # Prepare the process result
+        $result = [];
+
+        # Isolate Git configuration and credentials from the host
+        $environment += $this->_environment();
 
         # Keep process input outside the checkout
         file_put_contents($this->_root."/input", $input);

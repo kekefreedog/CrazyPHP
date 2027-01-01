@@ -1,10 +1,10 @@
 <?php declare(strict_types=1);
 /**
- * String
+ * Color
  *
- * Usefull class for manipulate strings
+ * Convert and classify colors with Iris.
  *
- * PHP version 8.1.2
+ * PHP version 8.3.0
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
@@ -23,7 +23,7 @@ use OzdemirBurak\Iris\BaseColor;
 /**
  * Color
  *
- * Methods for manipulate color
+ * Convert color strings and determine background brightness.
  *
  * @package    kzarshenas/crazyphp
  * @author     kekefreedog <kevin.zarshenas@gmail.com>
@@ -74,15 +74,18 @@ class Color {
     }
 
     /**
-     * To Hexa
-     * 
-     * Convert color to hex
+     * Convert To Hexadecimal With Alpha
+     *
      * @return string
+     * @throws \LogicException If the Iris color has no hexadecimal alpha conversion
      */
     public function toHexa():string {
 
-        # Get hex
-        $result = (string) $this->_irisInstance->{"toHexa"}();
+        # Check the concrete color because only Iris 5 declares toHexa on BaseColor
+        $result = method_exists($this->_irisInstance, "toHexa")
+            ? (string) $this->_irisInstance->toHexa()
+            : throw new \LogicException("This Iris color cannot be converted to hexadecimal with alpha.")
+        ;
 
         # Return result
         return $result;

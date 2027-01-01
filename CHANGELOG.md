@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- CrazyPHP supports Iris 5 on PHP 8.4 and later and keeps Iris 3.1 available
+  for PHP 8.3. Check any stored color values that you compare with
+  `Color::toHexa()`. For example, `rgba(0,255,255,0.2)` produces `#00ffff33`
+  with Iris 5.0.0 and `#ccffff33` with Iris 3.1.1.
+- New Docker configurations use updated image digests for the PHP 8.3
+  WebSocket service, MySQL 8.4 and FrankenPHP on PHP 8.3, 8.4 and 8.5.
+  [Existing stacks need a manual image update](docs/Docker/InstallDocker.md#image-updates).
+
 ## [1.4.3](https://github.com/kekefreedog/CrazyPHP/compare/v1.4.2...v1.4.3)
 
 ### Form validation and page state

@@ -597,12 +597,6 @@ parameters:
 			path: src/Library/State/Components/Form.php
 
 		-
-			message: '#^Call to an undefined method OzdemirBurak\\Iris\\BaseColor\:\:toHexa\(\)\.$#'
-			identifier: method.notFound
-			count: 1
-			path: src/Library/String/Color.php
-
-		-
 			message: '#^Method CrazyPHP\\Library\\System\\Logger\:\:_pushFormatters\(\) returns void but does not have any side effects\.$#'
 			identifier: void.pure
 			count: 1
